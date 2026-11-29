@@ -3,16 +3,16 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.1.0", "host.<id>, published by rookeryd on every managed host",
-		"The host controller: status, actions, sessions as byte streams, files, units, logs, processes, secrets and registry logins, applying a bundle, the host's mesh configuration, its services, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
+	Host = define("rookery.host", "1.2.0", "host.<id>, published by rookeryd on every managed host",
+		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
 	Provisioner = define("rookery.provisioner", "1.0.0", "Rookery's Incus and Docker provisioners, and external nodes ext.<id>",
 		"An engine adapter: describe, check, plan, create, destroy, change, power, status, endpoints, list, logs, exec, first contact through the engine, and actions. Every call carries the settings and secrets of the registered provisioner it is for, so one facet serves them all. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
 		provisionerDef)
 	// Hosts is the hosts Rookery keeps.
-	Hosts = define("rookery.hosts", "1.0.0", "rookery.hosts on node rookery",
-		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, actions, applying, roll-outs, the messages hosts kept, and the registries hosts get logins for.",
+	Hosts = define("rookery.hosts", "1.1.0", "rookery.hosts on node rookery",
+		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",
 		hostsDef)
 	// Profiles is hosts' profiles.
 	Profiles = define("rookery.profiles", "1.0.0", "rookery.profiles on node rookery",
@@ -27,8 +27,8 @@ var (
 		"What provisioners made, such as hosts' machines: plan, create, change, destroy and power as jobs, actions, logs, and byte streams to their endpoints.",
 		resourcesDef)
 	// Mesh is the mesh's certificate authority.
-	Mesh = define("rookery.mesh", "1.1.0", "rookery.mesh on node rookery",
-		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs and their rotation, issued certificates and revocation.",
+	Mesh = define("rookery.mesh", "1.2.0", "rookery.mesh on node rookery",
+		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
 	Plugins = define("rookery.plugins", "1.0.0", "rookery.plugins on node rookery",
@@ -103,7 +103,7 @@ var (
 		"The people who sign in, and the groups grants can name.",
 		usersDef)
 	// Console is views for the console.
-	Console = define("rookery.console", "1.0.0", "rookery.console on node rookery",
+	Console = define("rookery.console", "1.1.0", "rookery.console on node rookery",
 		"A sketch: views composed from several facets for the console's pages, one call each.",
 		consoleDef)
 )
