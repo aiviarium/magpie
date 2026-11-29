@@ -93,9 +93,6 @@ func Open(o Options) (*Blobs, error) {
 	return &Blobs{o: o}, nil
 }
 
-// MaxSize is the largest blob.
-func (b *Blobs) MaxSize() uint64 { return b.o.MaxSize }
-
 func (b *Blobs) file(sum []byte) string {
 	h := hex.EncodeToString(sum)
 	return filepath.Join(b.o.Dir, h[:2], h)

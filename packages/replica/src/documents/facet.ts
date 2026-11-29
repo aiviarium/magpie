@@ -56,7 +56,6 @@ export function documentsFacet(id: number): Facet {
   s.method("state", T.string, T.bytes, { idempotent: true })
   s.method("restore", restore, T.uint)
   s.method("close", T.string, T.unit)
-  s.method("flush", T.string, T.unit)
   return b.build()
 }
 
@@ -183,11 +182,6 @@ export function documentsHandlers(
         guard(async () => (await replicas.get(docOf(i.doc))).restore(who(i.who, i.name), i.state)),
       close: async (hex: string) => {
         await replicas.close(docOf(hex))
-        return null
-      },
-      flush: async (hex: string) => {
-        const r = await replicas.peek(docOf(hex))
-        if (r) await r.flush()
         return null
       },
     },

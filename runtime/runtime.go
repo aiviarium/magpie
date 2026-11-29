@@ -1,7 +1,7 @@
 // Package runtime assembles the extension host and the plugins for
 // `rookery serve`: the parts that live outside the facilities (data, raw
 // SQL, settings, connections, documents) plug in through Options, and
-// rookery/cmd wires the rest (plan section 4: cmd is where the domain
+// rookery/cmd wires the rest (plan section 17: cmd is where the domain
 // meets the platform's implementation).
 //
 // A Runtime runs on the leader only: its host's plugins publish their

@@ -9,8 +9,6 @@
 package interfaces
 
 import (
-	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/aiviarium/rookery/interfaces/idl"
@@ -101,33 +99,3 @@ func All() []*Def { return append([]*Def{}, registry...) }
 
 // Internal returns the internal interfaces.
 func Internal() []*Def { return append([]*Def{}, internal...) }
-
-// Lookup finds an interface by name or by name@major.
-func Lookup(name string) (*Def, error) {
-	for _, d := range append(All(), internal...) {
-		if d.Name == name || d.ID() == name {
-			return d, nil
-		}
-	}
-	return nil, fmt.Errorf("interfaces: no interface %q", name)
-}
-
-// MethodID returns the ID of a method of an interface, named
-// "Service.method".
-func MethodID(iface *schema.Interface, name string) (uint64, error) {
-	svc, m, ok := strings.Cut(name, ".")
-	if !ok {
-		return 0, fmt.Errorf("interfaces: method name %q is not Service.method", name)
-	}
-	for _, s := range iface.Services {
-		if s.Name != svc {
-			continue
-		}
-		for _, mm := range s.Methods {
-			if mm.Name == m {
-				return mm.ID, nil
-			}
-		}
-	}
-	return 0, fmt.Errorf("interfaces: %s has no method %s", iface.Name, name)
-}

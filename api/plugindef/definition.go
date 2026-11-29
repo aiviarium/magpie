@@ -1,7 +1,6 @@
 package plugindef
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"regexp"
@@ -421,9 +420,6 @@ func Digest(manifest, definition []byte) []byte {
 	h.Write(definition)
 	return h.Sum(nil)
 }
-
-// SameDigest compares digests.
-func SameDigest(a, b []byte) bool { return len(a) > 0 && bytes.Equal(a, b) }
 
 // Provisioners are the provisioner types the features offer, as
 // plugin/type, sorted.

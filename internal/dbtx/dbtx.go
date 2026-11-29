@@ -75,14 +75,3 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, f func(ctx context.Context, 
 		return f(With(ctx, pool, tx), tx)
 	})
 }
-
-// BeginTx begins a transaction of pool (a savepoint in one already) and
-// answers it with a context that carries it, for a caller that commits
-// or rolls back itself.
-func BeginTx(ctx context.Context, pool *pgxpool.Pool) (context.Context, pgx.Tx, error) {
-	tx, err := On(ctx, pool).Begin(ctx)
-	if err != nil {
-		return ctx, nil, err
-	}
-	return With(ctx, pool, tx), tx, nil
-}

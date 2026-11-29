@@ -45,7 +45,7 @@ type Platform interface {
 }
 
 // Leader is the lock that makes one Rookery server of a database the
-// leader. Only the leader holds the hub link (plan section 13).
+// leader. Only the leader holds the hub link (plan section 5).
 type Leader interface {
 	// Acquire waits until this process is the leader, or ctx ends.
 	Acquire(ctx context.Context) (Lease, error)
