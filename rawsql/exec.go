@@ -36,6 +36,11 @@ func (s *SQL) pool(ctx context.Context, plugin string) (*pgxpool.Pool, error) {
 	if p != nil {
 		return p, nil
 	}
+	// A database whose advisory locks a plugin's role could take serves
+	// no plugin statements; the check is made before each new pool.
+	if err := s.SealAdvisoryLocks(ctx); err != nil {
+		return nil, err
+	}
 	pw, _, err := s.credential(ctx, plugin)
 	if err != nil {
 		return nil, err

@@ -33,6 +33,9 @@ func bun(t *testing.T) string {
 	if err != nil {
 		t.Skip(err)
 	}
+	if err := exthost.CheckCheckout(repo(t)); err != nil {
+		t.Skip(err)
+	}
 	return b
 }
 

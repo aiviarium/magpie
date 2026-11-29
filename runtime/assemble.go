@@ -85,7 +85,18 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		p.SQL, e = rawsql.New(rawsql.Options{Pool: o.Pool, Platform: o.Platform, Key: o.Key, Log: log.With("part", "sql")})
 		return
 	})
-	step("raw SQL's advisory locks", func() error { return p.SQL.SealAdvisoryLocks(ctx) })
+	// An unsealed database turns raw SQL off, not the server: Enable and
+	// every new plugin pool check again, and fail with what to run.
+	step("raw SQL's advisory locks", func() error {
+		if e := p.SQL.SealAdvisoryLocks(ctx); e != nil {
+			var f *api.FailureError
+			if !errors.As(e, &f) || f.Failure.Reason != "rookery.sql.unsealed" {
+				return e
+			}
+			log.Warn("raw SQL for plugins is off", "err", e)
+		}
+		return nil
+	})
 	step("entities", func() (e error) {
 		p.Entities, e = entities.New(entities.Options{Pool: o.Pool, Platform: o.Platform, Log: log.With("part", "entities")})
 		return
