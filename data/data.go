@@ -208,16 +208,34 @@ type InstallOptions struct {
 	Transform func(ctx context.Context, plugin, step string) error
 }
 
-// manifest is the part of plugin.json Install reads.
-type manifest struct {
-	Contributes struct {
+// Declarations are what a plugin keeps in the platform's data: its
+// collections and the kinds of space it brings.
+type Declarations struct {
+	Collections []CollectionDef `json:"collections"`
+	SpaceKinds  []SpaceKindDef  `json:"spaceKinds"`
+}
+
+// SpaceKindDef is a kind of space a plugin brings.
+type SpaceKindDef struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+// ParseDeclarations reads declarations written as JSON and checks them.
+func ParseDeclarations(b []byte) (Declarations, error) {
+	var raw struct {
 		Collections json.RawMessage `json:"collections"`
-		SpaceKinds  []struct {
-			ID          string `json:"id"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-		} `json:"spaceKinds"`
-	} `json:"contributes"`
+		SpaceKinds  []SpaceKindDef  `json:"spaceKinds"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return Declarations{}, fmt.Errorf("the declarations: %v: %w", err, api.ErrInvalid)
+	}
+	cols, err := ParseCollections(raw.Collections)
+	if err != nil {
+		return Declarations{}, err
+	}
+	return Declarations{Collections: cols, SpaceKinds: raw.SpaceKinds}, nil
 }
 
 // lockPlugin serializes changes to one plugin's collections.
@@ -234,19 +252,15 @@ func lockPlugin(ctx context.Context, tx pgx.Tx, plugin string) error {
 // collections, fields, indexes, enum values); any other change needs a
 // migration, and Install says which. It also records the kinds of space
 // the plugin contributes. Running it again changes nothing.
-func (d *Data) Install(ctx context.Context, plugin string, manifestJSON []byte, o InstallOptions) error {
+func (d *Data) Install(ctx context.Context, plugin string, decl Declarations, o InstallOptions) error {
 	if err := ValidPlugin(plugin); err != nil {
 		return err
 	}
 	if plugin == Rookery {
 		return fmt.Errorf("rookery is Rookery's own namespace: %w", api.ErrInvalid)
 	}
-	var m manifest
-	if err := json.Unmarshal(manifestJSON, &m); err != nil {
-		return fmt.Errorf("the manifest of %s: %v: %w", plugin, err, api.ErrInvalid)
-	}
-	defs, err := ParseCollections(m.Contributes.Collections)
-	if err != nil {
+	defs := decl.Collections
+	if err := checkCollections(defs); err != nil {
 		return err
 	}
 	migs, err := parseMigrations(o.Migrations)
@@ -274,7 +288,7 @@ func (d *Data) Install(ctx context.Context, plugin string, manifestJSON []byte, 
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.space_kinds WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
-		for _, k := range m.Contributes.SpaceKinds {
+		for _, k := range decl.SpaceKinds {
 			if k.ID == "" || k.Title == "" {
 				return fmt.Errorf("a space kind of %s has an id and a title: %w", plugin, api.ErrInvalid)
 			}

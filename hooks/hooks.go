@@ -121,28 +121,12 @@ func Open(o Options) (*Hooks, error) {
 	return &Hooks{o: o, unsigned: map[string]*window{}, refused: map[string]*window{}}, nil
 }
 
-// Declared is a webhook in a plugin's manifest.
+// Declared is a webhook of a plugin's definition.
 type Declared struct {
 	ID       string `json:"id"`
 	Job      string `json:"job"`
 	Verify   Verify `json:"verify"`
 	MaxBytes int    `json:"maxBytes"`
-}
-
-// DeclaredOf reads the webhooks of a manifest.
-func DeclaredOf(manifest []byte) ([]Declared, error) {
-	var m struct {
-		Contributes struct {
-			Webhooks []Declared `json:"webhooks"`
-		} `json:"contributes"`
-	}
-	if len(manifest) == 0 {
-		return nil, nil
-	}
-	if err := json.Unmarshal(manifest, &m); err != nil {
-		return nil, fmt.Errorf("%w: the manifest: %v", api.ErrInvalid, err)
-	}
-	return m.Contributes.Webhooks, nil
 }
 
 func checkName(s string) bool {
@@ -167,11 +151,7 @@ func kindOf(plugin, job string) string {
 
 // Declare sets the webhooks a plugin declares, keeping the secrets of
 // those it declared before and dropping those it no longer declares.
-func (h *Hooks) Declare(ctx context.Context, plugin string, manifest []byte) error {
-	ds, err := DeclaredOf(manifest)
-	if err != nil {
-		return err
-	}
+func (h *Hooks) Declare(ctx context.Context, plugin string, ds []Declared) error {
 	if len(ds) > MaxPerPlugin {
 		return fmt.Errorf("%w: a plugin declares at most %d webhooks", api.ErrInvalid, MaxPerPlugin)
 	}

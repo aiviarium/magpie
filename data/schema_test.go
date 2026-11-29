@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,8 +12,13 @@ import (
 	"github.com/aiviarium/rookery/platform/api"
 )
 
-func manifestOf(collections string) []byte {
-	return []byte(`{"contributes": {"collections": ` + collections + `}}`)
+// manifestOf reads collections as JSON, unchecked: Install checks them.
+func manifestOf(collections string) Declarations {
+	var cols []CollectionDef
+	if err := json.Unmarshal([]byte(collections), &cols); err != nil {
+		panic(err)
+	}
+	return Declarations{Collections: cols}
 }
 
 func TestDefinitionsAreValidated(t *testing.T) {
@@ -246,4 +252,12 @@ func TestConcurrentInstalls(t *testing.T) {
 	if cs, err := d2.Collections(ctx, "p1"); err != nil || len(cs) != 1 {
 		t.Fatalf("%v %v", cs, err)
 	}
+}
+
+func mustDecl(s string) Declarations {
+	d, err := ParseDeclarations([]byte(s))
+	if err != nil {
+		panic(err)
+	}
+	return d
 }

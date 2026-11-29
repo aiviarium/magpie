@@ -104,7 +104,7 @@ func code(err error) uint64 {
 func TestAPluginRunsSQLInItsOwnSchemaAndReadsItsCollections(t *testing.T) {
 	e := newEnv(t)
 	e.collection(t)
-	manifest := []byte(`{"database": {"sql": true}}`)
+	manifest := rawsql.Database{SQL: true}
 	if err := e.sql.Provision(e.ctx, "ledger", manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestAPluginRunsSQLInItsOwnSchemaAndReadsItsCollections(t *testing.T) {
 	}
 
 	// Disabled: no statements, the data is kept.
-	if err := e.sql.Provision(e.ctx, "ledger", []byte(`{}`)); err != nil {
+	if err := e.sql.Provision(e.ctx, "ledger", rawsql.Database{}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.sql.Query(e.ctx, "ledger", "select 1", nil)

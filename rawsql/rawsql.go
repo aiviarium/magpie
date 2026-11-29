@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -147,37 +146,18 @@ func (s *SQL) forget(plugin string) {
 	}
 }
 
-// ---- the manifest
-
-// Database is the manifest's "database" section.
+// Database is what a plugin may do with its raw SQL: its manifest's
+// permissions sql and sql:direct.
 type Database struct {
-	SQL    bool `json:"sql"`
-	Direct bool `json:"direct"`
-}
-
-// DatabaseOf reads the "database" section of a plugin.json.
-func DatabaseOf(manifest []byte) (Database, error) {
-	var m struct {
-		Database Database `json:"database"`
-	}
-	if len(manifest) == 0 {
-		return Database{}, nil
-	}
-	if err := json.Unmarshal(manifest, &m); err != nil {
-		return Database{}, fmt.Errorf("%w: the manifest is not JSON: %v", api.ErrInvalid, err)
-	}
-	return m.Database, nil
+	SQL    bool
+	Direct bool
 }
 
 // Provision brings a plugin's raw SQL to what its manifest asks for: its
 // role, schemas, views and grants when it has database.sql, none of them
 // when it has not. Safe to repeat: every install and load calls it. The
 // plugin's SQL migrations are applied with Migrate, after it.
-func (s *SQL) Provision(ctx context.Context, plugin string, manifest []byte) error {
-	d, err := DatabaseOf(manifest)
-	if err != nil {
-		return err
-	}
+func (s *SQL) Provision(ctx context.Context, plugin string, d Database) error {
 	if !d.SQL {
 		_, err := s.Disable(ctx, plugin)
 		return err

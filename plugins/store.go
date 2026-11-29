@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"sort"
 	"sync"
 	"time"
@@ -15,17 +16,36 @@ import (
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
-// Record is an installed plugin.
+// Record is an installed plugin: the one record Rookery keeps of it.
 type Record struct {
-	ID          string
+	ID string
+	// Source and Commit are where it was installed from.
+	Source  string
+	Commit  string
+	Version string
+	// Manifest is plugin.json and Definition the encoded definition, as
+	// they were reviewed and accepted.
+	Manifest   []byte
+	Definition []byte
+	// Dir is the folder its server and client halves run from, or "".
 	Dir         string
-	Source      string
-	Commit      string
-	Manifest    []byte // plugin.json as read at install
 	Enabled     bool
 	Problem     string // why it does not run, or ""
 	InstalledAt time.Time
 	UpdatedAt   time.Time
+}
+
+// Decode reads a record's manifest and definition.
+func (r Record) Decode() (*plugindef.Manifest, *plugindef.Definition, error) {
+	m, err := plugindef.ParseManifest(r.Manifest)
+	if err != nil {
+		return nil, nil, err
+	}
+	d, err := plugindef.DecodeDefinition(r.Definition)
+	if err != nil {
+		return nil, nil, fmt.Errorf("plugin %s: %w", r.ID, err)
+	}
+	return m, d, nil
 }
 
 // Store keeps the installed plugins and the Web Profile's sealed keys.
@@ -128,13 +148,11 @@ func (m *MemoryStore) AddKey(_ context.Context, name string, sealed []byte) ([]b
 // (migration 0170).
 type PGStore struct{ Pool *pgxpool.Pool }
 
-const recordCols = "id, dir, source, source_commit, manifest::text, enabled, problem, installed_at, updated_at"
+const recordCols = "id, dir, source, source_commit, version, manifest, definition, enabled, problem, installed_at, updated_at"
 
 func scanRecord(row pgx.Row) (Record, error) {
 	var r Record
-	var manifest string
-	err := row.Scan(&r.ID, &r.Dir, &r.Source, &r.Commit, &manifest, &r.Enabled, &r.Problem, &r.InstalledAt, &r.UpdatedAt)
-	r.Manifest = []byte(manifest)
+	err := row.Scan(&r.ID, &r.Dir, &r.Source, &r.Commit, &r.Version, &r.Manifest, &r.Definition, &r.Enabled, &r.Problem, &r.InstalledAt, &r.UpdatedAt)
 	return r, err
 }
 
@@ -164,11 +182,11 @@ func (s *PGStore) Get(ctx context.Context, id string) (Record, error) {
 }
 
 func (s *PGStore) Put(ctx context.Context, r Record) error {
-	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, `INSERT INTO rookery.plugins (id, dir, source, source_commit, manifest, enabled, problem)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
-		ON CONFLICT (id) DO UPDATE SET dir = $2, source = $3, source_commit = $4, manifest = $5::jsonb,
-			enabled = $6, problem = $7, updated_at = now()`,
-		r.ID, r.Dir, r.Source, r.Commit, string(r.Manifest), r.Enabled, r.Problem)
+	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, `INSERT INTO rookery.plugins (id, dir, source, source_commit, version, manifest, definition, enabled, problem)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (id) DO UPDATE SET dir = $2, source = $3, source_commit = $4, version = $5, manifest = $6,
+			definition = $7, enabled = $8, problem = $9, updated_at = now()`,
+		r.ID, r.Dir, r.Source, r.Commit, r.Version, r.Manifest, r.Definition, r.Enabled, r.Problem)
 	return err
 }
 

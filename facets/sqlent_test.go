@@ -265,7 +265,7 @@ func TestSchedulesFacet(t *testing.T) {
 func TestSqlFacet(t *testing.T) {
 	e, st, sq := newSqlentEnv(t)
 	ty := e.ty("rookery.data")
-	if err := sq.Provision(e.ctx, "ledger", []byte(`{"database": {"sql": true, "direct": true}}`)); err != nil {
+	if err := sq.Provision(e.ctx, "ledger", rawsql.Database{SQL: true, Direct: true}); err != nil {
 		t.Fatal(err)
 	}
 	stmt := func(sql string, params ...any) value.Struct {

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rookery.dev/schemas/plugin.json",
+  "title": "Rookery plugin manifest",
+  "description": "plugin.json: a plugin's identity, what it requires, its entry points and its permissions. What it contributes is in its definition, plugin.ts.",
+  "type": "object",
+  "required": ["id", "name", "version", "entry"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": {
+      "description": "Lowercase letters, digits and -, starting with a letter, at most 40 long.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "name": { "description": "Its name for people.", "type": "string", "minLength": 1 },
+    "version": {
+      "description": "A semantic version.",
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.+-]*)?$"
+    },
+    "description": { "type": "string" },
+    "license": { "description": "An SPDX expression, such as MIT OR Apache-2.0.", "type": "string" },
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rookery": { "description": "The range of Rookery's plugin API it works with, such as ^1.0.0.", "type": "string" },
+        "plugins": {
+          "description": "Other plugins it needs, by id, each with a version range.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["definition"],
+      "additionalProperties": false,
+      "properties": {
+        "definition": { "description": "Its definition, plugin.ts.", "type": "string", "minLength": 1 },
+        "server": { "description": "Its server half, run in the extension host.", "type": "string", "minLength": 1 },
+        "client": { "description": "Its client half, a web module.", "type": "string", "minLength": 1 }
+      }
+    },
+    "permissions": {
+      "description": "What it may do.",
+      "type": "array",
+      "items": {
+        "enum": ["machines:apply", "data", "sql", "sql:direct", "storage", "jobs", "webhooks", "secrets:read", "hosts:view"]
+      }
+    }
+  }
+}

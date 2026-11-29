@@ -24,13 +24,13 @@ import (
 	"github.com/aiviarium/rookery/platform/store"
 )
 
-const boardManifest = `{"contributes": {
+const boardManifest = `{
   "spaceKinds": [{"id": "board", "title": "Board"}],
   "collections": [
     {"name": "cards", "history": true, "trash": true, "fields": [
       {"name": "title", "type": "text", "required": true, "search": true},
       {"name": "points", "type": "integer"},
-      {"name": "state", "type": "enum", "values": ["open", "done"], "default": "open"}]}]}}`
+      {"name": "state", "type": "enum", "values": ["open", "done"], "default": "open"}]}]}`
 
 const (
 	board   = "plugin:board"
@@ -55,7 +55,11 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Install(ctx, "board", []byte(boardManifest), data.InstallOptions{}); err != nil {
+	decl, err := data.ParseDeclarations([]byte(boardManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Install(ctx, "board", decl, data.InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	fs, err := facets.Build(facets.Deps{Platform: st, Data: d,

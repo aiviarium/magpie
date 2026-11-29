@@ -21,8 +21,7 @@ const (
 	ScopeGlobal Scope = "global"
 )
 
-// CollectionDef is a collection as a plugin declares it in
-// contributes.collections of its manifest.
+// CollectionDef is a collection of a plugin.
 type CollectionDef struct {
 	Name      string     `json:"name"`
 	Scope     Scope      `json:"scope,omitempty"`
@@ -229,7 +228,7 @@ func (f *FieldDef) kind() filter.Kind {
 	return filter.Kind{Type: filter.Text}
 }
 
-// ParseCollections reads and checks contributes.collections.
+// ParseCollections reads collections written as JSON and checks them.
 func ParseCollections(raw json.RawMessage) ([]CollectionDef, error) {
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return nil, nil
@@ -237,26 +236,31 @@ func ParseCollections(raw json.RawMessage) ([]CollectionDef, error) {
 	var defs []CollectionDef
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if err := d.Decode(&defs); err != nil {
-		return nil, fmt.Errorf("contributes.collections: %v: %w", err, api.ErrInvalid)
+		return nil, fmt.Errorf("collections: %v: %w", err, api.ErrInvalid)
 	}
+	return defs, checkCollections(defs)
+}
+
+// checkCollections checks a plugin's collections.
+func checkCollections(defs []CollectionDef) error {
 	seen := map[string]bool{}
 	schemes := map[string]bool{}
 	for i := range defs {
 		if err := defs[i].validate(); err != nil {
-			return nil, err
+			return err
 		}
 		if seen[defs[i].Name] {
-			return nil, fmt.Errorf("collection %s is declared twice: %w", defs[i].Name, api.ErrInvalid)
+			return fmt.Errorf("collection %s is declared twice: %w", defs[i].Name, api.ErrInvalid)
 		}
 		seen[defs[i].Name] = true
 		if e := defs[i].Entity; e != nil {
 			if schemes[e.Scheme] {
-				return nil, fmt.Errorf("scheme %s is used twice: %w", e.Scheme, api.ErrInvalid)
+				return fmt.Errorf("scheme %s is used twice: %w", e.Scheme, api.ErrInvalid)
 			}
 			schemes[e.Scheme] = true
 		}
 	}
-	return defs, nil
+	return nil
 }
 
 // reservedSchemes are the kernel's own URI schemes, which no collection

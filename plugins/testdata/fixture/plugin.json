@@ -2,14 +2,9 @@
   "id": "fixture",
   "name": "Fixture",
   "version": "1.2.0",
-  "apiVersion": "1",
-  "description": "The plugin the tests of platform/plugins and rookery serve run: both halves, a facet with a method, a stream and an admin method, a job kind and a collection.",
-  "host": "host.ts",
-  "client": "client.ts",
-  "contributes": {
-    "collections": [
-      { "name": "notes", "scope": "user", "trash": true, "fields": [{ "name": "text", "type": "text", "required": true, "search": true }] }
-    ],
-    "webhooks": [{ "id": "fixture.push", "job": "fixture.double", "verify": { "scheme": "none" } }]
-  }
+  "description": "The plugin the tests of platform/plugins and rookery serve run: both halves, a facet with a method, a stream and an admin method, a job kind, a collection and a webhook.",
+  "license": "MIT OR Apache-2.0",
+  "requires": { "rookery": "^1.0.0" },
+  "entry": { "definition": "plugin.ts", "server": "host.ts", "client": "client.ts" },
+  "permissions": ["data", "storage", "jobs", "webhooks"]
 }

@@ -1,9 +1,9 @@
 // The fixture's server half: a facet with a method, an admin method and calls back into
 // rookery.storage, the plugin's own state, and rookery.data, its collection of notes; a facet with a
 // stream; and a job kind.
-import { definePlugin, t } from "@rookery/sdk"
+import { defineServer, t } from "@rookery/sdk"
 
-export default definePlugin((rk) => {
+export default defineServer((rk) => {
   rk.facet("", (f) => {
     f.method(
       "greet",

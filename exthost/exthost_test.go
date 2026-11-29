@@ -221,7 +221,8 @@ func activate(ctx context.Context, t *testing.T, h *exthost.Host, s *session.Ses
 	m, _ := node.MethodByName(f, "activate")
 	ty := sval.New(f)
 	conform.AssertImplements(t, f, interfaces.Ext)
-	manifest["id"], manifest["name"], manifest["version"], manifest["host"] = plugin, plugin, "1.0.0", "host.ts"
+	manifest["id"], manifest["name"], manifest["version"] = plugin, plugin, "1.0.0"
+	manifest["entry"] = map[string]any{"definition": "plugin.ts", "server": "host.ts"}
 	mj, _ := json.Marshal(manifest)
 	token, _ := h.Tokens().Issue(exthost.Grant{Plugin: plugin})
 	in := ty.MustStruct("Activate", map[string]any{"plugin": plugin,

@@ -18,31 +18,6 @@ import (
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
-func TestManifest(t *testing.T) {
-	m, err := plugins.ReadManifest("testdata/fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.ID != "fixture" || m.Host != "host.ts" {
-		t.Fatalf("%+v", m)
-	}
-	if w, ok := m.Webhook("push"); !ok || w.Job != "fixture.double" {
-		t.Fatalf("webhook %v %v", w, ok)
-	}
-	for _, bad := range []string{
-		`{"id":"Bad","version":"1.0.0"}`,
-		`{"id":"rookery","version":"1.0.0"}`,
-		`{"id":"x","version":"one"}`,
-		`{"id":"x","version":"1.0.0","host":"../evil.ts"}`,
-		`{"id":"x","version":"1.0.0","contributes":{"webhooks":[{"id":"x.h","job":"y.build"}]}}`,
-		`{"id":"x","version":"1.0.0","contributes":{"webhooks":[{"id":"x.h","job":""}]}}`,
-	} {
-		if _, err := plugins.ParseManifest([]byte(bad)); !errors.Is(err, api.ErrInvalid) {
-			t.Errorf("%s: %v", bad, err)
-		}
-	}
-}
-
 func newKey(t *testing.T) *seal.Key {
 	k, err := seal.ParseKey(seal.Generate())
 	if err != nil {
@@ -116,7 +91,7 @@ func TestPGStore(t *testing.T) {
 	}
 	defer pool.Close()
 	st := &plugins.PGStore{Pool: pool}
-	if err := st.Put(ctx, plugins.Record{ID: "fixture", Dir: "/p", Manifest: []byte(`{"id":"fixture"}`), Enabled: true}); err != nil {
+	if err := st.Put(ctx, plugins.Record{ID: "fixture", Dir: "/p", Version: "1.0.0", Manifest: []byte(`{"id":"fixture"}`), Definition: []byte{0xa0}, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetProblem(ctx, "fixture", "broke"); err != nil {

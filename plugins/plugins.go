@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -30,7 +31,8 @@ import (
 // Installing is a plugin a part installs into.
 type Installing struct {
 	Plugin     string
-	Manifest   []byte // plugin.json
+	Manifest   *plugindef.Manifest
+	Definition *plugindef.Definition
 	Dir        string
 	Migrations []Migration
 	// Transform runs a migration's transform step (migrations/<step>.ts)
@@ -39,8 +41,8 @@ type Installing struct {
 }
 
 // Part is a piece of the platform a plugin installs into: its data
-// (data.Data), its raw SQL (rawsql.SQL), its declared settings and
-// connection types. Runtime adapts each to this.
+// (data.Data), its raw SQL (rawsql.SQL) and its webhooks. Runtime adapts
+// each to this.
 type Part interface {
 	Install(ctx context.Context, p Installing) error
 	Uninstall(ctx context.Context, plugin string, purge bool) error
@@ -65,6 +67,8 @@ type Options struct {
 	// Bun builds a client half that is TypeScript into a single-file
 	// module; "" takes only client halves that are .js already.
 	Bun string
+	// Sandbox evaluates definitions, for InstallDir.
+	Sandbox Sandbox
 	// Caller says who a call that came through the hub acts for.
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
 	Log    *slog.Logger
@@ -89,7 +93,7 @@ type Manager struct {
 
 type running struct {
 	rec      Record
-	manifest *Manifest
+	manifest *plugindef.Manifest
 	revoke   func()
 	facets   []string
 }
@@ -122,26 +126,36 @@ func (m *Manager) signal() {
 	m.mu.Unlock()
 }
 
-// Install installs the plugin in dir, or updates it, and starts it.
-func (m *Manager) Install(ctx context.Context, dir, source string) (Record, error) {
-	return m.InstallAt(ctx, dir, source, "")
+// Install is a plugin to install, as reviewed: its folder, where it came
+// from, and its manifest and definition.
+type Install struct {
+	Dir, Source, Commit string
+	Manifest            *plugindef.Manifest
+	Definition          *plugindef.Definition
 }
 
-// InstallAt is Install that records the source's commit the folder holds.
-func (m *Manager) InstallAt(ctx context.Context, dir, source, commit string) (Record, error) {
+// InstallDir evaluates the plugin in dir in the sandbox and installs it.
+func (m *Manager) InstallDir(ctx context.Context, dir, source, commit string) (Record, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return Record{}, err
 	}
-	man, err := ReadManifest(dir)
+	man, def, err := m.o.Sandbox.Read(ctx, dir)
 	if err != nil {
 		return Record{}, err
 	}
+	return m.Install(ctx, Install{Dir: dir, Source: source, Commit: commit, Manifest: man, Definition: def})
+}
+
+// Install installs a plugin or updates it, and starts it: its parts, its
+// client half, and its record with the definition it was accepted with.
+func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
+	man, dir := in.Manifest, in.Dir
 	migrations, err := ReadMigrations(dir)
 	if err != nil {
 		return Record{}, err
 	}
-	if man.Client != "" {
+	if man.Entry.Client != "" {
 		mod, err := m.buildClient(ctx, man, dir)
 		if err != nil {
 			return Record{}, fmt.Errorf("plugin %s: the client half: %w", man.ID, err)
@@ -150,16 +164,17 @@ func (m *Manager) InstallAt(ctx context.Context, dir, source, commit string) (Re
 		m.modules[man.ID] = mod
 		m.mu.Unlock()
 	}
-	in := Installing{Plugin: man.ID, Manifest: man.Raw, Dir: dir, Migrations: migrations,
+	inst := Installing{Plugin: man.ID, Manifest: man, Definition: in.Definition, Dir: dir, Migrations: migrations,
 		Transform: func(ctx context.Context, migration, step string) error {
 			return m.transform(ctx, man.ID, dir, migration, step)
 		}}
 	for _, p := range m.o.Parts {
-		if err := p.Install(ctx, in); err != nil {
+		if err := p.Install(ctx, inst); err != nil {
 			return Record{}, fmt.Errorf("plugin %s: %w", man.ID, err)
 		}
 	}
-	rec := Record{ID: man.ID, Dir: dir, Source: source, Commit: commit, Manifest: man.Raw, Enabled: true}
+	rec := Record{ID: man.ID, Dir: dir, Source: in.Source, Commit: in.Commit, Version: man.Version, Manifest: man.Raw,
+		Definition: in.Definition.Encoded, Enabled: true}
 	if old, err := m.o.Store.Get(ctx, man.ID); err == nil {
 		rec.Enabled = old.Enabled
 	}
@@ -271,12 +286,12 @@ func (m *Manager) Run(ctx context.Context) error {
 		return err
 	}
 	for _, r := range recs {
-		man, err := ParseManifest(r.Manifest)
+		man, err := plugindef.ParseManifest(r.Manifest)
 		if err != nil {
 			m.log.Warn("an installed plugin's manifest no longer reads", "plugin", r.ID, "err", err)
 			continue
 		}
-		if man.Client != "" {
+		if man.Entry.Client != "" {
 			if mod, err := m.buildClient(ctx, man, r.Dir); err == nil {
 				m.mu.Lock()
 				m.modules[man.ID] = mod
@@ -334,13 +349,13 @@ func (m *Manager) activateAll(ctx context.Context, s *session.Session) {
 
 // activate starts a plugin's host half on s.
 func (m *Manager) activate(ctx context.Context, s *session.Session, rec Record) {
-	man, err := ParseManifest(rec.Manifest)
+	man, err := plugindef.ParseManifest(rec.Manifest)
 	if err != nil {
 		m.fail(ctx, rec.ID, err)
 		return
 	}
 	r := &running{rec: rec, manifest: man}
-	if man.Host != "" {
+	if man.Entry.Server != "" {
 		token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: rec.ID})
 		facets, err := m.callActivate(ctx, s, rec, token)
 		if err != nil {
@@ -408,7 +423,7 @@ func (m *Manager) deactivate(ctx context.Context, s *session.Session, id string)
 	if r == nil {
 		return
 	}
-	if r.manifest.Host != "" {
+	if r.manifest.Entry.Server != "" {
 		if f := s.PeerFacet(exthost.ExtFacet); f != nil {
 			if meth, err := node.MethodByName(f, "deactivate"); err == nil {
 				cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -626,11 +641,11 @@ func (m *Manager) EnqueueWebhook(ctx context.Context, plugin, name string, param
 	if err != nil {
 		return api.Job{}, err
 	}
-	man, err := ParseManifest(rec.Manifest)
+	_, def, err := rec.Decode()
 	if err != nil {
 		return api.Job{}, err
 	}
-	w, ok := man.Webhook(name)
+	w, ok := def.Webhook(name)
 	if !ok {
 		return api.Job{}, fmt.Errorf("plugin %s has no webhook %s: %w", plugin, name, api.ErrNotFound)
 	}
@@ -642,11 +657,11 @@ func (m *Manager) EnqueueWebhook(ctx context.Context, plugin, name string, param
 
 // buildClient makes a plugin's client half a signed single-file module
 // and writes its file where the hub serves it.
-func (m *Manager) buildClient(ctx context.Context, man *Manifest, dir string) (*Module, error) {
+func (m *Manager) buildClient(ctx context.Context, man *plugindef.Manifest, dir string) (*Module, error) {
 	if m.o.Signer == nil {
 		return nil, nil
 	}
-	entry := filepath.Join(dir, man.Client)
+	entry := filepath.Join(dir, man.Entry.Client)
 	var file []byte
 	var err error
 	switch filepath.Ext(entry) {

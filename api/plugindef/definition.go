@@ -1,0 +1,444 @@
+package plugindef
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"regexp"
+	"sort"
+	"sync"
+
+	"github.com/aiviarium/sparrow/go/cbor"
+	"github.com/aiviarium/sparrow/go/schema"
+	"github.com/aiviarium/sparrow/go/value"
+
+	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
+	"github.com/aiviarium/rookery/platform/api"
+)
+
+// Definition is what a plugin's plugin.ts evaluates to, as Go reads it:
+// rookery.plugin@1 PluginDefinition. Encoded is the value as the sandbox
+// encoded it, which Rookery stores and hands on.
+type Definition struct {
+	Features    []Feature
+	Collections []CollectionDef
+	Webhooks    []WebhookDef
+	// Types is the facet document of the plugin's own types, or nil.
+	Types    *schema.Facet
+	Migrates bool
+
+	Encoded []byte
+}
+
+// Feature is a host feature of a definition.
+type Feature struct {
+	ID          string
+	Label       string
+	Description string
+	HostTypes   []string
+	Requires    []string
+	Packages    []string
+	Tasks       string
+	Script      string
+	Units       []string
+	Guide       string
+	Offers      []Offer
+	// Facet is the feature's facet document: the struct type Config and
+	// the service Actions.
+	Facet *schema.Facet
+}
+
+// Offer is a provisioner type a feature offers.
+type Offer struct {
+	Type, Label, Description string
+}
+
+// CollectionDef is a collection of a definition; Row names a struct of
+// Definition.Types.
+type CollectionDef struct {
+	Name, Row, Scope string
+	History, Trash   bool
+}
+
+// WebhookDef is a webhook of a definition.
+type WebhookDef struct {
+	Name, Job string
+	Verify    WebhookVerify
+	MaxBytes  uint64
+}
+
+// WebhookVerify is how a webhook checks a delivery, as hooks.Verify.
+type WebhookVerify struct {
+	Scheme, Algorithm, Header, Prefix, Encoding, TimestampHeader, DeliveryHeader string
+	ToleranceSecs                                                                uint64
+}
+
+var (
+	sandboxOnce  sync.Once
+	sandboxTypes *sval.Types
+	sandboxCodec *value.Codec
+)
+
+// SandboxTypes are the types of rookery.plugin, the sandbox's interface.
+func SandboxTypes() (*sval.Types, *value.Codec) {
+	sandboxOnce.Do(func() {
+		f := conform.Facet(interfaces.Plugin, "rookery.plugin")
+		f.ID = 16
+		sandboxTypes = sval.New(f)
+		c, err := value.New(f)
+		if err != nil {
+			panic(err)
+		}
+		sandboxCodec = c
+	})
+	return sandboxTypes, sandboxCodec
+}
+
+// TypeOf is a reference to a type of rookery.plugin by name.
+func TypeOf(t *sval.Types, name string) schema.TypeRef {
+	for _, td := range t.Facet().Types {
+		if td.Name == name {
+			return schema.Named(td.ID)
+		}
+	}
+	panic("plugins: rookery.plugin has no type " + name)
+}
+
+var featureID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
+
+// DecodeDefinition reads an encoded definition and checks it.
+func DecodeDefinition(b []byte) (*Definition, error) {
+	t, c := SandboxTypes()
+	v, err := c.Decode(TypeOf(t, "PluginDefinition"), b)
+	if err != nil {
+		return nil, fmt.Errorf("the definition: %v: %w", err, api.ErrInvalid)
+	}
+	d, err := definitionIn(t, v)
+	if err != nil {
+		return nil, fmt.Errorf("the definition: %v: %w", err, api.ErrInvalid)
+	}
+	d.Encoded = append([]byte(nil), b...)
+	return d, nil
+}
+
+func strs(l []any) []string {
+	out := make([]string, 0, len(l))
+	for _, x := range l {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func definitionIn(t *sval.Types, v any) (*Definition, error) {
+	m, err := t.Fields("PluginDefinition", v)
+	if err != nil {
+		return nil, err
+	}
+	d := &Definition{}
+	d.Migrates, _ = m["migrates"].(bool)
+	if b, ok := m["types"].([]byte); ok && len(b) > 0 {
+		f, err := schema.DecodeFacet(b)
+		if err != nil {
+			return nil, fmt.Errorf("its types: %v", err)
+		}
+		d.Types = f
+	}
+	seen := map[string]bool{}
+	for _, x := range sval.List(m, "features") {
+		fm, err := t.Fields("FeatureDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		f := Feature{ID: sval.String(fm, "id"), Label: sval.String(fm, "label"), Description: sval.String(fm, "description"),
+			Requires: strs(sval.List(fm, "requires")), Packages: strs(sval.List(fm, "packages")), Tasks: sval.String(fm, "tasks"),
+			Script: sval.String(fm, "script"), Units: strs(sval.List(fm, "units")), Guide: sval.String(fm, "guide")}
+		if !featureID.MatchString(f.ID) {
+			return nil, fmt.Errorf("the feature id %q is not lowercase letters, digits, - and _", f.ID)
+		}
+		if seen[f.ID] {
+			return nil, fmt.Errorf("two features are named %s", f.ID)
+		}
+		seen[f.ID] = true
+		for _, h := range sval.List(fm, "hostTypes") {
+			f.HostTypes = append(f.HostTypes, t.EnumName(h))
+		}
+		for _, o := range sval.List(fm, "offers") {
+			om, err := t.Fields("Offer", o)
+			if err != nil {
+				return nil, err
+			}
+			f.Offers = append(f.Offers, Offer{Type: sval.String(om, "type"), Label: sval.String(om, "label"), Description: sval.String(om, "description")})
+		}
+		b, _ := fm["facet"].([]byte)
+		fac, err := schema.DecodeFacet(b)
+		if err != nil {
+			return nil, fmt.Errorf("feature %s: its facet: %v", f.ID, err)
+		}
+		f.Facet = fac
+		if ConfigType(fac) == nil {
+			return nil, fmt.Errorf("feature %s: its facet has no struct Config", f.ID)
+		}
+		d.Features = append(d.Features, f)
+	}
+	for _, x := range sval.List(m, "collections") {
+		cm, err := t.Fields("CollectionDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		col := CollectionDef{Name: sval.String(cm, "name"), Row: sval.String(cm, "row"), Scope: t.EnumName(cm["scope"])}
+		col.History, _ = cm["history"].(bool)
+		col.Trash, _ = cm["trash"].(bool)
+		d.Collections = append(d.Collections, col)
+	}
+	for _, x := range sval.List(m, "webhooks") {
+		wm, err := t.Fields("WebhookDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		vm, err := t.Fields("WebhookVerify", wm["verify"])
+		if err != nil {
+			return nil, err
+		}
+		d.Webhooks = append(d.Webhooks, WebhookDef{Name: sval.String(wm, "name"), Job: sval.String(wm, "job"), MaxBytes: sval.Uint(wm, "maxBytes"),
+			Verify: WebhookVerify{Scheme: sval.String(vm, "scheme"), Algorithm: sval.String(vm, "algorithm"), Header: sval.String(vm, "header"),
+				Prefix: sval.String(vm, "prefix"), Encoding: sval.String(vm, "encoding"), TimestampHeader: sval.String(vm, "timestampHeader"),
+				DeliveryHeader: sval.String(vm, "deliveryHeader"), ToleranceSecs: sval.Uint(vm, "toleranceSecs")}})
+	}
+	return d, nil
+}
+
+// Value is the definition as a value of rookery.plugin's (and
+// rookery.plugins's) PluginDefinition, for a facet's output.
+func (d *Definition) Value() (any, error) {
+	t, c := SandboxTypes()
+	return c.Decode(TypeOf(t, "PluginDefinition"), d.Encoded)
+}
+
+// Feature finds a feature by id.
+func (d *Definition) Feature(id string) (Feature, bool) {
+	for _, f := range d.Features {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return Feature{}, false
+}
+
+// ConfigType is the struct Config of a feature's facet, or nil.
+func ConfigType(f *schema.Facet) *schema.TypeDef {
+	for i := range f.Types {
+		if f.Types[i].Name == "Config" && f.Types[i].Kind == schema.KindStruct {
+			return &f.Types[i]
+		}
+	}
+	return nil
+}
+
+// Actions are the methods of a feature's service Actions.
+func (f Feature) Actions() []schema.Method {
+	for _, s := range f.Facet.Services {
+		if s.Name == "Actions" {
+			return s.Methods
+		}
+	}
+	return nil
+}
+
+// Annotation reads a CBOR annotation as a Go value (text, bool, numbers,
+// lists, maps); ok is false when it is absent or does not decode.
+func Annotation(a schema.Annotations, key string) (any, bool) {
+	raw, ok := a[key]
+	if !ok {
+		return nil, false
+	}
+	v, err := cbor.Decode(raw, cbor.Options{})
+	if err != nil {
+		return nil, false
+	}
+	return plain(v), true
+}
+
+// plain turns a CBOR tree into the values a profile holds: int64 for
+// integers, []any and map[string]any.
+func plain(v any) any {
+	switch x := v.(type) {
+	case uint64:
+		if x <= 1<<63-1 {
+			return int64(x)
+		}
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = plain(e)
+		}
+		return out
+	case cbor.Map:
+		out := map[string]any{}
+		for _, p := range x {
+			if k, ok := p.Key.(string); ok {
+				out[k] = plain(p.Value)
+			}
+		}
+		return out
+	}
+	return v
+}
+
+// AnnotationText is a text annotation, or "".
+func AnnotationText(a schema.Annotations, key string) string {
+	v, _ := Annotation(a, key)
+	s, _ := v.(string)
+	return s
+}
+
+// Digest names what a review shows and an install accepts: the manifest
+// and the encoded definition.
+func Digest(manifest, definition []byte) []byte {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\x00", len(manifest))
+	h.Write(manifest)
+	h.Write(definition)
+	return h.Sum(nil)
+}
+
+// SameDigest compares digests.
+func SameDigest(a, b []byte) bool { return len(a) > 0 && bytes.Equal(a, b) }
+
+// Provisioners are the provisioner types the features offer, as
+// plugin/type, sorted.
+func (d *Definition) Provisioners(plugin string) []string {
+	var out []string
+	for _, f := range d.Features {
+		for _, o := range f.Offers {
+			out = append(out, plugin+"/"+o.Type)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Encode encodes a definition written in Go, such as a fake's, and sets
+// Encoded.
+func (d *Definition) Encode() ([]byte, error) {
+	t, c := SandboxTypes()
+	features := []any{}
+	for _, f := range d.Features {
+		fb, err := f.Facet.Encode()
+		if err != nil {
+			return nil, fmt.Errorf("feature %s: %w", f.ID, err)
+		}
+		types := []any{}
+		for _, h := range f.HostTypes {
+			types = append(types, t.Enum("HostType."+h))
+		}
+		offers := []any{}
+		for _, o := range f.Offers {
+			om := map[string]any{"type": o.Type, "label": o.Label}
+			if o.Description != "" {
+				om["description"] = o.Description
+			}
+			offers = append(offers, t.MustStruct("Offer", om))
+		}
+		fm := map[string]any{"id": f.ID, "label": f.Label, "hostTypes": types, "requires": anys(f.Requires),
+			"packages": anys(f.Packages), "units": anys(f.Units), "offers": offers, "facet": fb}
+		for k, v := range map[string]string{"description": f.Description, "tasks": f.Tasks, "script": f.Script, "guide": f.Guide} {
+			if v != "" {
+				fm[k] = v
+			}
+		}
+		fs, err := t.Struct("FeatureDefinition", fm)
+		if err != nil {
+			return nil, err
+		}
+		features = append(features, fs)
+	}
+	cols := []any{}
+	for _, col := range d.Collections {
+		cols = append(cols, t.MustStruct("CollectionDefinition", map[string]any{"name": col.Name, "row": col.Row,
+			"scope": t.Enum("CollectionScope." + col.Scope), "history": col.History, "trash": col.Trash}))
+	}
+	hooks := []any{}
+	for _, w := range d.Webhooks {
+		v := w.Verify
+		vm := map[string]any{"scheme": v.Scheme}
+		for k, s := range map[string]string{"algorithm": v.Algorithm, "header": v.Header, "prefix": v.Prefix, "encoding": v.Encoding,
+			"timestampHeader": v.TimestampHeader, "deliveryHeader": v.DeliveryHeader} {
+			if s != "" {
+				vm[k] = s
+			}
+		}
+		if v.ToleranceSecs > 0 {
+			vm["toleranceSecs"] = v.ToleranceSecs
+		}
+		wm := map[string]any{"name": w.Name, "job": w.Job, "verify": t.MustStruct("WebhookVerify", vm)}
+		if w.MaxBytes > 0 {
+			wm["maxBytes"] = w.MaxBytes
+		}
+		hooks = append(hooks, t.MustStruct("WebhookDefinition", wm))
+	}
+	m := map[string]any{"features": features, "collections": cols, "webhooks": hooks, "migrates": d.Migrates}
+	if d.Types != nil {
+		b, err := d.Types.Encode()
+		if err != nil {
+			return nil, err
+		}
+		m["types"] = b
+	}
+	v, err := t.Struct("PluginDefinition", m)
+	if err != nil {
+		return nil, err
+	}
+	b, err := c.Encode(TypeOf(t, "PluginDefinition"), v)
+	if err != nil {
+		return nil, err
+	}
+	d.Encoded = b
+	return b, nil
+}
+
+func anys(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}
+
+// ConfigField is a field of a feature's Config with rookery.ui.label and,
+// unless def is nil, rookery.ui.default, for definitions written in Go.
+func ConfigField(name string, t schema.TypeRef, label string, def any) schema.Field {
+	a := schema.Annotations{"rookery.ui.label": cbor.AppendText(nil, label)}
+	if def != nil {
+		b, err := cbor.AppendValue(nil, def)
+		if err != nil {
+			panic(err)
+		}
+		a["rookery.ui.default"] = b
+	}
+	return schema.Field{Name: name, Type: t, Annotations: a}
+}
+
+// FeatureFacet is a feature's facet with Config of the fields and no
+// actions, for definitions written in Go.
+func FeatureFacet(name, version string, fields ...schema.Field) *schema.Facet {
+	for i := range fields {
+		fields[i].Tag = uint64(i)
+	}
+	return &schema.Facet{Name: name, Version: version,
+		Types: []schema.TypeDef{{ID: 128, Kind: schema.KindStruct, Name: "Config", Fields: fields, Annotations: schema.Annotations{}}}}
+}
+
+// DefinitionOf reads a PluginDefinition value, such as a field of
+// rookery.plugins's PluginInfo or PluginReview, which share its types.
+func DefinitionOf(v any) (*Definition, error) {
+	t, c := SandboxTypes()
+	b, err := c.Encode(TypeOf(t, "PluginDefinition"), v)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeDefinition(b)
+}

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -120,9 +121,17 @@ func (d *deliveries) deliver(_ context.Context, _, _ string, x hooks.Delivery) (
 
 func (d *deliveries) n() int { d.mu.Lock(); defer d.mu.Unlock(); return len(d.got) }
 
-const manifest = `{"contributes": {"webhooks": [
+const manifest = `[
 	{"id": "push", "job": "sync", "verify": {"scheme": "github"}, "maxBytes": 64},
-	{"id": "ping", "job": "ping", "verify": {"scheme": "none"}}]}}`
+	{"id": "ping", "job": "ping", "verify": {"scheme": "none"}}]`
+
+func declared(s string) []hooks.Declared {
+	var ds []hooks.Declared
+	if err := json.Unmarshal([]byte(s), &ds); err != nil {
+		panic(err)
+	}
+	return ds
+}
 
 func open(t *testing.T, o hooks.Options) (context.Context, *store.Store, *hooks.Hooks) {
 	t.Helper()
@@ -141,7 +150,7 @@ func open(t *testing.T, o hooks.Options) (context.Context, *store.Store, *hooks.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Declare(ctx, "gitsync", []byte(manifest)); err != nil {
+	if err := h.Declare(ctx, "gitsync", declared(manifest)); err != nil {
 		t.Fatal(err)
 	}
 	return ctx, st, h
@@ -244,14 +253,14 @@ func TestListener(t *testing.T) {
 		t.Fatalf("list %+v", ws)
 	}
 	// Declared again without ping: ping goes, push keeps its secret.
-	if err := h.Declare(ctx, "gitsync", []byte(`{"contributes": {"webhooks": [{"id": "push", "job": "sync", "verify": {"scheme": "github"}}]}}`)); err != nil {
+	if err := h.Declare(ctx, "gitsync", declared(`[{"id": "push", "job": "sync", "verify": {"scheme": "github"}}]`)); err != nil {
 		t.Fatal(err)
 	}
 	ws, _ = h.List(ctx, "gitsync")
 	if len(ws) != 1 || !ws[0].HasSecret || ws[0].MaxBytes != hooks.DefaultMaxBytes {
 		t.Fatalf("declared again %+v", ws)
 	}
-	if err := h.Declare(ctx, "gitsync", []byte(`{"contributes": {"webhooks": [{"id": "x", "job": "sync", "verify": {"scheme": "md5"}}]}}`)); !errors.Is(err, api.ErrInvalid) {
+	if err := h.Declare(ctx, "gitsync", declared(`[{"id": "x", "job": "sync", "verify": {"scheme": "md5"}}]`)); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("a bad scheme: %v", err)
 	}
 	if err := h.Forget(ctx, "gitsync"); err != nil {

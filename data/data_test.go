@@ -16,7 +16,7 @@ import (
 	"github.com/aiviarium/rookery/platform/store"
 )
 
-const tasksManifest = `{"contributes": {
+const tasksManifest = `{
   "spaceKinds": [{"id": "board", "title": "Board", "description": "Work in columns"}],
   "collections": [
     {"name": "tasks", "history": true, "trash": true,
@@ -41,7 +41,7 @@ const tasksManifest = `{"contributes": {
     {"name": "docs", "scope": "global", "fields": [{"name": "title", "type": "text"}]},
     {"name": "events", "kind": "log", "retention": {"days": 30}, "fields": [{"name": "name", "type": "text"}, {"name": "ms", "type": "integer"}]},
     {"name": "secrets", "scope": "global", "access": {"admin": true}, "fields": [{"name": "v", "type": "text"}]}
-  ]}}`
+  ]}`
 
 type env struct {
 	ctx            context.Context
@@ -74,7 +74,7 @@ func setup(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	if err := d.Install(ctx, "tasks", []byte(tasksManifest), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "tasks", mustDecl(tasksManifest), InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	e := &env{ctx: ctx, st: st, d: d,

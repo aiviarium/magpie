@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -42,8 +43,8 @@ type Options struct {
 	Store plugins.Store
 	// SealKey seals the web keys. Nil serves no client halves.
 	SealKey *seal.Key
-	// Parts install a plugin's data, SQL, settings and connection types
-	// (DataPart, SQLPart, DeclarePart).
+	// Parts install a plugin's data, SQL and webhooks (DataPart, SQLPart,
+	// HooksPart).
 	Parts []plugins.Part
 	// Bun runs the extension host and builds client halves; "" finds it
 	// (exthost.FindBun).
@@ -71,6 +72,8 @@ type Runtime struct {
 	Host    *exthost.Host
 	Plugins *plugins.Manager
 	Signer  *plugins.Signer
+	// Sandbox evaluates plugins' definitions.
+	Sandbox plugins.Sandbox
 }
 
 // New assembles a runtime. It starts nothing.
@@ -129,8 +132,13 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 		}
 		r.Signer = s
 	}
+	sandboxDir := filepath.Join(os.TempDir(), "rookery-exthost")
+	if o.StateDir != "" {
+		sandboxDir = filepath.Join(o.StateDir, "exthost")
+	}
+	r.Sandbox = plugins.Sandbox{Bun: o.Bun, Dir: sandboxDir}
 	mgr = plugins.New(plugins.Options{Host: r.Host, Platform: o.Platform, Store: o.Store, Parts: o.Parts,
-		Signer: r.Signer, WebKeys: o.WebKeys, ModulesDir: o.ModulesDir, Bun: o.Bun, Caller: o.Caller,
+		Signer: r.Signer, WebKeys: o.WebKeys, ModulesDir: o.ModulesDir, Bun: o.Bun, Caller: o.Caller, Sandbox: r.Sandbox,
 		Log: o.Log.With("part", "plugins")})
 	r.Plugins = mgr
 	return r, nil
@@ -149,7 +157,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	go func() { defer wg.Done(); errc <- r.Host.Run(ctx) }()
 	go func() { defer wg.Done(); errc <- r.Plugins.Run(ctx) }()
 	for _, dir := range r.o.Builtin {
-		if _, err := r.Plugins.Install(ctx, dir, "builtin"); err != nil {
+		if _, err := r.Plugins.InstallDir(ctx, dir, "builtin", ""); err != nil {
 			r.o.Log.Error("cannot install a built-in plugin", "dir", dir, "err", err)
 		}
 	}

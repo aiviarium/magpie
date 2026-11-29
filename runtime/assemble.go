@@ -141,37 +141,13 @@ func (p *Parts) Deps(d facets.Deps) facets.Deps {
 }
 
 // Install are the parts a plugin's install goes through, in order: its
-// collections and migrations, its Postgres role, then what its manifest
-// declares. Uninstall runs them backwards.
+// collections and migrations, its Postgres role, then its webhooks.
+// Uninstall runs them backwards.
 func (p *Parts) Install() []plugins.Part {
-	return []plugins.Part{
-		DataPart{p.Data},
-		SQLPart{p.SQL},
-		DeclarePart{p.Settings},
-		DeclarePart{p.Connections},
-		DeclarePart{unpurged{p.Schedules}},
-		DeclarePart{unpurged{p.Hooks}},
-	}
+	return []plugins.Part{DataPart{p.Data}, SQLPart{p.SQL}, HooksPart{p.Hooks}}
 }
 
 // Leader is the parts' background work, run only on the leader.
 func (p *Parts) Leader() []func(ctx context.Context) error {
 	return []func(ctx context.Context) error{p.Data.Run, p.Schedules.Run, p.Hooks.Run, p.Blobs.Run}
-}
-
-// forgetter is a part whose Forget takes no purge: what it holds is the
-// plugin's declarations alone.
-type forgetter interface {
-	Declare(ctx context.Context, plugin string, manifest []byte) error
-	Forget(ctx context.Context, plugin string) error
-}
-
-type unpurged struct{ f forgetter }
-
-func (u unpurged) Declare(ctx context.Context, plugin string, manifest []byte) error {
-	return u.f.Declare(ctx, plugin, manifest)
-}
-
-func (u unpurged) Forget(ctx context.Context, plugin string, _ bool) error {
-	return u.f.Forget(ctx, plugin)
 }

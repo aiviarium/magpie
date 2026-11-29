@@ -114,8 +114,8 @@ func replaySQL(t *testing.T, name, key string) {
 			f["dimensions"] = 2
 		}
 	}
-	manifest, _ := json.Marshal(map[string]any{"contributes": map[string]any{"collections": []any{def}}})
-	if err := d.Install(ctx, "vec", manifest, InstallOptions{}); err != nil {
+	manifest, _ := json.Marshal(map[string]any{"collections": []any{def}})
+	if err := d.Install(ctx, "vec", mustDecl(string(manifest)), InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := d.Collection(ctx, "vec", def["name"].(string))
