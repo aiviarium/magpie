@@ -9,70 +9,70 @@ package idl
 
 // Type IDs of the core library.
 const (
-	TPrincipal     uint64 = 64
-	TUri           uint64 = 65
-	TCursor        uint64 = 66
-	TLabels        uint64 = 67
-	THostId        uint64 = 68
-	TJobId         uint64 = 69
-	TUserId        uint64 = 70
-	TSpaceId       uint64 = 71
-	TMachineId     uint64 = 72
+	TPrincipal uint64 = 64
+	TUri       uint64 = 65
+	TCursor    uint64 = 66
+	TLabels    uint64 = 67
+	THostId    uint64 = 68
+	TJobId     uint64 = 69
+	TUserId    uint64 = 70
+	TSpaceId   uint64 = 71
+	TMachineId uint64 = 72
 	// 73 was ProvisionerId.
-	TRecordId      uint64 = 74
-	TBlobId        uint64 = 75
-	TLevel         uint64 = 76
-	TGrant         uint64 = 77
-	TJobRef        uint64 = 78
-	TValue         uint64 = 79
-	TValueMap      uint64 = 80
-	TProblem       uint64 = 81
-	TErrorDetail   uint64 = 82
-	TPrecondition  uint64 = 83
-	TConflict      uint64 = 84
-	TMissing       uint64 = 85
-	TDenied        uint64 = 86
-	TRetry         uint64 = 87
-	TFailure       uint64 = 88
-	TLogLevel      uint64 = 89
-	TLogItem       uint64 = 90
-	TEndpoint      uint64 = 91
-	TProtocol      uint64 = 92
-	TArgument      uint64 = 93
-	TArgumentKind  uint64 = 94
+	TRecordId     uint64 = 74
+	TBlobId       uint64 = 75
+	TLevel        uint64 = 76
+	TGrant        uint64 = 77
+	TJobRef       uint64 = 78
+	TValue        uint64 = 79
+	TValueMap     uint64 = 80
+	TProblem      uint64 = 81
+	TErrorDetail  uint64 = 82
+	TPrecondition uint64 = 83
+	TConflict     uint64 = 84
+	TMissing      uint64 = 85
+	TDenied       uint64 = 86
+	TRetry        uint64 = 87
+	TFailure      uint64 = 88
+	TLogLevel     uint64 = 89
+	TLogItem      uint64 = 90
+	TEndpoint     uint64 = 91
+	TProtocol     uint64 = 92
+	TArgument     uint64 = 93
+	TArgumentKind uint64 = 94
 	// 95 was ActionInfo and 96 ActionResult.
-	TProgress      uint64 = 97
-	TPluginId      uint64 = 98
+	TProgress uint64 = 97
+	TPluginId uint64 = 98
 )
 
 // References to the core types, for use in definitions.
 var (
-	Principal     = Named(TPrincipal)
-	Uri           = Named(TUri)
-	Cursor        = Named(TCursor)
-	Labels        = Named(TLabels)
-	HostId        = Named(THostId)
-	JobId         = Named(TJobId)
-	UserId        = Named(TUserId)
-	SpaceId       = Named(TSpaceId)
-	MachineId     = Named(TMachineId)
-	RecordId      = Named(TRecordId)
-	BlobId        = Named(TBlobId)
-	LevelT        = Named(TLevel)
-	Grant         = Named(TGrant)
-	JobRef        = Named(TJobRef)
-	ValueT        = Named(TValue)
-	ValueMap      = Named(TValueMap)
-	Problem       = Named(TProblem)
-	ErrorDetail   = Named(TErrorDetail)
-	Precondition  = Named(TPrecondition)
-	Failure       = Named(TFailure)
-	LogLevel      = Named(TLogLevel)
-	LogItem       = Named(TLogItem)
-	Endpoint      = Named(TEndpoint)
-	Argument      = Named(TArgument)
-	Progress      = Named(TProgress)
-	PluginId      = Named(TPluginId)
+	Principal    = Named(TPrincipal)
+	Uri          = Named(TUri)
+	Cursor       = Named(TCursor)
+	Labels       = Named(TLabels)
+	HostId       = Named(THostId)
+	JobId        = Named(TJobId)
+	UserId       = Named(TUserId)
+	SpaceId      = Named(TSpaceId)
+	MachineId    = Named(TMachineId)
+	RecordId     = Named(TRecordId)
+	BlobId       = Named(TBlobId)
+	LevelT       = Named(TLevel)
+	Grant        = Named(TGrant)
+	JobRef       = Named(TJobRef)
+	ValueT       = Named(TValue)
+	ValueMap     = Named(TValueMap)
+	Problem      = Named(TProblem)
+	ErrorDetail  = Named(TErrorDetail)
+	Precondition = Named(TPrecondition)
+	Failure      = Named(TFailure)
+	LogLevel     = Named(TLogLevel)
+	LogItem      = Named(TLogItem)
+	Endpoint     = Named(TEndpoint)
+	Argument     = Named(TArgument)
+	Progress     = Named(TProgress)
+	PluginId     = Named(TPluginId)
 )
 
 // Sigils of the core library's enums.
