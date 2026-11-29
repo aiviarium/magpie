@@ -155,17 +155,25 @@ var pluginNeeds = map[string]string{
 	"rookery.jobs":      "jobs",
 	"rookery.schedules": "jobs",
 	"rookery.secrets":   "secrets:read",
+	"rookery.users":     "people:view",
 }
+
+// pluginFreeMethods are methods (facet/Service.method) every plugin may
+// call on a facet that otherwise needs a permission.
+var pluginFreeMethods = map[string]bool{"rookery.users/Users.me": true}
 
 // pluginFree are the facets every plugin may call: what they hold is the
 // plugin's own (its settings, its types of connection, its topics and
-// events, its audit entries) or the people its calls serve.
+// events, its audit entries).
 var pluginFree = map[string]bool{"rookery.settings": true, "rookery.connections": true, "rookery.topics": true,
-	"rookery.events": true, "rookery.notify": true, "rookery.audit": true, "rookery.users": true}
+	"rookery.events": true, "rookery.notify": true, "rookery.audit": true}
 
 // pluginMay checks that a plugin's manifest asks for the permission a
 // method (Service.method) of a facet needs.
 func pluginMay(a api.Actor, facet, method string) error {
+	if pluginFreeMethods[facet+"/"+method] {
+		return nil
+	}
 	service, _, _ := strings.Cut(method, ".")
 	need, ok := pluginNeeds[facet+"/"+service]
 	if !ok {

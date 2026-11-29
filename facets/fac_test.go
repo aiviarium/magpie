@@ -290,6 +290,12 @@ func TestPluginPermissions(t *testing.T) {
 	if _, err := e.call("plugin:bare@user:mo", "rookery.connections", "Connections.types", nil); err != nil {
 		t.Fatalf("connections: %v", err)
 	}
+	// The people of the installation need people:view; the caller does not.
+	_, err = e.call("plugin:bare@user:mo", "rookery.users", "Users.list", e.ty("rookery.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
+	wantCode(t, "a plugin without people:view", err, status.PermissionDenied)
+	if _, err := e.call("plugin:bare@user:mo", "rookery.users", "Users.me", nil); code(err) == status.PermissionDenied {
+		t.Fatalf("Users.me: %v", err)
+	}
 }
 
 func TestSecretsFacet(t *testing.T) {
