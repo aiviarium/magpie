@@ -29,6 +29,7 @@ func Run(t *testing.T, backing Backing) {
 	t.Run("Grants", func(t *testing.T) { t.Parallel(); grants(t, backing(t)()) })
 	t.Run("Leader", func(t *testing.T) { t.Parallel(); leader(t, backing(t)) })
 	t.Run("Changes", func(t *testing.T) { t.Parallel(); changes(t, backing(t)) })
+	RunMesh(t, backing)
 }
 
 func ctx(t *testing.T) context.Context {

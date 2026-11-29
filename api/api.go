@@ -35,6 +35,8 @@ type Platform interface {
 	HubLinks() HubLinks
 	Grants() Grants
 	Leader() Leader
+	// Mesh is the overlay's addresses, certificates and invites.
+	Mesh() Mesh
 	// Changes is told of every change to the desired state of the hub's
 	// document: hosts, hub links and grants, by this process or another.
 	Changes() Changes
