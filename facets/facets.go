@@ -38,6 +38,7 @@ import (
 	"github.com/aiviarium/rookery/platform/blobs"
 	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/data"
+	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/codes"
 	"github.com/aiviarium/rookery/platform/internal/sval"
@@ -71,6 +72,8 @@ type Deps struct {
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
 	// 5b-documents
+	// Documents serves rookery.documents.
+	Documents *documents.Documents
 	// 5b-plugins
 }
 
