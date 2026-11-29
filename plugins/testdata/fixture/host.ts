@@ -1,6 +1,6 @@
 // The fixture's server half: a facet with a method, an admin method and calls back into
-// rookery.storage, the plugin's own state, and rookery.data, its collection of notes; a facet with a
-// stream; and a job kind.
+// rookery.storage, the plugin's own state, rookery.data, its collection of notes, and the read-only
+// rookery.hosts; a facet with a stream; and a job kind.
 import { defineServer, t } from "@rookery/sdk"
 
 export default defineServer((rk) => {
@@ -33,6 +33,16 @@ export default defineServer((rk) => {
         const count = await ctx.data.notes.count({})
         const changed = await ctx.data.notes.update(row.id, { text: `${text}!` }, { ifRev: row.rev })
         return { id: row.id, found: found.rows.length, count, text: String(changed.text), rev: changed.rev }
+      },
+    )
+    f.method(
+      "hosts",
+      { input: t.unit, output: t.struct({ names: t.list(t.string), first: t.optional(t.string) }) },
+      async (ctx) => {
+        const page = await ctx.api.hosts.list({ types: [], states: [], labels: {} })
+        const names = page.hosts.map((h) => h.name)
+        const first = names[0] ? (await ctx.api.hosts.getByName(names[0])).name : undefined
+        return { names, first }
       },
     )
     f.method("wipe", { level: "manage", input: t.unit, output: t.struct({ wiped: t.bool }) }, () => ({

@@ -6,5 +6,5 @@
   "license": "MIT OR Apache-2.0",
   "requires": { "rookery": "^1.0.0" },
   "entry": { "definition": "plugin.ts", "server": "host.ts", "client": "client.ts" },
-  "permissions": ["data", "storage", "jobs", "webhooks"]
+  "permissions": ["data", "storage", "jobs", "webhooks", "hosts:view"]
 }

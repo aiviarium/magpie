@@ -123,3 +123,9 @@ func Platform() []*Def {
 	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Jobs, Notify,
 		Schedules, Secrets, Settings, Spaces, Storage, Topics, Users}
 }
+
+// PipeViews are the interfaces of node rookery's facets whose read-only
+// part the extension host's pipe also serves: rookery.hosts's list, get,
+// getByName and watch, for plugins with hosts:view. The SDK offers only
+// those methods (sdk/src/api.ts).
+func PipeViews() []*Def { return []*Def{Hosts} }

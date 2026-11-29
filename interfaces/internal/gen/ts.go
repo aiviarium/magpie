@@ -16,8 +16,9 @@ import (
 )
 
 // The TypeScript files gen writes outside interfaces/, by path relative to
-// it: the SDK's (the platform's interfaces, which plugins' server halves
-// call on the extension host's pipe, and the internal ones of that pipe)
+// it: the SDK's (the platform's interfaces and the pipe's views, which
+// plugins' server halves call on the extension host's pipe, and the
+// internal ones of that pipe)
 // and the console's (every published interface).
 const (
 	SDKFile     = "../sdk/src/generated.ts"
@@ -26,12 +27,13 @@ const (
 
 // TSFiles are the TypeScript files.
 func TSFiles() (map[string][]byte, error) {
-	for _, d := range interfaces.Platform() {
+	pipe := append(interfaces.Platform(), interfaces.PipeViews()...)
+	for _, d := range pipe {
 		if err := bareNamesUnique(d); err != nil {
 			return nil, err
 		}
 	}
-	sdk, err := TS(append(interfaces.Platform(), interfaces.Internal()...))
+	sdk, err := TS(append(pipe, interfaces.Internal()...))
 	if err != nil {
 		return nil, err
 	}
