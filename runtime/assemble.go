@@ -40,7 +40,7 @@ type PartsOptions struct {
 	Log       *slog.Logger
 }
 
-// Parts are the platform's parts beyond the facilities (phase 5b), built
+// Parts are the platform's parts beyond the facilities, built
 // once per process and shared by every published node.
 type Parts struct {
 	Data        *data.Data

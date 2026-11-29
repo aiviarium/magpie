@@ -65,8 +65,11 @@ func (m *Manager) refresh(s *session.Session) {
 	}
 	m.mu.Unlock()
 	if s != nil {
-		for _, r := range active {
+		for id, r := range active {
 			for _, name := range r.facets {
+				if p, ok := PluginOf(name); !ok || p != id {
+					continue
+				}
 				if f := s.PeerFacet(name); f != nil {
 					want[name] = f
 				}
@@ -87,7 +90,6 @@ func (m *Manager) refresh(s *session.Session) {
 				def.Annotations[web.AnnModules] = cbor.AppendRaw(cbor.AppendArrayHead(nil, 1), mod.Entry)
 			}
 		}
-		markLevels(def)
 		key, err := def.CanonicalBytes()
 		if err != nil {
 			m.log.Warn("a plugin facet does not encode", "facet", name, "err", err)
@@ -119,31 +121,17 @@ func (m *Manager) refresh(s *session.Session) {
 	}
 }
 
-// markLevels gives a method of level admin (the host's rookery.level
-// annotation) the hub's sparrow.level manage, so the hub lets only those
-// who manage rookery.* call it, besides the check before the relay.
-func markLevels(def *schema.Facet) {
-	for i := range def.Services {
-		for j := range def.Services[i].Methods {
-			mt := &def.Services[i].Methods[j]
-			if levelOf(mt) == "admin" {
-				if mt.Annotations == nil {
-					mt.Annotations = schema.Annotations{}
-				}
-				mt.Annotations["sparrow.level"] = cbor.AppendText(nil, "manage")
-			}
-		}
-	}
-}
-
+// levelOf is a method's sparrow.level, "use" when it has none. The hub
+// lets only those who manage rookery.* call a method at manage, and the
+// relay checks it again before it forwards the call.
 func levelOf(mt *schema.Method) string {
-	raw, ok := mt.Annotations["rookery.level"]
+	raw, ok := mt.Annotations["sparrow.level"]
 	if !ok {
-		return ""
+		return "use"
 	}
 	s, err := cbor.NewDecoder(raw).Text()
 	if err != nil {
-		return ""
+		return "use"
 	}
 	return s
 }
@@ -155,7 +143,7 @@ func (m *Manager) relayFacet(def *schema.Facet, plugin string) (*node.Facet, err
 	for i := range def.Services {
 		for j := range def.Services[i].Methods {
 			mt := &def.Services[i].Methods[j]
-			h := &relay{m: m, plugin: plugin, facet: def.Name, admin: levelOf(mt) == "admin"}
+			h := &relay{m: m, plugin: plugin, facet: def.Name, manage: levelOf(mt) != "use"}
 			svc.RawMethod(def.Services[i].Name+"."+mt.Name, node.Unit, node.Unit, h, node.MethodID(mt.ID))
 		}
 	}
@@ -174,7 +162,7 @@ type relay struct {
 	m      *Manager
 	plugin string
 	facet  string
-	admin  bool
+	manage bool
 }
 
 func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
@@ -228,7 +216,7 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 }
 
 // check is who may call: a person who is not disabled (recorded as
-// seen), a node, or the local socket; for a method of level admin, an
+// seen), a node, or the local socket; for a method at manage, an
 // administrator.
 func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, error) {
 	if r.m.o.Caller == nil {
@@ -255,7 +243,7 @@ func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, er
 	default:
 		return api.Actor{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
-	if r.admin {
+	if r.manage {
 		ok, err := users.IsAdmin(ctx, a.Principal)
 		if err != nil {
 			return api.Actor{}, session.Errorf(status.Unavailable, "%v", err)

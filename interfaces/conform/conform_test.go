@@ -60,7 +60,7 @@ func TestBind(t *testing.T) {
 	if _, err := conform.Bind(interfaces.Jobs, "", map[string]session.Handler{"Jobs.nope": h}); err == nil || !strings.Contains(err.Error(), "Jobs.nope") {
 		t.Fatalf("unknown method: %v", err)
 	}
-	if m := conform.Missing(interfaces.Jobs, map[string]session.Handler{"Jobs.get": h}); len(m) != 12 || m[0] != "Jobs.list" {
+	if m := conform.Missing(interfaces.Jobs, map[string]session.Handler{"Jobs.get": h}); len(m) != 10 || m[0] != "Jobs.list" {
 		t.Fatalf("missing: %v", m)
 	}
 }

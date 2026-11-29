@@ -28,8 +28,6 @@ func buildJobs(d Deps) (*node.Facet, error) {
 		"Jobs.cancel":    f.cancel,
 		"Jobs.retry":     f.retry,
 		"Jobs.enqueue":   f.enqueue,
-		"Workers.take":   f.take,
-		"Workers.report": f.report,
 		"Leases.acquire": f.acquire,
 		"Leases.renew":   f.renew,
 		"Leases.release": f.release,
@@ -330,97 +328,6 @@ func (f *jobsFacet) enqueue(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	return f.refOut(j), nil
-}
-
-// ---- workers
-
-func (f *jobsFacet) take(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
-	in, err := f.input(call, "TakeRequest")
-	if err != nil {
-		return nil, err
-	}
-	r := api.TakeRequest{Kinds: strings_(sval.List(in, "kinds")), Worker: sval.String(in, "worker"),
-		Lease: millis(sval.Uint(in, "leaseMs")), Wait: millis(sval.Uint(in, "waitMs"))}
-	if len(r.Kinds) == 0 {
-		return nil, invalid("a worker takes at least one kind")
-	}
-	for _, k := range r.Kinds {
-		if err := c.own("job kind", k); err != nil {
-			return nil, err
-		}
-	}
-	if r.Worker == "" {
-		r.Worker = c.Principal
-	}
-	cl, err := f.d.Platform.Jobs().Take(ctx, r)
-	if err != nil || cl == nil {
-		return nil, err
-	}
-	return f.mustStruct("Claimed", map[string]any{"job": f.jobOut(cl.Job), "fence": cl.Fence, "leaseUntil": cl.LeaseUntil}), nil
-}
-
-func (f *jobsFacet) report(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
-	in, err := f.input(call, "JobReport")
-	if err != nil {
-		return nil, err
-	}
-	id, ok := uuidIn(in["id"])
-	if !ok {
-		return nil, invalid("a job id is a UUID")
-	}
-	j, err := f.d.Platform.Jobs().Get(ctx, id)
-	if errors.Is(err, api.ErrNotFound) {
-		return nil, f.notFound(id)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if c.own("job kind", j.Kind) != nil {
-		return nil, f.notFound(id)
-	}
-	r := api.JobReport{ID: id, Fence: sval.Uint(in, "fence")}
-	for _, l := range sval.List(in, "log") {
-		m, err := f.t.Fields("LogLine", l)
-		if err != nil {
-			return nil, err
-		}
-		line := api.LogLine{Level: f.t.EnumName(m["level"]), Text: sval.String(m, "text")}
-		if line.Level == "" {
-			line.Level = api.LogInfo
-		}
-		if m["fields"] != nil {
-			if line.Fields, err = f.valuesIn(m["fields"]); err != nil {
-				return nil, err
-			}
-		}
-		r.Log = append(r.Log, line)
-	}
-	if r.Progress, err = f.progressIn(in["progress"]); err != nil {
-		return nil, err
-	}
-	switch name, v := f.t.Variant("JobOutcome", in["outcome"]); name {
-	case "succeeded":
-		r.Done = true
-		if r.Result, err = f.valueIn(v); err != nil {
-			return nil, err
-		}
-	case "failed":
-		r.Done = true
-		fl, err := f.failureIn(v)
-		if err != nil {
-			return nil, err
-		}
-		r.Failure = &fl
-	case "":
-		if in["outcome"] != nil {
-			return nil, invalid("an outcome this side does not know")
-		}
-	}
-	rep, err := f.d.Platform.Jobs().Report(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	return f.mustStruct("Reported", map[string]any{"leaseUntil": rep.LeaseUntil, "cancelRequested": rep.CancelRequested}), nil
 }
 
 // ---- leases

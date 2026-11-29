@@ -1,7 +1,7 @@
 // Package jobs is the platform's job system on top of a Queue, the
 // records a store keeps: enqueueing with the handlers' attempts, retries
 // as new jobs, the leader's worker that claims and runs the handlers in
-// this process, and the take-and-report protocol of outside workers.
+// this process.
 // The store on Postgres and the in-memory fake give it their Queue, so
 // both behave alike.
 //
@@ -58,6 +58,9 @@ type Queue interface {
 	// Reclaim does the same for every running attempt whose claim ran
 	// out, but the jobs in except.
 	Reclaim(ctx context.Context, once []string, except [][16]byte, why api.Failure) ([]api.Job, error)
+	// FailQueued ends every queued job whose kind starts with prefix as
+	// failed with why.
+	FailQueued(ctx context.Context, prefix string, why api.Failure) ([]api.Job, error)
 	// NextReady is when the next queued job of the kinds may run.
 	NextReady(ctx context.Context, kinds []string) (time.Time, bool, error)
 	// Changed is told when a job changes; Queued when a job may be ready.
@@ -230,6 +233,22 @@ func (j *Jobs) Handle(kind string, h api.JobHandler, o api.HandlerOptions) {
 	case j.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Unhandle implements api.Jobs.
+func (j *Jobs) Unhandle(kind string) {
+	j.mu.Lock()
+	delete(j.handlers, kind)
+	j.mu.Unlock()
+}
+
+// FailQueued implements api.Jobs.
+func (j *Jobs) FailQueued(ctx context.Context, kindPrefix string, why api.Failure) (int, error) {
+	if kindPrefix == "" {
+		return 0, fmt.Errorf("a kind prefix is required: %w", api.ErrInvalid)
+	}
+	failed, err := j.q.FailQueued(ctx, kindPrefix, why)
+	return len(failed), err
 }
 
 // Handles implements api.Jobs.
@@ -484,90 +503,6 @@ func safeRun(ctx context.Context, h api.JobHandler, r api.JobRun) (v api.Value, 
 		}
 	}()
 	return h.Run(ctx, r)
-}
-
-// Take implements api.Jobs: it claims a job of kinds no handler in this
-// process runs, waiting up to r.Wait for one.
-func (j *Jobs) Take(ctx context.Context, r api.TakeRequest) (*api.Claimed, error) {
-	if len(r.Kinds) == 0 {
-		return nil, fmt.Errorf("a worker names the kinds it runs: %w", api.ErrInvalid)
-	}
-	for _, k := range r.Kinds {
-		if err := CheckKind(k); err != nil {
-			return nil, err
-		}
-		if j.Handles(k) {
-			return nil, fmt.Errorf("jobs of kind %s run inside Rookery: %w", k, api.ErrInvalid)
-		}
-	}
-	if r.Lease <= 0 || r.Lease > 24*time.Hour {
-		return nil, fmt.Errorf("a worker's lease lasts from a millisecond to a day: %w", api.ErrInvalid)
-	}
-	r.Wait = min(r.Wait, time.Minute)
-	worker := "worker:" + r.Worker
-	deadline := time.Now().Add(r.Wait)
-	queued := j.q.Queued(ctx)
-	for {
-		c, err := j.q.Claim(ctx, r.Kinds, worker, r.Lease)
-		if err != nil || c != nil {
-			return c, err
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return nil, nil
-		}
-		if at, ok, err := j.q.NextReady(ctx, r.Kinds); err == nil && ok {
-			left = min(left, max(time.Until(at), time.Millisecond))
-		}
-		t := time.NewTimer(left)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return nil, ctx.Err()
-		case <-queued:
-		case <-t.C:
-		}
-		t.Stop()
-	}
-}
-
-// Report implements api.Jobs.
-func (j *Jobs) Report(ctx context.Context, r api.JobReport) (api.Reported, error) {
-	for _, l := range r.Log {
-		if !validLevel(l.Level) {
-			return api.Reported{}, fmt.Errorf("a log level is debug, info, warn or error: %w", api.ErrInvalid)
-		}
-	}
-	if len(r.Log) > 0 {
-		if err := j.q.Append(ctx, r.ID, r.Fence, r.Log); err != nil {
-			return api.Reported{}, err
-		}
-	}
-	if r.Progress != nil {
-		if err := j.q.SetProgress(ctx, r.ID, r.Fence, *r.Progress); err != nil {
-			return api.Reported{}, err
-		}
-	}
-	if !r.Done {
-		lease := r.Lease
-		if lease <= 0 {
-			lease = j.o.Lease
-		}
-		return j.q.Heartbeat(ctx, r.ID, r.Fence, lease)
-	}
-	retryIn := time.Duration(-1)
-	if r.Failure != nil {
-		cur, err := j.q.Get(ctx, r.ID)
-		if err != nil {
-			return api.Reported{}, err
-		}
-		retryIn = j.o.Backoff << min(max(cur.Attempt-1, 0), 16)
-	}
-	done, err := j.q.Finish(ctx, r.ID, r.Fence, r.Result, r.Failure, retryIn)
-	if err != nil {
-		return api.Reported{}, err
-	}
-	return api.Reported{CancelRequested: done.CancelRequested}, nil
 }
 
 func validLevel(l string) bool {

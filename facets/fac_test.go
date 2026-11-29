@@ -34,7 +34,7 @@ import (
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
-// The facilities' facets of phase 5b: settings, secrets, connections and
+// The facilities' facets: settings, secrets, connections and
 // blobs, on Postgres. A principal plugin:<id> is that plugin's host half
 // serving no one, and plugin:<id>@user:<sub> serving that person.
 

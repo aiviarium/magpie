@@ -23,7 +23,7 @@ func TestManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "fixture" || m.Host != "host.ts" || len(m.HostJobs()) != 1 {
+	if m.ID != "fixture" || m.Host != "host.ts" {
 		t.Fatalf("%+v", m)
 	}
 	if w, ok := m.Webhook("push"); !ok || w.Job != "fixture.double" {
@@ -34,8 +34,8 @@ func TestManifest(t *testing.T) {
 		`{"id":"rookery","version":"1.0.0"}`,
 		`{"id":"x","version":"one"}`,
 		`{"id":"x","version":"1.0.0","host":"../evil.ts"}`,
-		`{"id":"x","version":"1.0.0","contributes":{"jobs":[{"id":"y.build"}]}}`,
-		`{"id":"x","version":"1.0.0","contributes":{"webhooks":[{"id":"x.h","job":"x.none"}]}}`,
+		`{"id":"x","version":"1.0.0","contributes":{"webhooks":[{"id":"x.h","job":"y.build"}]}}`,
+		`{"id":"x","version":"1.0.0","contributes":{"webhooks":[{"id":"x.h","job":""}]}}`,
 	} {
 		if _, err := plugins.ParseManifest([]byte(bad)); !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%s: %v", bad, err)

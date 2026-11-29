@@ -1,4 +1,4 @@
--- Documents people edit together (phase 5b). A document is a Yjs
+-- Documents people edit together. A document is a Yjs
 -- document: a compacted snapshot and the updates since, one row each, in
 -- order. The extension host keeps the live replica and writes here through
 -- rookery.doctable; Go keeps the rows, versions and permissions. A

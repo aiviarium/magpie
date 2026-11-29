@@ -70,9 +70,9 @@ var (
 	Blobs = define("rookery.blobs", "1.0.0", "rookery.blobs on node rookery",
 		"Files kept by id and hash, sent and read as byte streams.",
 		blobsDef)
-	// Jobs is jobs, workers and leases.
+	// Jobs is jobs and leases.
 	Jobs = define("rookery.jobs", "1.0.0", "rookery.jobs on node rookery",
-		"Jobs and how to follow them, the workers that run them, and leases with fences.",
+		"Jobs and how to follow them, and leases with fences.",
 		jobsDef)
 	// Connections is accounts at outside services.
 	Connections = define("rookery.connections", "1.0.0", "rookery.connections on node rookery",
@@ -111,3 +111,11 @@ var (
 		"This rookery serve's own state, on the local socket only, for the CLI on the same machine.",
 		localDef)
 )
+
+// Platform are the interfaces of the platform's facets that rookery serve
+// also serves on the extension host's pipe session, for plugins' server
+// halves.
+func Platform() []*Def {
+	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Jobs, Notify,
+		Schedules, Secrets, Settings, Spaces, Storage, Topics, Users}
+}
