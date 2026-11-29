@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/exthost"
 )
 

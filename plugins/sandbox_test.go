@@ -2,13 +2,13 @@ package plugins_test
 
 import (
 	"context"
-	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/plugins"
 )

@@ -3,8 +3,8 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"github.com/aiviarium/rookery/platform/api/plugindef"
 
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/sparrow/go/schema"
 
 	"github.com/aiviarium/rookery/platform/data"
