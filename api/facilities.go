@@ -93,7 +93,8 @@ func (a Actor) Trusted() bool {
 
 // Facilities are the platform's parts that the domain, plugins and other
 // callers share: jobs and leases, topics, events, notifications, stored
-// values, grants on resources, the audit record, and people and groups.
+// values, secrets, grants on resources, the audit record, and people and
+// groups.
 type Facilities interface {
 	Jobs() Jobs
 	Leases() Leases
@@ -101,6 +102,7 @@ type Facilities interface {
 	Events() Events
 	Notify() Notify
 	Storage() Storage
+	Secrets() Secrets
 	Access() Access
 	Audit() Audit
 	Users() Users
@@ -528,6 +530,55 @@ type Storage interface {
 	// ErrConflict when ifRevision does not hold.
 	Delete(ctx context.Context, k StorageKey, ifRevision *uint64) (bool, error)
 	List(ctx context.Context, l StorageList) (entries []Entry, next string, err error)
+}
+
+// ---- secrets
+
+// MaxSecret is the largest secret.
+const MaxSecret = 64 << 10
+
+// SecretKey names a secret: its namespace (a plugin's id, or rookery for
+// Rookery's own), its name, and its owner: "" for the namespace's own
+// secret, a person's principal for theirs.
+type SecretKey struct {
+	Namespace string
+	Name      string
+	Owner     string
+}
+
+// Global reports whether the secret is the namespace's own.
+func (k SecretKey) Global() bool { return k.Owner == "" }
+
+// SecretInfo is a secret without its value.
+type SecretInfo struct {
+	Key       SecretKey
+	UpdatedAt time.Time
+	UpdatedBy string
+}
+
+// SecretQuery selects secrets. Zero fields select everything.
+type SecretQuery struct {
+	Namespace string
+	// Owners are the owners to list: "" for the namespaces' own, a
+	// principal for a person's. Nil lists every owner.
+	Owners []string
+}
+
+// Secrets are values sealed at rest under a key Rookery holds outside the
+// database (AES-256-GCM, naming the key by its id). Values come back only
+// from Get; List names them. Who may reach which is the caller's to decide.
+type Secrets interface {
+	// Set stores a secret, new or changed; by is who set it.
+	Set(ctx context.Context, k SecretKey, value []byte, by string) error
+	// Get opens a secret; ErrNotFound when there is none.
+	Get(ctx context.Context, k SecretKey) ([]byte, error)
+	// List names secrets by namespace, name and owner.
+	List(ctx context.Context, q SecretQuery) ([]SecretInfo, error)
+	// Delete removes a secret and answers whether there was one.
+	Delete(ctx context.Context, k SecretKey) (bool, error)
+	// Rename gives a secret another name in its namespace and owner;
+	// ErrExists when that name is taken, ErrNotFound when k is not there.
+	Rename(ctx context.Context, k SecretKey, name, by string) error
 }
 
 // ---- access

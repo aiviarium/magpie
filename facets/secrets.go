@@ -11,7 +11,6 @@ import (
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/secrets"
 )
 
 // rookery.secrets: a namespace's global secrets are its owner's (the
@@ -22,9 +21,6 @@ import (
 type secretsFacet struct{ base }
 
 func buildSecrets(d Deps) (*node.Facet, error) {
-	if d.Secrets == nil {
-		return nil, nil
-	}
 	f := &secretsFacet{newBase(d, interfaces.Secrets, "rookery.secrets")}
 	return f.bind(interfaces.Secrets, "rookery.secrets", map[string]handler{
 		"Secrets.list":   f.list,
@@ -35,15 +31,15 @@ func buildSecrets(d Deps) (*node.Facet, error) {
 	})
 }
 
-func secretResource(k secrets.Key) string { return "secret://" + k.Namespace + "/" + k.Name }
+func secretResource(k api.SecretKey) string { return "secret://" + k.Namespace + "/" + k.Name }
 
 // key reads a SecretKey and checks the caller may use it.
-func (f *secretsFacet) key(c caller, v any) (secrets.Key, error) {
+func (f *secretsFacet) key(c caller, v any) (api.SecretKey, error) {
 	in, err := f.t.Fields("SecretKey", v)
 	if err != nil {
-		return secrets.Key{}, err
+		return api.SecretKey{}, err
 	}
-	k := secrets.Key{Namespace: sval.String(in, "namespace"), Name: sval.String(in, "name")}
+	k := api.SecretKey{Namespace: sval.String(in, "namespace"), Name: sval.String(in, "name")}
 	if k.Namespace == "" {
 		return k, invalid("a secret has a namespace")
 	}
@@ -66,7 +62,7 @@ func (f *secretsFacet) key(c caller, v any) (secrets.Key, error) {
 	return k, nil
 }
 
-func (f *secretsFacet) keyOut(k secrets.Key) value.Struct {
+func (f *secretsFacet) keyOut(k api.SecretKey) value.Struct {
 	scope := "global"
 	if !k.Global() {
 		scope = "user"
@@ -79,7 +75,7 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 	if err != nil {
 		return nil, err
 	}
-	q := secrets.Query{Namespace: sval.String(in, "namespace")}
+	q := api.SecretQuery{Namespace: sval.String(in, "namespace")}
 	if c.Plugin != "" {
 		q.Namespace = c.Plugin
 	}
@@ -96,7 +92,7 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 	if len(owners) == 0 {
 		return []any{}, nil
 	}
-	infos, err := f.d.Secrets.List(ctx, q)
+	infos, err := f.d.Platform.Secrets().List(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +116,7 @@ func (f *secretsFacet) get(ctx context.Context, call *session.ServerCall, c call
 	if err != nil {
 		return nil, err
 	}
-	v, err := f.d.Secrets.Get(ctx, k)
+	v, err := f.d.Platform.Secrets().Get(ctx, k)
 	if err != nil {
 		return nil, err
 	}
@@ -144,12 +140,12 @@ func (f *secretsFacet) set(ctx context.Context, call *session.ServerCall, c call
 		return nil, err
 	}
 	v, _ := in["value"].([]byte)
-	err = f.d.Secrets.Set(ctx, k, v, c.by())
+	err = f.d.Platform.Secrets().Set(ctx, k, v, c.by())
 	f.audit(ctx, c, "secret.set", secretResource(k), api.Values{"scope": scopeName(k)}, err)
 	return nil, err
 }
 
-func scopeName(k secrets.Key) string {
+func scopeName(k api.SecretKey) string {
 	if k.Global() {
 		return "global"
 	}
@@ -165,7 +161,7 @@ func (f *secretsFacet) delete(ctx context.Context, call *session.ServerCall, c c
 	if err != nil {
 		return nil, err
 	}
-	gone, err := f.d.Secrets.Delete(ctx, k)
+	gone, err := f.d.Platform.Secrets().Delete(ctx, k)
 	if gone || err != nil {
 		f.audit(ctx, c, "secret.delete", secretResource(k), api.Values{"scope": scopeName(k)}, err)
 	}
@@ -182,7 +178,7 @@ func (f *secretsFacet) rename(ctx context.Context, call *session.ServerCall, c c
 		return nil, err
 	}
 	name := sval.String(in, "name")
-	err = f.d.Secrets.Rename(ctx, k, name, c.by())
-	f.audit(ctx, c, "secret.rename", secretResource(secrets.Key{Namespace: k.Namespace, Name: name}), api.Values{"from": k.Name}, err)
+	err = f.d.Platform.Secrets().Rename(ctx, k, name, c.by())
+	f.audit(ctx, c, "secret.rename", secretResource(api.SecretKey{Namespace: k.Namespace, Name: name}), api.Values{"from": k.Name}, err)
 	return nil, err
 }

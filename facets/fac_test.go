@@ -30,7 +30,6 @@ import (
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/secrets"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -55,7 +54,6 @@ const (
 
 type facDeps struct {
 	settings    *settings.Settings
-	secrets     *secrets.Secrets
 	connections *connections.Connections
 	blobs       *blobs.Blobs
 	dir         string
@@ -73,10 +71,6 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	se, err := secrets.New(pool, key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	co, err := connections.Open(connections.Options{Pool: pool, Key: key, AllowPrivate: true, TestTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +80,7 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return facDeps{st, se, co, bl, dir}
+	return facDeps{st, co, bl, dir}
 }
 
 func newFacEnv(t *testing.T) (*env, facDeps) {
@@ -101,7 +95,7 @@ func newFacEnv(t *testing.T) (*env, facDeps) {
 		t.Fatal(err)
 	}
 	p := apitest.NewFake().Open()
-	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Secrets: d.secrets, Connections: d.connections, Blobs: d.blobs,
+	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Connections: d.connections, Blobs: d.blobs,
 		Caller: func(_ context.Context, call *session.ServerCall) api.Actor {
 			pr, _ := call.Principal()
 			if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
@@ -138,13 +132,13 @@ func TestFacilitiesImplement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	d := newFacDeps(t, ctx)
-	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings, Secrets: d.secrets,
+	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings,
 		Connections: d.connections, Blobs: d.blobs,
 		Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings, "rookery.secrets": interfaces.Secrets,
+	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings,
 		"rookery.connections": interfaces.Connections, "rookery.blobs": interfaces.Blobs}
 	n := 0
 	for _, f := range fs {

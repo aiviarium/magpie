@@ -3,11 +3,13 @@ package apitest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/events"
@@ -34,6 +36,7 @@ type FakeBackend struct {
 	inbox    map[[16]byte]*api.Notification
 	prefs    map[[2]string]api.NotifyPreference
 	stored   map[string]*api.Entry
+	secrets  map[api.SecretKey]fakeSecret
 	grants   map[[2]string]api.ResourceGrant
 	owners   map[string]string
 	parents  map[string]string
@@ -51,7 +54,7 @@ type FakeBackend struct {
 func NewFake() *FakeBackend {
 	b := &FakeBackend{sig: signal.New(), jobs: map[[16]byte]*fakeJob{}, leases: map[string]*api.FencedLease{},
 		subs: map[[2]string]*fakeSub{}, dead: map[fakeDeadKey]*fakeDead{}, inbox: map[[16]byte]*api.Notification{},
-		prefs: map[[2]string]api.NotifyPreference{}, stored: map[string]*api.Entry{}, grants: map[[2]string]api.ResourceGrant{},
+		prefs: map[[2]string]api.NotifyPreference{}, stored: map[string]*api.Entry{}, secrets: map[api.SecretKey]fakeSecret{}, grants: map[[2]string]api.ResourceGrant{},
 		owners: map[string]string{}, parents: map[string]string{}, users: map[[16]byte]*api.User{},
 		groups: map[[16]byte]*api.Group{}, members: map[[2][16]byte]bool{}}
 	b.adminsID = ids.New()
@@ -84,6 +87,7 @@ func (f *Fake) Topics() api.Topics   { return fakeTopics{f.b} }
 func (f *Fake) Events() api.Events   { return f.bus }
 func (f *Fake) Notify() api.Notify   { return fakeNotify{f.b} }
 func (f *Fake) Storage() api.Storage { return fakeStorage{f.b} }
+func (f *Fake) Secrets() api.Secrets { return fakeSecrets{f.b} }
 func (f *Fake) Access() api.Access   { return fakeAccess{f.b} }
 func (f *Fake) Audit() api.Audit     { return fakeAudit{f.b} }
 func (f *Fake) Users() api.Users     { return fakeUsers{f.b} }
@@ -1009,6 +1013,99 @@ func watchInbox(ctx context.Context, changed <-chan struct{}, newer func(after [
 		}
 	}()
 	return out
+}
+
+// ---- secrets
+
+type fakeSecrets struct{ b *FakeBackend }
+
+type fakeSecret struct {
+	value []byte
+	info  api.SecretInfo
+}
+
+func checkSecretName(name string) error {
+	if name == "" || len(name) > 200 || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("a secret's name is 1 to 200 characters, without control characters: %w", api.ErrInvalid)
+	}
+	return nil
+}
+
+func (x fakeSecrets) Set(_ context.Context, k api.SecretKey, value []byte, by string) error {
+	if k.Namespace == "" {
+		return fmt.Errorf("a secret has a namespace: %w", api.ErrInvalid)
+	}
+	if err := checkSecretName(k.Name); err != nil {
+		return err
+	}
+	if len(value) > api.MaxSecret {
+		return fmt.Errorf("a secret is at most 64 KiB: %w", api.ErrInvalid)
+	}
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	x.b.secrets[k] = fakeSecret{value: append([]byte{}, value...), info: api.SecretInfo{Key: k, UpdatedAt: time.Now(), UpdatedBy: by}}
+	return nil
+}
+
+func (x fakeSecrets) Get(_ context.Context, k api.SecretKey) ([]byte, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	v, ok := x.b.secrets[k]
+	if !ok {
+		return nil, fmt.Errorf("secret %s/%s: %w", k.Namespace, k.Name, api.ErrNotFound)
+	}
+	return append([]byte{}, v.value...), nil
+}
+
+func (x fakeSecrets) List(_ context.Context, q api.SecretQuery) ([]api.SecretInfo, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	out := []api.SecretInfo{}
+	for k, v := range x.b.secrets {
+		if (q.Namespace == "" || k.Namespace == q.Namespace) && (q.Owners == nil || slices.Contains(q.Owners, k.Owner)) {
+			out = append(out, v.info)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i].Key, out[j].Key
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Owner < b.Owner
+	})
+	return out, nil
+}
+
+func (x fakeSecrets) Delete(_ context.Context, k api.SecretKey) (bool, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	_, ok := x.b.secrets[k]
+	delete(x.b.secrets, k)
+	return ok, nil
+}
+
+func (x fakeSecrets) Rename(_ context.Context, k api.SecretKey, name, by string) error {
+	if err := checkSecretName(name); err != nil {
+		return err
+	}
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	v, ok := x.b.secrets[k]
+	if !ok {
+		return fmt.Errorf("secret %s/%s: %w", k.Namespace, k.Name, api.ErrNotFound)
+	}
+	to := k
+	to.Name = name
+	if _, taken := x.b.secrets[to]; taken {
+		return fmt.Errorf("there is a secret %s already: %w", name, api.ErrExists)
+	}
+	delete(x.b.secrets, k)
+	v.info = api.SecretInfo{Key: to, UpdatedAt: time.Now(), UpdatedBy: by}
+	x.b.secrets[to] = v
+	return nil
 }
 
 // ---- storage

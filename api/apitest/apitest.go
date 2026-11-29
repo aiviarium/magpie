@@ -23,8 +23,6 @@ type Backing func(t *testing.T) (open func() api.Platform)
 // Run runs every check.
 func Run(t *testing.T, backing Backing) {
 	t.Run("Hosts", func(t *testing.T) { t.Parallel(); hosts(t, backing(t)()) })
-	t.Run("Secrets", func(t *testing.T) { t.Parallel(); secrets(t, backing(t)()) })
-	t.Run("Settings", func(t *testing.T) { t.Parallel(); settings(t, backing(t)()) })
 	t.Run("HubLinks", func(t *testing.T) { t.Parallel(); hubLinks(t, backing(t)()) })
 	t.Run("Grants", func(t *testing.T) { t.Parallel(); grants(t, backing(t)()) })
 	t.Run("Leader", func(t *testing.T) { t.Parallel(); leader(t, backing(t)) })
@@ -141,64 +139,6 @@ func hosts(t *testing.T, p api.Platform) {
 	}
 	if err := h.Remove(c, made[4].ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("removing twice: %v", err)
-	}
-}
-
-func secrets(t *testing.T, p api.Platform) {
-	c := ctx(t)
-	s := p.Secrets()
-	if _, err := s.Get(c, "hub", "x"); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("missing secret: %v", err)
-	}
-	must(t, s.Put(c, "hub", "b", []byte("one")))
-	must(t, s.Put(c, "hub", "a", []byte("two")))
-	must(t, s.Put(c, "other", "a", []byte("three")))
-	must(t, s.Put(c, "hub", "b", []byte("four")))
-	v, err := s.Get(c, "hub", "b")
-	must(t, err)
-	if string(v) != "four" {
-		t.Fatalf("replaced secret: %q", v)
-	}
-	names, err := s.List(c, "hub")
-	must(t, err)
-	if fmt.Sprint(names) != "[a b]" {
-		t.Fatalf("names: %v", names)
-	}
-	must(t, s.Delete(c, "hub", "a"))
-	if err := s.Delete(c, "hub", "a"); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("deleting twice: %v", err)
-	}
-	if err := s.Put(c, "", "x", nil); !errors.Is(err, api.ErrInvalid) {
-		t.Fatalf("no scope: %v", err)
-	}
-}
-
-func settings(t *testing.T, p api.Platform) {
-	c := ctx(t)
-	s := p.Settings()
-	if _, err := s.Get(c, "hub.url"); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("missing setting: %v", err)
-	}
-	if err := s.Set(c, "x", []byte("{nope")); !errors.Is(err, api.ErrInvalid) {
-		t.Fatalf("not JSON: %v", err)
-	}
-	must(t, s.Set(c, "hub.url", []byte(`"wss://a"`)))
-	must(t, s.Set(c, "hub.pin", []byte(`"ab"`)))
-	must(t, s.Set(c, "other", []byte(`1`)))
-	must(t, s.Set(c, "hub.url", []byte(`"wss://b"`)))
-	v, err := s.Get(c, "hub.url")
-	must(t, err)
-	if string(v) != `"wss://b"` {
-		t.Fatalf("value: %s", v)
-	}
-	all, err := s.List(c, "hub.")
-	must(t, err)
-	if len(all) != 2 || string(all["hub.pin"]) != `"ab"` {
-		t.Fatalf("list: %v", all)
-	}
-	must(t, s.Delete(c, "hub.pin"))
-	if err := s.Delete(c, "hub.pin"); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("deleting twice: %v", err)
 	}
 }
 

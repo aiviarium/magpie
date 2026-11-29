@@ -21,7 +21,6 @@ import (
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/secrets"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -49,7 +48,6 @@ type Parts struct {
 	Schedules   *schedules.Schedules
 	Hooks       *hooks.Hooks
 	Settings    *settings.Settings
-	Secrets     *secrets.Secrets
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
 	Documents   *documents.Documents
@@ -116,10 +114,6 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Log: log.With("part", "settings")})
 		return
 	})
-	step("secrets", func() (e error) {
-		p.Secrets, e = secrets.New(o.Pool, o.Key)
-		return
-	})
 	step("connections", func() (e error) {
 		p.Connections, e = connections.Open(connections.Options{Pool: o.Pool, Key: o.Key, Log: log.With("part", "connections")})
 		return
@@ -141,7 +135,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 // Deps fills the parts into the facets' dependencies.
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
 	d.Data, d.SQL, d.Entities, d.Schedules = p.Data, p.SQL, p.Entities, p.Schedules
-	d.Settings, d.Secrets, d.Connections, d.Blobs = p.Settings, p.Secrets, p.Connections, p.Blobs
+	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
 	d.Documents = p.Documents
 	return d
 }

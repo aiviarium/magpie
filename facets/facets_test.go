@@ -151,7 +151,7 @@ func TestImplementsInterfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := map[string]*interfaces.Def{"rookery.access": interfaces.Access, "rookery.audit": interfaces.Audit,
-		"rookery.events": interfaces.Events, "rookery.jobs": interfaces.Jobs, "rookery.notify": interfaces.Notify,
+		"rookery.events": interfaces.Events, "rookery.jobs": interfaces.Jobs, "rookery.notify": interfaces.Notify, "rookery.secrets": interfaces.Secrets,
 		"rookery.storage": interfaces.Storage, "rookery.topics": interfaces.Topics, "rookery.users": interfaces.Users}
 	if len(fs) != len(defs) || len(fs) != len(facets.Names) {
 		t.Fatalf("%d facets", len(fs))

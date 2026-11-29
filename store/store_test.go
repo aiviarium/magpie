@@ -91,7 +91,8 @@ func TestSecretsAreSealedAtRest(t *testing.T) {
 	url, key := pgtest.URL(t), newKey(t)
 	s := open(t, url, key)
 	ctx := context.Background()
-	if err := s.Secrets().Put(ctx, "hub", "link", []byte("plain-secret-value")); err != nil {
+	link := api.SecretKey{Namespace: "rookery", Name: "link"}
+	if err := s.Secrets().Set(ctx, link, []byte("plain-secret-value"), "node:rookery"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.HubLinks().Put(ctx, api.HubLink{Node: "rookery", SecretName: "rk-1", Credential: []byte("plain-credential")}); err != nil {
@@ -109,15 +110,25 @@ func TestSecretsAreSealedAtRest(t *testing.T) {
 	}
 	// Under another key nothing opens.
 	other := open(t, url, newKey(t))
-	if _, err := other.Secrets().Get(ctx, "hub", "link"); err == nil {
+	if _, err := other.Secrets().Get(ctx, link); err == nil {
 		t.Fatal("a secret opens under another key")
 	}
 	// A sealed value moved to another row does not open there.
-	if _, err := s.Pool().Exec(ctx, "INSERT INTO rookery.secrets (scope, name, sealed) VALUES ('hub', 'copy', $1)", a); err != nil {
+	for _, k := range []api.SecretKey{{Namespace: "rookery", Name: "copy"}, {Namespace: "rookery", Name: "link", Owner: "user:ada"}, {Namespace: "notes", Name: "link"}} {
+		if _, err := s.Pool().Exec(ctx, "INSERT INTO rookery.secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, '')",
+			k.Namespace, k.Owner, k.Name, a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Secrets().Get(ctx, k); err == nil {
+			t.Fatalf("a sealed value copied to %+v opens", k)
+		}
+	}
+	// A rename seals the value again under its new name.
+	if err := s.Secrets().Rename(ctx, link, "link2", "node:rookery"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Secrets().Get(ctx, "hub", "copy"); err == nil {
-		t.Fatal("a copied sealed value opens")
+	if v, err := s.Secrets().Get(ctx, api.SecretKey{Namespace: "rookery", Name: "link2"}); err != nil || string(v) != "plain-secret-value" {
+		t.Fatalf("after a rename: %q %v", v, err)
 	}
 }
 

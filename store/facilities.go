@@ -27,6 +27,7 @@ func (s *Store) Topics() api.Topics   { return topics{s} }
 func (s *Store) Events() api.Events   { return s.bus }
 func (s *Store) Notify() api.Notify   { return notify{s} }
 func (s *Store) Storage() api.Storage { return storage{s} }
+func (s *Store) Secrets() api.Secrets { return secrets{s} }
 func (s *Store) Access() api.Access   { return access{s} }
 func (s *Store) Audit() api.Audit     { return audit{s} }
 func (s *Store) Users() api.Users     { return users{s} }

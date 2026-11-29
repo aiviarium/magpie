@@ -1,6 +1,7 @@
 package apitest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,8 @@ func RunFacilities(t *testing.T, backing FacilitiesBacking) {
 	t.Run("Events", func(t *testing.T) { t.Parallel(); eventsCheck(t, backing(t)()) })
 	t.Run("Notify", func(t *testing.T) { t.Parallel(); notifyCheck(t, backing(t)()) })
 	t.Run("Storage", func(t *testing.T) { t.Parallel(); storage(t, backing(t)()) })
+	t.Run("StorageValues", func(t *testing.T) { t.Parallel(); storageValues(t, backing(t)()) })
+	t.Run("Secrets", func(t *testing.T) { t.Parallel(); secrets(t, backing(t)()) })
 	t.Run("Access", func(t *testing.T) { t.Parallel(); access(t, backing(t)()) })
 	t.Run("Audit", func(t *testing.T) { t.Parallel(); audit(t, backing(t)()) })
 	t.Run("Users", func(t *testing.T) { t.Parallel(); users(t, backing(t)()) })
@@ -628,6 +631,83 @@ func storage(t *testing.T, f api.Facilities) {
 	if _, err := s.Set(c, g, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A stored value comes back with its types: whole numbers stay integers,
+// bytes, times and UUIDs stay themselves, however deep.
+func storageValues(t *testing.T, f api.Facilities) {
+	c := ctx(t)
+	s := f.Storage()
+	k := api.StorageKey{Namespace: "ns", Scope: api.StorageGlobal, Key: "v"}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6000000, time.UTC)
+	v := api.Values{"int": int64(3), "float": 2.5, "whole": 4.0, "text": "x", "bytes": []byte{0, 1}, "at": at,
+		"id": api.UUID{1}, "none": nil, "list": []any{int64(1), "a", api.Values{"deep": int64(-2)}}, "map": api.Values{"$x": true}}
+	_, err := s.Set(c, k, v, nil)
+	must(t, err)
+	e, err := s.Get(c, k)
+	must(t, err)
+	got, _ := e.Value.(map[string]any)
+	if got["int"] != int64(3) || got["float"] != 2.5 || got["whole"] != 4.0 || got["text"] != "x" || got["id"] != (api.UUID{1}) || got["none"] != nil {
+		t.Fatalf("scalars: %#v", got)
+	}
+	if b, _ := got["bytes"].([]byte); !bytes.Equal(b, []byte{0, 1}) {
+		t.Fatalf("bytes: %#v", got["bytes"])
+	}
+	if tm, _ := got["at"].(time.Time); !tm.Equal(at) {
+		t.Fatalf("time: %#v", got["at"])
+	}
+	l, _ := got["list"].([]any)
+	if len(l) != 3 || l[0] != int64(1) || l[2].(map[string]any)["deep"] != int64(-2) {
+		t.Fatalf("list: %#v", got["list"])
+	}
+	if m, _ := got["map"].(map[string]any); m["$x"] != true {
+		t.Fatalf("map: %#v", got["map"])
+	}
+}
+
+func secrets(t *testing.T, f api.Facilities) {
+	c := ctx(t)
+	s := f.Secrets()
+	g := api.SecretKey{Namespace: "notes", Name: "token"}
+	ada := api.SecretKey{Namespace: "notes", Name: "token", Owner: "user:ada"}
+	_, err := s.Get(c, g)
+	is(t, err, api.ErrNotFound, "a missing secret")
+	must(t, s.Set(c, g, []byte("global-1"), "plugin:notes"))
+	must(t, s.Set(c, ada, []byte("ada-1"), "user:ada"))
+	must(t, s.Set(c, g, []byte("global-2"), "plugin:notes"))
+	must(t, s.Set(c, api.SecretKey{Namespace: "rookery", Name: "token"}, []byte("other"), "node:rookery"))
+	for k, want := range map[api.SecretKey]string{g: "global-2", ada: "ada-1"} {
+		if v, err := s.Get(c, k); err != nil || string(v) != want {
+			t.Fatalf("%+v: %q %v", k, v, err)
+		}
+	}
+	list, err := s.List(c, api.SecretQuery{Namespace: "notes", Owners: []string{"", "user:bo"}})
+	must(t, err)
+	if len(list) != 1 || !list[0].Key.Global() || list[0].UpdatedBy != "plugin:notes" || list[0].UpdatedAt.IsZero() {
+		t.Fatalf("list: %+v", list)
+	}
+	if all, _ := s.List(c, api.SecretQuery{}); len(all) != 3 || all[0].Key != g || all[1].Key != ada || all[2].Key.Namespace != "rookery" {
+		t.Fatalf("list all: %+v", all)
+	}
+	must(t, s.Rename(c, ada, "token2", "user:ada"))
+	ada2 := api.SecretKey{Namespace: "notes", Name: "token2", Owner: "user:ada"}
+	if v, err := s.Get(c, ada2); err != nil || string(v) != "ada-1" {
+		t.Fatalf("after a rename: %q %v", v, err)
+	}
+	is(t, s.Rename(c, ada, "x", "user:ada"), api.ErrNotFound, "renaming a missing one")
+	must(t, s.Set(c, ada, []byte("again"), "user:ada"))
+	is(t, s.Rename(c, ada, "token2", "user:ada"), api.ErrExists, "renaming onto another")
+	is(t, s.Set(c, g, make([]byte, api.MaxSecret+1), "x"), api.ErrInvalid, "too big")
+	is(t, s.Set(c, api.SecretKey{Namespace: "notes", Name: "a\nb"}, nil, "x"), api.ErrInvalid, "a bad name")
+	is(t, s.Set(c, api.SecretKey{Name: "x"}, nil, "x"), api.ErrInvalid, "no namespace")
+	if ok, err := s.Delete(c, g); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, _ := s.Delete(c, g); ok {
+		t.Fatal("deleting twice")
+	}
+	_, err = s.Get(c, g)
+	is(t, err, api.ErrNotFound, "after delete")
 }
 
 func access(t *testing.T, f api.Facilities) {
