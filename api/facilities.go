@@ -230,43 +230,20 @@ type JobRun interface {
 	Progress(ctx context.Context, p Progress) error
 }
 
-// TakeRequest asks for a job, as an outside worker.
-type TakeRequest struct {
-	Kinds  []string
-	Worker string // the worker's name, for the record
-	Lease  time.Duration
-	Wait   time.Duration // wait this long for a job when none is queued
-}
-
-// Claimed is a job a worker took.
+// Claimed is a job the worker took.
 type Claimed struct {
 	Job        Job
-	Fence      uint64 // every report names it
+	Fence      uint64
 	LeaseUntil time.Time
 }
 
-// JobReport is what a worker says about a job it holds.
-type JobReport struct {
-	ID       [16]byte
-	Fence    uint64
-	Log      []LogLine
-	Progress *Progress
-	// Done ends the attempt: with Failure set it failed, else it
-	// succeeded with Result. Without Done the lease is renewed.
-	Done    bool
-	Result  Value
-	Failure *Failure
-	Lease   time.Duration // the renewal; 0 keeps the length it was taken with
-}
-
-// Reported is what a worker learns from a report.
+// Reported is what a worker learns when it renews its claim.
 type Reported struct {
 	LeaseUntil      time.Time
 	CancelRequested bool
 }
 
-// Jobs are jobs, the handlers in this process that run them, and the
-// outside workers that take them.
+// Jobs are jobs and the handlers in this process that run them.
 type Jobs interface {
 	Enqueue(ctx context.Context, j NewJob) (Job, error)
 	Get(ctx context.Context, id [16]byte) (Job, error)
@@ -286,17 +263,17 @@ type Jobs interface {
 	// Handle registers the handler of a kind in this process, replacing
 	// one before. Work runs it.
 	Handle(kind string, h JobHandler, o HandlerOptions)
+	// Unhandle removes the handler of a kind. Its queued jobs wait.
+	Unhandle(kind string)
+	// FailQueued fails every queued job whose kind starts with kindPrefix,
+	// such as a plugin's on uninstall, and answers how many.
+	FailQueued(ctx context.Context, kindPrefix string, why Failure) (int, error)
 	// Handles reports whether a handler in this process runs a kind.
 	Handles(kind string) bool
 	// Work claims and runs the jobs of the registered kinds until ctx
 	// ends. Only the leader works: it first ends what a stopped leader
 	// left running.
 	Work(ctx context.Context) error
-
-	// Take and Report are for workers outside this process, which run
-	// kinds no handler here runs.
-	Take(ctx context.Context, r TakeRequest) (*Claimed, error)
-	Report(ctx context.Context, r JobReport) (Reported, error)
 }
 
 // ---- leases

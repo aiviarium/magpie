@@ -246,31 +246,13 @@ func TestJobs(t *testing.T) {
 	wantCode(t, "retrying a job that succeeded", err, status.FailedPrecondition)
 }
 
-func TestWorkersAndLeases(t *testing.T) {
+func TestLeases(t *testing.T) {
 	e := newEnv(t)
 	e.seen()
 	jt := e.ty("rookery.jobs")
-	ref := e.must(hst, "rookery.jobs", "Jobs.enqueue", jt.MustStruct("Enqueue", map[string]any{"kind": "host.0a.scan", "params": map[string]any{}}))
-	id := e.fields("rookery.jobs", "JobRef", ref)["id"]
-	_, err := e.call(hst, "rookery.jobs", "Workers.take", jt.MustStruct("TakeRequest", map[string]any{"kinds": []any{"other.scan"}, "worker": "w", "leaseMs": uint64(5000)}))
-	wantCode(t, "taking another's kind", err, status.PermissionDenied)
-	cl := e.fields("rookery.jobs", "Claimed", e.must(hst, "rookery.jobs", "Workers.take",
-		jt.MustStruct("TakeRequest", map[string]any{"kinds": []any{"host.0a.scan"}, "worker": "w", "leaseMs": uint64(5000), "waitMs": uint64(1000)})))
-	fence := cl["fence"]
-	rep := jt.MustStruct("JobReport", map[string]any{"id": id, "fence": fence,
-		"log":     []any{jt.MustStruct("LogLine", map[string]any{"level": jt.Enum("LogLevel.warn"), "text": "half"})},
-		"outcome": jt.MustUnion("JobOutcome", "succeeded", text(jt, "ok"))})
-	e.must(hst, "rookery.jobs", "Workers.report", rep)
-	j := e.fields("rookery.jobs", "Job", e.must(hst, "rookery.jobs", "Jobs.get", id))
-	if jt.EnumName(j["state"]) != "succeeded" || j["logSize"] != uint64(1) {
-		t.Fatalf("reported job %v", j)
-	}
-	_, err = e.call(hst, "rookery.jobs", "Workers.report", rep)
-	wantCode(t, "reporting an ended job", err, status.Aborted)
-
 	l := e.fields("rookery.jobs", "Lease", e.must(hst, "rookery.jobs", "Leases.acquire",
 		jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "a", "ttlMs": uint64(5000)})))
-	_, err = e.call(mo, "rookery.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
+	_, err := e.call(mo, "rookery.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
 	wantCode(t, "a lease in another's namespace", err, status.PermissionDenied)
 	_, err = e.call("", "rookery.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
 	wantCode(t, "a held lease", err, status.Aborted)

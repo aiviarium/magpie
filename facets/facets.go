@@ -460,17 +460,6 @@ func (b base) progressOut(p *api.Progress) any {
 	return b.mustStruct("Progress", m)
 }
 
-func (b base) progressIn(v any) (*api.Progress, error) {
-	if v == nil {
-		return nil, nil
-	}
-	m, err := b.t.Fields("Progress", v)
-	if err != nil {
-		return nil, err
-	}
-	return &api.Progress{Done: sval.Uint(m, "done"), Total: sval.Uint(m, "total"), Note: sval.String(m, "note")}, nil
-}
-
 func (b base) levelOut(l api.Level) any {
 	if l == api.LevelNone {
 		return nil

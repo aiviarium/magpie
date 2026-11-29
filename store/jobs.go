@@ -375,6 +375,15 @@ func (q queue) Reclaim(ctx context.Context, once []string, except [][16]byte, wh
 	return q.endClaims(ctx, once, why, "claimed_until < now() AND id <> ALL($3::uuid[]) AND $4::bool", except, true)
 }
 
+func (q queue) FailQueued(ctx context.Context, prefix string, why api.Failure) ([]api.Job, error) {
+	rows, err := dbtx.On(ctx, q.s.pool).Query(ctx, `UPDATE rookery.jobs SET state = 'failed', failure = $2::jsonb, finished_at = now()
+		WHERE state = 'queued' AND starts_with(kind, $1) RETURNING `+jobCols, prefix, string(failureBytes(&why)))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (api.Job, error) { return scanJob(r) })
+}
+
 func (q queue) NextReady(ctx context.Context, kinds []string) (time.Time, bool, error) {
 	var at *time.Time
 	err := dbtx.On(ctx, q.s.pool).QueryRow(ctx, "SELECT min(run_after) FROM rookery.jobs WHERE state = 'queued' AND kind = ANY($1)", kinds).Scan(&at)
