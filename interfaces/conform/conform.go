@@ -1,0 +1,142 @@
+// Package conform helps a facet implement a Rookery interface: it derives
+// the facet definition from the interface, binds handlers to it by method
+// name, and checks in one line that a facet implements an interface, with
+// Sparrow's own check (core 6.5).
+package conform
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/idl"
+	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/schema"
+	"github.com/aiviarium/sparrow/go/session"
+)
+
+// Facet returns a facet definition that implements an interface: its
+// types, services and sigils, the core error-detail types its errors carry,
+// and implements set to the interface hash. An empty name means the
+// interface's name. The facet ID is left 0 for the node to choose.
+func Facet(d *interfaces.Def, name string) *schema.Facet {
+	iface := d.Interface()
+	if name == "" {
+		name = iface.Name
+	}
+	f := &schema.Facet{
+		Name: name, Version: iface.Version,
+		Types: iface.Types, Services: iface.Services, Sigils: iface.Sigils,
+		Implements: d.Hash(), Retired: []schema.Retired{}, Annotations: schema.Annotations{},
+	}
+	ts, ss := idl.ErrorDetailTypes()
+	for _, t := range ts {
+		if f.Type(t.ID) == nil {
+			f.Types = append(f.Types, t)
+		}
+	}
+	for _, s := range ss {
+		if f.Sigil(s.ID) == nil {
+			f.Sigils = append(f.Sigils, s)
+		}
+	}
+	return f.Canonical()
+}
+
+// Implements reports why a facet does not implement an interface: it must
+// claim the interface's hash, and conform to it.
+func Implements(f *schema.Facet, d *interfaces.Def) error {
+	if err := d.Err(); err != nil {
+		return err
+	}
+	if f.Implements == nil {
+		return fmt.Errorf("conform: facet %q claims no interface; it should claim %s %x", f.Name, d.ID(), d.Hash())
+	}
+	if err := schema.VerifyImplements(f, d.Interface()); err != nil {
+		return fmt.Errorf("conform: facet %q and %s: %w", f.Name, d.ID(), err)
+	}
+	return nil
+}
+
+// AssertImplements fails the test unless a facet implements an interface.
+// The facet is a *schema.Facet, a schema.Facet or a *node.Facet.
+func AssertImplements(t testing.TB, facet any, d *interfaces.Def) {
+	t.Helper()
+	var f *schema.Facet
+	switch v := facet.(type) {
+	case *schema.Facet:
+		f = v
+	case schema.Facet:
+		f = &v
+	case *node.Facet:
+		f = &v.Def
+	default:
+		t.Fatalf("conform: %T is not a facet", facet)
+		return
+	}
+	if err := Implements(f, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Bind builds a node facet that implements an interface, with handlers by
+// method name, "Service.method". Methods without a handler answer
+// unimplemented. A name the interface does not have is an error.
+//
+// Sparrow's node.FacetBuilder assigns type IDs itself and cannot start from
+// an interface, so Bind registers the handlers by method ID on a stand-in
+// facet and then replaces its definition with Facet(d, name).
+func Bind(d *interfaces.Def, name string, handlers map[string]session.Handler) (*node.Facet, error) {
+	if err := d.Err(); err != nil {
+		return nil, err
+	}
+	def := Facet(d, name)
+	ids := map[string]uint64{}
+	for _, s := range def.Services {
+		for _, m := range s.Methods {
+			ids[s.Name+"."+m.Name] = m.ID
+		}
+	}
+	var unknown []string
+	for n := range handlers {
+		if _, ok := ids[n]; !ok {
+			unknown = append(unknown, n)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return nil, fmt.Errorf("conform: %s has no method %s", d.ID(), strings.Join(unknown, ", "))
+	}
+	b := node.NewFacet(def.Name, def.Version)
+	svc := b.Service("bind")
+	names := make([]string, 0, len(handlers))
+	for n := range handlers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		svc.RawMethod(n, idl.Unit, idl.Unit, handlers[n], node.MethodID(ids[n]))
+	}
+	nf, err := b.Build()
+	if err != nil {
+		return nil, err
+	}
+	nf.Def = *def
+	return nf, nil
+}
+
+// Missing returns the methods of an interface that have no handler, as
+// "Service.method", in the interface's order.
+func Missing(d *interfaces.Def, handlers map[string]session.Handler) []string {
+	var out []string
+	for _, s := range d.Interface().Services {
+		for _, m := range s.Methods {
+			if _, ok := handlers[s.Name+"."+m.Name]; !ok {
+				out = append(out, s.Name+"."+m.Name)
+			}
+		}
+	}
+	return out
+}

@@ -1,0 +1,109 @@
+package interfaces
+
+// The interfaces, in the order of the reference.
+var (
+	// Host is the host controller.
+	Host = define("rookery.host", "1.0.0", "host.<id>, published by rookeryd on every managed host",
+		"The host controller: status, actions, sessions as byte streams, files, units, logs, processes, secrets and registry logins, applying a bundle, the host's mesh configuration, its services, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
+		hostDef)
+	// Provisioner is an engine adapter that makes things.
+	Provisioner = define("rookery.provisioner", "1.0.0", "Rookery's Incus and Docker provisioners, and external nodes ext.<id>",
+		"An engine adapter: describe, check, plan, create, destroy, change, power, status, endpoints, list, logs, exec, first contact through the engine, and actions. Every call carries the settings and secrets of the registered provisioner it is for, so one facet serves them all. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
+		provisionerDef)
+	// Hosts is the hosts Rookery keeps.
+	Hosts = define("rookery.hosts", "1.0.0", "rookery.hosts on node rookery",
+		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, actions, applying, roll-outs, the messages hosts kept, and the registries hosts get logins for.",
+		hostsDef)
+	// Profiles is hosts' profiles.
+	Profiles = define("rookery.profiles", "1.0.0", "rookery.profiles on node rookery",
+		"Hosts' profiles, with revisions: what an apply makes of a host. And the catalogue of host types, role settings and plugin features a profile can hold.",
+		profilesDef)
+	// Provisioners is the registered provisioners.
+	Provisioners = define("rookery.provisioners", "1.0.0", "rookery.provisioners on node rookery",
+		"The provisioners registered in Rookery, each a name with settings and secrets for one implementation of rookery.provisioner@1, and the implementations Rookery can reach.",
+		provisionersDef)
+	// Resources is what provisioners made.
+	Resources = define("rookery.resources", "1.0.0", "rookery.resources on node rookery",
+		"What provisioners made, such as hosts' machines: plan, create, change, destroy and power as jobs, actions, logs, and byte streams to their endpoints.",
+		resourcesDef)
+	// Mesh is the mesh's certificate authority.
+	Mesh = define("rookery.mesh", "1.0.0", "rookery.mesh on node rookery",
+		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs and their rotation, issued certificates and revocation.",
+		meshDef)
+	// Plugins is plugin sources and installed plugins.
+	Plugins = define("rookery.plugins", "1.0.0", "rookery.plugins on node rookery",
+		"Plugin sources pinned by commit, accepting a newer commit, the installed plugins, their contributions to extension points, and the webhooks they declare.",
+		pluginsDef)
+	// Access is grants on resources.
+	Access = define("rookery.access", "1.0.0", "rookery.access on node rookery",
+		"Grants of view, use and manage on resources and records, with inheritance, and the caller's own levels.",
+		accessDef)
+	// Data is rows of collections, SQL and live queries.
+	Data = define("rookery.data", "1.0.0", "rookery.data on node rookery",
+		"Rows of the collections plugins declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams; SQL with a bidirectional transaction stream; and database credentials for direct access.",
+		dataDef)
+	// Spaces is spaces.
+	Spaces = define("rookery.spaces", "1.0.0", "rookery.spaces on node rookery",
+		"Spaces, the shared places rows, documents and entities live in, and the kinds plugins contribute.",
+		spacesDef)
+	// Entities is entities by URI.
+	Entities = define("rookery.entities", "1.0.0", "rookery.entities on node rookery",
+		"The things plugins register by URI so others can resolve, search, read and reference them.",
+		entitiesDef)
+	// Documents is documents edited together.
+	Documents = define("rookery.documents", "1.0.0", "rookery.documents on node rookery",
+		"Documents people edit together: records, content as Markdown, ProseMirror JSON or text, server-side edits, live Yjs sync as byte streams, and saved versions.",
+		documentsDef)
+	// Storage is stored values by key.
+	Storage = define("rookery.storage", "1.0.0", "rookery.storage on node rookery",
+		"Values by key with revisions, for a namespace's own state, globally, per space or per person.",
+		storageDef)
+	// Settings is declared settings.
+	Settings = define("rookery.settings", "1.0.0", "rookery.settings on node rookery",
+		"Settings that plugins and Rookery declare, resolving from the person, the space, the installation and the default.",
+		settingsDef)
+	// Secrets is sealed secrets.
+	Secrets = define("rookery.secrets", "1.0.0", "rookery.secrets on node rookery",
+		"Secrets sealed at rest, globally for a namespace or for one person.",
+		secretsDef)
+	// Blobs is files by id.
+	Blobs = define("rookery.blobs", "1.0.0", "rookery.blobs on node rookery",
+		"Files kept by id and hash, sent and read as byte streams.",
+		blobsDef)
+	// Jobs is jobs, workers and leases.
+	Jobs = define("rookery.jobs", "1.0.0", "rookery.jobs on node rookery",
+		"Jobs and how to follow them, the workers that run them, and leases with fences.",
+		jobsDef)
+	// Connections is accounts at outside services.
+	Connections = define("rookery.connections", "1.0.0", "rookery.connections on node rookery",
+		"Accounts at outside services in the global scope, a space or a person's own: types, config, named secrets that go in and never come back out, testing, and resolving a credential for the plugin that declares a type, for the person the call serves.",
+		connectionsDef)
+	// Topics is durable topics.
+	Topics = define("rookery.topics", "1.0.0", "rookery.topics on node rookery",
+		"Durable topics with subscriptions, acknowledgements in a bidirectional stream, and dead letters.",
+		topicsDef)
+	// Events is events at most once.
+	Events = define("rookery.events", "1.0.0", "rookery.events on node rookery",
+		"Events delivered at most once to whoever listens now.",
+		eventsDef)
+	// Notify is people's inboxes.
+	Notify = define("rookery.notify", "1.0.0", "rookery.notify on node rookery",
+		"Notifications in a person's inbox, answers, preferences, and a stream of new ones.",
+		notifyDef)
+	// Schedules is schedules that start jobs.
+	Schedules = define("rookery.schedules", "1.0.0", "rookery.schedules on node rookery",
+		"Schedules that start jobs by cron expression or interval.",
+		schedulesDef)
+	// Audit is the audit record.
+	Audit = define("rookery.audit", "1.0.0", "rookery.audit on node rookery",
+		"The record of what was done, by whom, to what.",
+		auditDef)
+	// Users is people and groups.
+	Users = define("rookery.users", "1.0.0", "rookery.users on node rookery",
+		"The people who sign in, and the groups grants can name.",
+		usersDef)
+	// Console is views for the console.
+	Console = define("rookery.console", "1.0.0", "rookery.console on node rookery",
+		"A sketch: views composed from several facets for the console's pages, one call each.",
+		consoleDef)
+)
