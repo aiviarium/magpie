@@ -64,6 +64,9 @@ type Progress struct {
 type Actor struct {
 	// Principal is user:<sub>, node:<id>, or "local" on the local socket.
 	Principal string
+	// Groups are the groups the hub holds for the principal and
+	// forwards with the call, such as group:admin.
+	Groups []string
 	// Local is set for the local socket: break-glass, root or the
 	// rookery account, holding every level.
 	Local bool

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ type storage struct {
 	vals   map[string]any
 }
 
-func (st *storage) facet(caller exthost.Caller) *node.Facet {
+func (st *storage) facet(caller func(context.Context, *session.ServerCall) api.Actor) *node.Facet {
 	t := sval.New(conform.Facet(interfaces.Storage, "rookery.storage"))
 	record := func(ctx context.Context, call *session.ServerCall) {
 		st.mu.Lock()
@@ -112,7 +113,7 @@ func start(t *testing.T, st *storage) (*exthost.Host, context.CancelFunc, chan e
 	main := filepath.Join(repo(t), "host", "src", "main.ts")
 	h := exthost.New(exthost.Options{
 		Command: exthost.SourceCommand(bun(t), main),
-		Facets: func(caller exthost.Caller) ([]*node.Facet, error) {
+		Facets: func(caller func(context.Context, *session.ServerCall) api.Actor) ([]*node.Facet, error) {
 			return []*node.Facet{st.facet(caller)}, nil
 		},
 		Backoff: 100 * time.Millisecond,
@@ -225,7 +226,7 @@ func TestHostRelaysAndResolvesTokens(t *testing.T) {
 	st.mu.Lock()
 	actors := append([]api.Actor(nil), st.actors...)
 	st.mu.Unlock()
-	if len(actors) != 2 || actors[0] != (api.Actor{Plugin: "echo"}) {
+	if len(actors) != 2 || !reflect.DeepEqual(actors[0], api.Actor{Plugin: "echo"}) {
 		t.Fatalf("storage actors %v", actors)
 	}
 

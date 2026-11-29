@@ -33,7 +33,7 @@ type Options struct {
 	// PlatformFacets builds the platform's facets that plugins call on
 	// the extension host's pipe, with the caller that reads the call's
 	// token: facets.Build(facets.Deps{..., Caller: caller}).
-	PlatformFacets func(caller exthost.Caller) ([]*node.Facet, error)
+	PlatformFacets func(caller func(context.Context, *session.ServerCall) api.Actor) ([]*node.Facet, error)
 	// ServeFacets are more Go facets on the pipe, for the built-in host
 	// halves (the documents' rookery.doctable).
 	ServeFacets func() ([]*node.Facet, error)

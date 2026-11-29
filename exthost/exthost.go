@@ -51,9 +51,6 @@ type Link interface {
 	Session(ctx context.Context) (*session.Session, error)
 }
 
-// Caller says who a call on the pipe session acts for.
-type Caller func(ctx context.Context, call *session.ServerCall) api.Actor
-
 // Options configure a Host.
 type Options struct {
 	// Command makes the command that runs the host (BundleCommand,
@@ -62,7 +59,7 @@ type Options struct {
 	Command func(ctx context.Context) (*exec.Cmd, error)
 	// Facets builds the platform's facets the host may call, with the
 	// caller that reads the token. It is called once.
-	Facets func(caller Caller) ([]*node.Facet, error)
+	Facets func(caller func(context.Context, *session.ServerCall) api.Actor) ([]*node.Facet, error)
 	// ServeFacets adds facets of other parts on the pipe session (the
 	// documents' rookery.doctable). Their calls come from the host's main
 	// thread, never a plugin.
