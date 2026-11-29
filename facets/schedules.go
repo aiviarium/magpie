@@ -9,7 +9,7 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/platform/internal/sval"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/schedules"
 )
 
@@ -18,8 +18,6 @@ import (
 // administrator those of every namespace, and makes schedules of any
 // kind in rookery's.
 type schedulesFacet struct{ base }
-
-func init() { register("rookery.schedules", buildSchedules) }
 
 func buildSchedules(d Deps) (*node.Facet, error) {
 	if d.Schedules == nil {

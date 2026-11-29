@@ -30,6 +30,8 @@ type Def struct {
 	// Summary is a short paragraph on what it covers, for its reference
 	// page. Interface documents carry no annotations of their own.
 	Summary string
+	// Internal marks an interface between parts of Rookery (defineInternal).
+	Internal bool
 
 	define func(*idl.Builder)
 	once   sync.Once
@@ -77,7 +79,7 @@ func (d *Def) Err() error {
 	return d.err
 }
 
-var registry []*Def
+var registry, internal []*Def
 
 func define(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
 	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f}
@@ -85,12 +87,24 @@ func define(name, version, implementers, summary string, f func(*idl.Builder)) *
 	return d
 }
 
-// All returns every interface, in the order of the reference.
+// defineInternal defines an interface between parts of Rookery that ship
+// together, such as rookery serve and its extension host. It has no
+// vectors or reference page, and may change in any release.
+func defineInternal(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
+	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f, Internal: true}
+	internal = append(internal, d)
+	return d
+}
+
+// All returns every published interface, in the order of the reference.
 func All() []*Def { return append([]*Def{}, registry...) }
+
+// Internal returns the internal interfaces.
+func Internal() []*Def { return append([]*Def{}, internal...) }
 
 // Lookup finds an interface by name or by name@major.
 func Lookup(name string) (*Def, error) {
-	for _, d := range registry {
+	for _, d := range append(All(), internal...) {
 		if d.Name == name || d.ID() == name {
 			return d, nil
 		}

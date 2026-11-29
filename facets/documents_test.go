@@ -28,12 +28,12 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/apitest"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/pgtest"
 )
 

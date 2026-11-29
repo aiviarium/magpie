@@ -22,19 +22,19 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/apitest"
 	"github.com/aiviarium/rookery/platform/blobs"
 	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/secrets"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
-// The facilities' facets of phase 5b: settings, secrets, connections and
+// The facilities' facets: settings, secrets, connections and
 // blobs, on Postgres. A principal plugin:<id> is that plugin's host half
 // serving no one, and plugin:<id>@user:<sub> serving that person.
 

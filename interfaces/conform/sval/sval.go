@@ -2,9 +2,6 @@
 // gives its fields and enum values, so handlers and clients don't carry
 // field tags or sigil numbers around. The value package works by tag;
 // this maps names to tags through the facet's definition.
-//
-// It is rookery/internal/sval, which the platform may not import, with
-// unions added.
 package sval
 
 import (
@@ -259,6 +256,25 @@ func StringMap(v any) map[string]string {
 			if s, ok := x.(string); ok {
 				out[k] = s
 			}
+		}
+	}
+	return out
+}
+
+// AnyMap reads a map with text keys, as the value package decodes it
+// (cbor.Map) or as a program builds it (map[string]any).
+func AnyMap(v any) map[string]any {
+	out := map[string]any{}
+	switch m := v.(type) {
+	case cbor.Map:
+		for _, p := range m {
+			if k, ok := p.Key.(string); ok {
+				out[k] = p.Value
+			}
+		}
+	case map[string]any:
+		for k, x := range m {
+			out[k] = x
 		}
 	}
 	return out

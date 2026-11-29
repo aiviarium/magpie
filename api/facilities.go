@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/aiviarium/sparrow/go/value"
 )
 
 // More errors every implementation returns; test with errors.Is.
@@ -27,8 +29,9 @@ type Value = any
 // Values are values by name.
 type Values = map[string]any
 
-// UUID is a UUID value inside a Value, told apart from bytes.
-type UUID [16]byte
+// UUID is a UUID value inside a Value, told apart from bytes: Sparrow's
+// own, so values pass between facets and the platform unchanged.
+type UUID = value.UUID
 
 // Failure is an error as data: a core status code (core 8) and what went
 // wrong, such as why a job failed.
@@ -61,6 +64,9 @@ type Progress struct {
 type Actor struct {
 	// Principal is user:<sub>, node:<id>, or "local" on the local socket.
 	Principal string
+	// Groups are the groups the hub holds for the principal and
+	// forwards with the call, such as group:admin.
+	Groups []string
 	// Local is set for the local socket: break-glass, root or the
 	// rookery account, holding every level.
 	Local bool
@@ -230,43 +236,20 @@ type JobRun interface {
 	Progress(ctx context.Context, p Progress) error
 }
 
-// TakeRequest asks for a job, as an outside worker.
-type TakeRequest struct {
-	Kinds  []string
-	Worker string // the worker's name, for the record
-	Lease  time.Duration
-	Wait   time.Duration // wait this long for a job when none is queued
-}
-
-// Claimed is a job a worker took.
+// Claimed is a job the worker took.
 type Claimed struct {
 	Job        Job
-	Fence      uint64 // every report names it
+	Fence      uint64
 	LeaseUntil time.Time
 }
 
-// JobReport is what a worker says about a job it holds.
-type JobReport struct {
-	ID       [16]byte
-	Fence    uint64
-	Log      []LogLine
-	Progress *Progress
-	// Done ends the attempt: with Failure set it failed, else it
-	// succeeded with Result. Without Done the lease is renewed.
-	Done    bool
-	Result  Value
-	Failure *Failure
-	Lease   time.Duration // the renewal; 0 keeps the length it was taken with
-}
-
-// Reported is what a worker learns from a report.
+// Reported is what a worker learns when it renews its claim.
 type Reported struct {
 	LeaseUntil      time.Time
 	CancelRequested bool
 }
 
-// Jobs are jobs, the handlers in this process that run them, and the
-// outside workers that take them.
+// Jobs are jobs and the handlers in this process that run them.
 type Jobs interface {
 	Enqueue(ctx context.Context, j NewJob) (Job, error)
 	Get(ctx context.Context, id [16]byte) (Job, error)
@@ -286,17 +269,17 @@ type Jobs interface {
 	// Handle registers the handler of a kind in this process, replacing
 	// one before. Work runs it.
 	Handle(kind string, h JobHandler, o HandlerOptions)
+	// Unhandle removes the handler of a kind. Its queued jobs wait.
+	Unhandle(kind string)
+	// FailQueued fails every queued job whose kind starts with kindPrefix,
+	// such as a plugin's on uninstall, and answers how many.
+	FailQueued(ctx context.Context, kindPrefix string, why Failure) (int, error)
 	// Handles reports whether a handler in this process runs a kind.
 	Handles(kind string) bool
 	// Work claims and runs the jobs of the registered kinds until ctx
 	// ends. Only the leader works: it first ends what a stopped leader
 	// left running.
 	Work(ctx context.Context) error
-
-	// Take and Report are for workers outside this process, which run
-	// kinds no handler here runs.
-	Take(ctx context.Context, r TakeRequest) (*Claimed, error)
-	Report(ctx context.Context, r JobReport) (Reported, error)
 }
 
 // ---- leases

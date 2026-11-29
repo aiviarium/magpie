@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/rookery/interfaces/idl"
 
-// rookery.jobs@1: jobs, the workers that run them, and leases. Every method
+// rookery.jobs@1: jobs and leases. Every method
 // that starts long work anywhere in Rookery returns a JobRef, and watch is
 // how a caller follows it, retries it or gives up on it. A caller sees its
 // own jobs and the jobs on subjects it may view; administrators see all.
@@ -58,7 +58,7 @@ func jobsDef(b *Builder) {
 		F("items", List(LogItem), "The items."),
 		F("state", state, "The job's state when they were read."))
 	enqueue := b.Struct(136, "Enqueue", "A job to start.",
-		F("kind", String, "Its kind, one that a worker the caller may start for takes."),
+		F("kind", String, "Its kind."),
 		F("params", ValueMap, "Its parameters."),
 		O("subject", Uri, "What it works on."),
 		O("idempotencyKey", String, "Enqueueing again with the same key gives the first job."),
@@ -71,36 +71,7 @@ func jobsDef(b *Builder) {
 		Method(3, "log", logReq, logPage, "A part of a job's log after a seq.", idem, errs(notFound)).
 		Method(4, "cancel", JobId, job, "Cancels a job: a queued one at once, a running one at its next check.", idem, errs(notFound, denied)).
 		Method(5, "retry", JobId, JobRef, "Runs a failed or cancelled job again with the same parameters, as a new job.", errs(notFound, precondition, denied)).
-		Method(6, "enqueue", enqueue, JobRef, "Starts a job of a kind a worker takes.", errs(invalid, denied))
-
-	take := b.Struct(137, "TakeRequest", "Asking for work.",
-		F("kinds", List(String), "The kinds the worker runs, which must be the caller's own."),
-		F("worker", String, "The worker's name, for the record."),
-		F("leaseMs", Uint, "How long the worker holds the job without reporting."),
-		O("waitMs", Uint, "Wait this long for a job when none is queued."))
-	claimed := b.Struct(138, "Claimed", "A job a worker took.",
-		F("job", job, "The job."),
-		F("fence", Uint, "Its fence. Every report names it."),
-		F("leaseUntil", Time, "When the lease lapses without a report."))
-	logLine := b.Struct(139, "LogLine", "A log line a worker writes.",
-		F("level", LogLevel, "How much it matters."),
-		F("text", String, "The line."),
-		O("fields", ValueMap, "Structured data."))
-	outcome := b.Union(140, "JobOutcome", "How a worker's attempt ended.",
-		V("succeeded", ValueT, "It succeeded with this result."),
-		V("failed", Failure, "It failed. The job is tried again while it has attempts left."))
-	report := b.Struct(141, "JobReport", "What a worker says about a job it holds.",
-		F("id", JobId, "The job."),
-		F("fence", Uint, "The fence it was taken with."),
-		F("log", List(logLine), "Log lines, in order."),
-		O("progress", Progress, "How far it is."),
-		O("outcome", outcome, "How it ended. Absent: it goes on, and the lease is renewed."))
-	reported := b.Struct(142, "Reported", "What a worker learns from a report.",
-		F("leaseUntil", Time, "When its lease now lapses."),
-		F("cancelRequested", Bool, "Whether it should stop."))
-	b.Service(1, "Workers", "Running jobs of one's own kinds, as a plugin's or an application's worker.").
-		Method(20, "take", take, Opt(claimed), "Takes a queued job of the worker's kinds, waiting a little when there is none.").
-		Method(21, "report", report, reported, "Writes log lines and progress for a job the worker holds, renews its lease, or ends it.", errs(aborted, notFound))
+		Method(6, "enqueue", enqueue, JobRef, "Starts a job of a kind.", errs(invalid, denied))
 
 	leaseReq := b.Struct(143, "LeaseRequest", "A lease to take.",
 		F("name", String, "Its name, in the caller's own namespace."),

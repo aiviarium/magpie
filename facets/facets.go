@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
@@ -34,6 +33,7 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/blobs"
 	"github.com/aiviarium/rookery/platform/connections"
@@ -41,7 +41,6 @@ import (
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/codes"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/secrets"
@@ -55,9 +54,8 @@ type Deps struct {
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
 	Log    *slog.Logger
 
-	// The platform's parts beyond the facilities (phase 5b). A facet
-	// whose part is nil is not built, so a server or a test can publish
-	// a subset. Each part's owner adds its field on its own line here.
+	// The platform's parts beyond the facilities. A facet whose part is
+	// nil is not built, so a server or a test can publish a subset.
 	// Data serves rookery.data (Rows, Live) and rookery.spaces.
 	Data *data.Data
 	// Entities, Schedules and SQL serve rookery.entities,
@@ -71,39 +69,40 @@ type Deps struct {
 	Secrets     *secrets.Secrets
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
-	// 5b-documents
 	// Documents serves rookery.documents.
 	Documents *documents.Documents
-	// 5b-plugins
 }
 
 // Names of the facilities' facets Build always makes, in its order.
 var Names = []string{"rookery.access", "rookery.audit", "rookery.events", "rookery.jobs", "rookery.notify",
 	"rookery.storage", "rookery.topics", "rookery.users"}
 
-// part is a facet of a platform part, built when its part is there.
-type part struct {
+// builders make every facet, by name. The facilities' are always made; a
+// part's builder returns nil, nil when its part is not in Deps.
+var builders = []struct {
 	name  string
-	build func(Deps) (*node.Facet, error) // nil, nil when its part is absent
+	build func(Deps) (*node.Facet, error)
+}{
+	{"rookery.access", buildAccess},
+	{"rookery.audit", buildAudit},
+	{"rookery.blobs", buildBlobs},
+	{"rookery.connections", buildConnections},
+	{"rookery.data", buildData},
+	{"rookery.documents", buildDocuments},
+	{"rookery.entities", buildEntities},
+	{"rookery.events", buildEvents},
+	{"rookery.jobs", buildJobs},
+	{"rookery.notify", buildNotify},
+	{"rookery.schedules", buildSchedules},
+	{"rookery.secrets", buildSecrets},
+	{"rookery.settings", buildSettings},
+	{"rookery.spaces", buildSpaces},
+	{"rookery.storage", buildStorage},
+	{"rookery.topics", buildTopics},
+	{"rookery.users", buildUsers},
 }
 
-// parts are registered by the files that define them, from init.
-var parts []part
-
-// register adds a part's facet. build returns nil, nil when the part it
-// needs is not in Deps.
-func register(name string, build func(Deps) (*node.Facet, error)) {
-	for _, p := range parts {
-		if p.name == name {
-			panic("facets: " + name + " is registered twice")
-		}
-	}
-	parts = append(parts, part{name, build})
-	sort.Slice(parts, func(i, j int) bool { return parts[i].name < parts[j].name })
-}
-
-// Build makes the facets. It is called once per published node, and
-// starts nothing.
+// Build makes the facets. It starts nothing.
 func Build(d Deps) ([]*node.Facet, error) {
 	if d.Platform == nil || d.Caller == nil {
 		return nil, errors.New("facets: a platform and a caller are required")
@@ -111,20 +110,11 @@ func Build(d Deps) ([]*node.Facet, error) {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	builders := []func(Deps) (*node.Facet, error){buildAccess, buildAudit, buildEvents, buildJobs, buildNotify,
-		buildStorage, buildTopics, buildUsers}
-	out := make([]*node.Facet, 0, len(builders)+len(parts))
+	out := make([]*node.Facet, 0, len(builders))
 	for _, b := range builders {
-		f, err := b(d)
+		f, err := b.build(d)
 		if err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	for _, p := range parts {
-		f, err := p.build(d)
-		if err != nil {
-			return nil, fmt.Errorf("facet %s: %w", p.name, err)
+			return nil, fmt.Errorf("facet %s: %w", b.name, err)
 		}
 		if f != nil {
 			out = append(out, f)
@@ -308,117 +298,15 @@ func (b base) mustStruct(typ string, fields map[string]any) value.Struct {
 }
 
 // valueOut is an api.Value as the core type Value.
-func (b base) valueOut(v api.Value) value.Union {
-	u := func(variant string, x any) value.Union { return b.t.MustUnion("Value", variant, x) }
-	switch x := v.(type) {
-	case nil:
-		return u("null", nil)
-	case bool:
-		return u("bool", x)
-	case int:
-		return u("int", int64(x))
-	case int32:
-		return u("int", int64(x))
-	case int64:
-		return u("int", x)
-	case uint64:
-		if x <= 1<<63-1 {
-			return u("int", int64(x))
-		}
-		return u("float", float64(x))
-	case float32:
-		return u("float", float64(x))
-	case float64:
-		return u("float", x)
-	case string:
-		return u("text", x)
-	case []byte:
-		return u("bytes", x)
-	case time.Time:
-		return u("time", x)
-	case api.UUID:
-		return u("uuid", value.UUID(x))
-	case [16]byte:
-		return u("uuid", value.UUID(x))
-	case []any:
-		l := make([]any, len(x))
-		for i, e := range x {
-			l[i] = b.valueOut(e)
-		}
-		return u("list", l)
-	case map[string]any:
-		return u("map", b.valuesOut(x))
-	}
-	return u("text", fmt.Sprint(v))
-}
+func (b base) valueOut(v api.Value) value.Union { return sval.ValueOut(b.t, v) }
 
-func (b base) valuesOut(vs api.Values) map[string]any {
-	m := make(map[string]any, len(vs))
-	for k, e := range vs {
-		m[k] = b.valueOut(e)
-	}
-	return m
-}
+func (b base) valuesOut(vs api.Values) map[string]any { return sval.ValuesOut(b.t, vs) }
 
 // valueIn reads the core type Value.
-func (b base) valueIn(v any) (api.Value, error) {
-	name, x := b.t.Variant("Value", v)
-	switch name {
-	case "null":
-		return nil, nil
-	case "bool", "text", "bytes":
-		return x, nil
-	case "int":
-		return x.(int64), nil
-	case "float":
-		return x.(float64), nil
-	case "time":
-		t, _ := x.(cbor.Time)
-		return t.Time().UTC(), nil
-	case "uuid":
-		id, _ := x.(value.UUID)
-		return api.UUID(id), nil
-	case "list":
-		l, _ := x.([]any)
-		out := make([]any, len(l))
-		for i, e := range l {
-			var err error
-			if out[i], err = b.valueIn(e); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
-	case "map":
-		m, err := b.valuesIn(x)
-		return m, err
-	}
-	return nil, invalid("a value of a kind this side does not know")
-}
+func (b base) valueIn(v any) (api.Value, error) { return sval.ValueIn(b.t, v) }
 
 // valuesIn reads the core type ValueMap.
-func (b base) valuesIn(v any) (api.Values, error) {
-	out := api.Values{}
-	var err error
-	switch m := v.(type) {
-	case cbor.Map:
-		for _, p := range m {
-			k, ok := p.Key.(string)
-			if !ok {
-				return nil, invalid("a value map's keys are strings")
-			}
-			if out[k], err = b.valueIn(p.Value); err != nil {
-				return nil, err
-			}
-		}
-	case map[string]any:
-		for k, x := range m {
-			if out[k], err = b.valueIn(x); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return out, nil
-}
+func (b base) valuesIn(v any) (api.Values, error) { return sval.ValuesIn(b.t, v) }
 
 func (b base) failureOut(f *api.Failure) any {
 	if f == nil {
@@ -458,17 +346,6 @@ func (b base) progressOut(p *api.Progress) any {
 		m["note"] = p.Note
 	}
 	return b.mustStruct("Progress", m)
-}
-
-func (b base) progressIn(v any) (*api.Progress, error) {
-	if v == nil {
-		return nil, nil
-	}
-	m, err := b.t.Fields("Progress", v)
-	if err != nil {
-		return nil, err
-	}
-	return &api.Progress{Done: sval.Uint(m, "done"), Total: sval.Uint(m, "total"), Note: sval.String(m, "note")}, nil
 }
 
 func (b base) levelOut(l api.Level) any {

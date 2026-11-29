@@ -1,4 +1,4 @@
--- Declared settings, namespaced secrets, connections and blobs (phase 5b).
+-- Declared settings, namespaced secrets, connections and blobs.
 -- rookery.settings and rookery.secrets of 0001 stay: they are the
 -- installation's own key/value settings and the domain's sealed values.
 

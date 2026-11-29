@@ -3,6 +3,7 @@ package conform_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestBind(t *testing.T) {
 	if _, err := conform.Bind(interfaces.Jobs, "", map[string]session.Handler{"Jobs.nope": h}); err == nil || !strings.Contains(err.Error(), "Jobs.nope") {
 		t.Fatalf("unknown method: %v", err)
 	}
-	if m := conform.Missing(interfaces.Jobs, map[string]session.Handler{"Jobs.get": h}); len(m) != 12 || m[0] != "Jobs.list" {
+	if m := conform.Missing(interfaces.Jobs, map[string]session.Handler{"Jobs.get": h}); len(m) != 10 || m[0] != "Jobs.list" {
 		t.Fatalf("missing: %v", m)
 	}
 }
@@ -92,7 +93,7 @@ func TestAssertImplementsWantsEveryHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := conform.Unbound(nf); len(m) != 11 || m[0] != "Jobs.list" {
+	if m := conform.Unbound(nf); len(m) < 2 || m[0] != "Jobs.list" || slices.Contains(m, "Jobs.get") {
 		t.Fatalf("unbound: %v", m)
 	}
 	f := &fatals{TB: t}

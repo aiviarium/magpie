@@ -12,10 +12,10 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/internal/codes"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.data: the collections plugins declare (platform/data), read and
@@ -25,8 +25,6 @@ import (
 // collections only; Rookery's own are not written here. The Sql service
 // is rawsql's (sql.go), merged in when Deps.SQL is set.
 type dataFacet struct{ base }
-
-func init() { register("rookery.data", buildData) }
 
 func buildData(d Deps) (*node.Facet, error) {
 	if d.Data == nil {

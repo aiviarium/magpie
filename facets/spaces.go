@@ -8,8 +8,8 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/data"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.spaces: the spaces rows and documents live in (platform/data).
@@ -18,8 +18,6 @@ import (
 // spaces are never listed, and are not found unless the caller is an
 // administrator.
 type spacesFacet struct{ base }
-
-func init() { register("rookery.spaces", buildSpaces) }
 
 func buildSpaces(d Deps) (*node.Facet, error) {
 	if d.Data == nil {

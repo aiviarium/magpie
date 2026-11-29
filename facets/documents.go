@@ -17,10 +17,10 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.documents: a document is attached to an entity and inherits its
@@ -30,8 +30,6 @@ import (
 // scheme. Go keeps the records and decides; the extension host's replica
 // does what needs Yjs.
 type documentsFacet struct{ base }
-
-func init() { register("rookery.documents", buildDocuments) }
 
 func buildDocuments(d Deps) (*node.Facet, error) {
 	if d.Documents == nil {

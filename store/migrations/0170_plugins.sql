@@ -1,5 +1,5 @@
 -- Installed plugins and the keys their client halves are signed with
--- (phase 5b, platform/plugins).
+-- (platform/plugins).
 
 -- A plugin installed from a folder: the folder, plugin.json as read at
 -- install, and whether it runs.

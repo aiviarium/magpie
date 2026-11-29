@@ -22,7 +22,7 @@ func RunFacilities(t *testing.T, backing FacilitiesBacking) {
 	t.Run("Jobs", func(t *testing.T) { t.Parallel(); jobsBasics(t, backing(t)()) })
 	t.Run("JobsRun", func(t *testing.T) { t.Parallel(); jobsRun(t, backing(t)()) })
 	t.Run("JobsRecover", func(t *testing.T) { t.Parallel(); jobsRecover(t, backing(t)) })
-	t.Run("Workers", func(t *testing.T) { t.Parallel(); workers(t, backing(t)()) })
+	t.Run("Waiting", func(t *testing.T) { t.Parallel(); waiting(t, backing(t)()) })
 	t.Run("Leases", func(t *testing.T) { t.Parallel(); leases(t, backing(t)()) })
 	t.Run("Topics", func(t *testing.T) { t.Parallel(); topics(t, backing(t)()) })
 	t.Run("DeadLetters", func(t *testing.T) { t.Parallel(); deadLetters(t, backing(t)()) })
@@ -257,55 +257,38 @@ func jobsRecover(t *testing.T, open func() api.Facilities) {
 	}
 }
 
-// workers: an outside worker takes a job, reports, loses its claim when
-// the lease lapses, and a stale fence is refused.
-func workers(t *testing.T, f api.Facilities) {
+// waiting: a job of a kind nobody handles waits, also once its handler
+// is gone, and FailQueued fails the queued jobs of a kind prefix only.
+func waiting(t *testing.T, f api.Facilities) {
 	c := ctx(t)
 	j := f.Jobs()
-	j.Handle("t.inside", api.JobHandlerFunc(func(context.Context, api.JobRun) (api.Value, error) { return nil, nil }), api.HandlerOptions{})
-	_, err := j.Take(c, api.TakeRequest{Kinds: []string{"t.inside"}, Worker: "w", Lease: time.Second})
-	is(t, err, api.ErrInvalid, "taking a kind that runs inside")
-	none, err := j.Take(c, api.TakeRequest{Kinds: []string{"ext.work"}, Worker: "w", Lease: time.Second, Wait: 20 * time.Millisecond})
-	must(t, err)
-	if none != nil {
-		t.Fatalf("took from an empty queue: %+v", none)
+	j.Handle("t.waiting.run", api.JobHandlerFunc(func(context.Context, api.JobRun) (api.Value, error) { return nil, nil }), api.HandlerOptions{})
+	j.Unhandle("t.waiting.run")
+	if j.Handles("t.waiting.run") {
+		t.Fatal("a kind is still handled after Unhandle")
 	}
-	job, err := j.Enqueue(c, api.NewJob{Kind: "ext.work", MaxAttempts: 2})
+	a, err := j.Enqueue(c, api.NewJob{Kind: "t.waiting.run"})
 	must(t, err)
-	got, err := j.Take(c, api.TakeRequest{Kinds: []string{"ext.work"}, Worker: "w", Lease: 300 * time.Millisecond})
+	b, err := j.Enqueue(c, api.NewJob{Kind: "t.waiting.other"})
 	must(t, err)
-	if got == nil || got.Job.ID != job.ID || got.Fence == 0 || got.Job.State != api.JobRunning || got.Job.Attempt != 1 {
-		t.Fatalf("taken: %+v", got)
+	keep, err := j.Enqueue(c, api.NewJob{Kind: "t.waitingkeep"})
+	must(t, err)
+	_, err = j.FailQueued(c, "", api.Failure{Code: 9, Message: "x"})
+	is(t, err, api.ErrInvalid, "an empty prefix")
+	n, err := j.FailQueued(c, "t.waiting.", api.Failure{Code: 9, Message: "the plugin was uninstalled", Reason: "plugin.uninstalled"})
+	must(t, err)
+	if n != 2 {
+		t.Fatalf("failed %d jobs, want 2", n)
 	}
-	rep, err := j.Report(c, api.JobReport{ID: job.ID, Fence: got.Fence, Log: []api.LogLine{{Level: "warn", Text: "hm"}}, Lease: 300 * time.Millisecond})
-	must(t, err)
-	if rep.CancelRequested || !rep.LeaseUntil.After(time.Now()) {
-		t.Fatalf("reported: %+v", rep)
+	for _, id := range [][16]byte{a.ID, b.ID} {
+		x, err := j.Get(c, id)
+		must(t, err)
+		if x.State != api.JobFailed || x.Failure == nil || x.Failure.Reason != "plugin.uninstalled" || x.FinishedAt == nil {
+			t.Fatalf("a failed waiting job: %+v", x)
+		}
 	}
-	_, err = j.Report(c, api.JobReport{ID: job.ID, Fence: got.Fence, Log: []api.LogLine{{Level: "loud", Text: "x"}}})
-	is(t, err, api.ErrInvalid, "a bad level")
-	// The lease lapses; a worker reclaims it and the job is taken again.
-	j.Handle("t.reclaimer", api.JobHandlerFunc(func(context.Context, api.JobRun) (api.Value, error) { return nil, nil }), api.HandlerOptions{})
-	wctx, stop := context.WithCancel(c)
-	done := make(chan struct{})
-	go func() { defer close(done); _ = j.Work(wctx) }()
-	defer func() { stop(); <-done }()
-	var again *api.Claimed
-	wait(t, "the lapsed job is taken again", func() bool {
-		again, err = j.Take(c, api.TakeRequest{Kinds: []string{"ext.work"}, Worker: "w2", Lease: 5 * time.Second})
-		return err == nil && again != nil
-	})
-	if again.Fence == got.Fence || again.Job.Attempt != 2 {
-		t.Fatalf("taken again: %+v", again)
-	}
-	_, err = j.Report(c, api.JobReport{ID: job.ID, Fence: got.Fence, Done: true, Result: "stale"})
-	is(t, err, api.ErrConflict, "a stale fence")
-	_, err = j.Report(c, api.JobReport{ID: job.ID, Fence: again.Fence, Done: true, Result: "fresh"})
-	must(t, err)
-	end, err := j.Get(c, job.ID)
-	must(t, err)
-	if end.State != api.JobSucceeded || end.Result != "fresh" || end.LogSize != 1 {
-		t.Fatalf("ended: %+v", end)
+	if x, _ := j.Get(c, keep.ID); x.State != api.JobQueued {
+		t.Fatalf("a job of another kind: %+v", x)
 	}
 }
 

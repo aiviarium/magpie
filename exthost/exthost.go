@@ -4,11 +4,12 @@
 // on its standard input and output and is the session's server (core
 // 4.7); the host is the client.
 //
-// On the pipe session Go serves rookery.exthost (what the host reports:
-// logs, job progress, a plugin's worker ending) and the platform's facets,
+// On the pipe session Go serves rookery.exthost@1 (what the host reports:
+// logs, job progress, a plugin's worker ending, the job kinds a plugin
+// handles; interfaces/exthost.go) and the platform's facets,
 // whose caller is read from the call's rookery.token metadata alone: Go
 // issues the tokens (Tokens), the host's main thread stamps them, and a
-// plugin's worker never holds one. The host serves rookery.ext and the
+// plugin's worker never holds one. The host serves rookery.ext@1 and the
 // facets of the plugins it runs; package plugins drives those.
 //
 // Host supervises the process: it restarts it with backoff when it ends,
@@ -36,7 +37,7 @@ import (
 	"github.com/aiviarium/rookery/platform/api"
 )
 
-// Metadata keys and facet names the host and Go share (host/src/schema.ts).
+// Metadata keys and facet names the host and Go share (host/src/ext.ts).
 const (
 	TokenKey     = "rookery.token"
 	PrincipalKey = "rookery.principal"
@@ -51,9 +52,6 @@ type Link interface {
 	Session(ctx context.Context) (*session.Session, error)
 }
 
-// Caller says who a call on the pipe session acts for.
-type Caller func(ctx context.Context, call *session.ServerCall) api.Actor
-
 // Options configure a Host.
 type Options struct {
 	// Command makes the command that runs the host (BundleCommand,
@@ -62,7 +60,7 @@ type Options struct {
 	Command func(ctx context.Context) (*exec.Cmd, error)
 	// Facets builds the platform's facets the host may call, with the
 	// caller that reads the token. It is called once.
-	Facets func(caller Caller) ([]*node.Facet, error)
+	Facets func(caller func(context.Context, *session.ServerCall) api.Actor) ([]*node.Facet, error)
 	// ServeFacets adds facets of other parts on the pipe session (the
 	// documents' rookery.doctable). Their calls come from the host's main
 	// thread, never a plugin.
@@ -72,6 +70,11 @@ type Options struct {
 	OnSession func(ctx context.Context, s *session.Session)
 	// OnExited runs when a plugin's worker ended without being stopped.
 	OnExited func(plugin, message string)
+	// OnHandle registers a job kind a plugin's server half runs, once
+	// the kind is known to be under the plugin's id; OnUnhandle removes
+	// one.
+	OnHandle   func(plugin string, k JobKind) error
+	OnUnhandle func(plugin, kind string)
 	// Backoff is the first wait before a restart (default 500ms), doubled
 	// up to BackoffMax (default 30s); a host that ran a minute starts
 	// over.
@@ -235,7 +238,11 @@ func (h *Host) Run(ctx context.Context) error {
 }
 
 func (h *Host) facets() ([]*node.Facet, error) {
-	out := []*node.Facet{h.hostFacet()}
+	hf, err := h.hostFacet()
+	if err != nil {
+		return nil, fmt.Errorf("exthost: %s: %w", HostFacet, err)
+	}
+	out := []*node.Facet{hf}
 	if h.o.Facets != nil {
 		fs, err := h.o.Facets(h.Caller)
 		if err != nil {

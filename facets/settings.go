@@ -10,8 +10,8 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -27,8 +27,6 @@ import (
 //
 // A plugin's host half reads and writes its own namespace only.
 type settingsFacet struct{ base }
-
-func init() { register("rookery.settings", buildSettings) }
 
 func buildSettings(d Deps) (*node.Facet, error) {
 	if d.Settings == nil {

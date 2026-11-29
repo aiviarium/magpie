@@ -9,8 +9,8 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/secrets"
 )
 
@@ -20,8 +20,6 @@ import (
 // its own namespace only, and a person's own secrets there only while it
 // serves that person.
 type secretsFacet struct{ base }
-
-func init() { register("rookery.secrets", buildSecrets) }
 
 func buildSecrets(d Deps) (*node.Facet, error) {
 	if d.Secrets == nil {

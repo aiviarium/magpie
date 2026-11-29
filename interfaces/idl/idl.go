@@ -140,6 +140,12 @@ func Idempotent() MethodOption {
 // Shared sets the hint flag 0x4: small calls that may run on the shared lane.
 func Shared() MethodOption { return func(m *method) { m.m.Flags |= schema.MethodShared } }
 
+// Notification sets the flag 0x2: the caller expects no answer, and the
+// output is unit.
+func Notification() MethodOption {
+	return func(m *method) { m.m.Flags |= schema.MethodNotification }
+}
+
 // Managed gives the method the level "manage". The default is "use".
 func Managed() MethodOption { return func(m *method) { m.level = Manage } }
 

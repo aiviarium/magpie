@@ -13,10 +13,10 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.connections: a caller sees the global connections, their own,
@@ -26,8 +26,6 @@ import (
 // Credentials.resolve gives one with its secrets only to the plugin that
 // declares its type, as the person the call serves may reach it.
 type connectionsFacet struct{ base }
-
-func init() { register("rookery.connections", buildConnections) }
 
 func buildConnections(d Deps) (*node.Facet, error) {
 	if d.Connections == nil {

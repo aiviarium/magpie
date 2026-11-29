@@ -390,6 +390,22 @@ func (q fakeQueue) Finish(_ context.Context, id [16]byte, fence uint64, result a
 	return j.view(), nil
 }
 
+func (q fakeQueue) FailQueued(_ context.Context, prefix string, why api.Failure) ([]api.Job, error) {
+	q.b.mu.Lock()
+	defer q.b.mu.Unlock()
+	var out []api.Job
+	for _, j := range q.b.jobs {
+		if j.job.State != api.JobQueued || !strings.HasPrefix(j.job.Kind, prefix) {
+			continue
+		}
+		f := why
+		j.job.State, j.job.Failure, j.job.FinishedAt = api.JobFailed, &f, timep(time.Now())
+		q.changed(j.job.ID, false)
+		out = append(out, j.view())
+	}
+	return out, nil
+}
+
 // end ends a running attempt as interrupted; called with mu held.
 func (q fakeQueue) end(j *fakeJob, once []string, why api.Failure) {
 	now := time.Now()
