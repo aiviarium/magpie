@@ -1,0 +1,642 @@
+package plugins
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/session"
+	"github.com/aiviarium/sparrow/go/status"
+
+	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/exthost"
+	"github.com/aiviarium/rookery/platform/internal/sval"
+)
+
+// Installing is a plugin a part installs into.
+type Installing struct {
+	Plugin     string
+	Manifest   []byte // plugin.json
+	Dir        string
+	Migrations []Migration
+	// Transform runs a migration's transform step (migrations/<step>.ts)
+	// in the extension host.
+	Transform func(ctx context.Context, migration, step string) error
+}
+
+// Part is a piece of the platform a plugin installs into: its data
+// (data.Data), its raw SQL (rawsql.SQL), its declared settings and
+// connection types. Runtime adapts each to this.
+type Part interface {
+	Install(ctx context.Context, p Installing) error
+	Uninstall(ctx context.Context, plugin string, purge bool) error
+}
+
+// Options configure a Manager.
+type Options struct {
+	Host     *exthost.Host
+	Platform api.Facilities
+	Store    Store
+	// Parts are installed into in order, and uninstalled from in reverse.
+	Parts []Part
+	// Signer signs client halves; nil serves none.
+	Signer *Signer
+	// WebKeys puts the plugins' certificates in the hub document's
+	// ref.web. Set it only for a hub with the Web Profile on (hubserver
+	// with OIDC): any other refuses ref.web.
+	WebKeys bool
+	// ModulesDir is where client halves' files go for the hub's web
+	// server (hubserver's modules directory).
+	ModulesDir string
+	// Bun builds a client half that is TypeScript into a single-file
+	// module; "" takes only client halves that are .js already.
+	Bun string
+	// Caller says who a call that came through the hub acts for.
+	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
+	Log    *slog.Logger
+}
+
+// Manager runs the installed plugins.
+type Manager struct {
+	o   Options
+	log *slog.Logger
+
+	mu       sync.Mutex
+	active   map[string]*running // by plugin id
+	facets   map[string]*published
+	modules  map[string]*Module // signed client halves, by plugin id
+	handled  map[string]bool    // job kinds registered with api.Jobs
+	session  *session.Session   // the host session the plugins were activated on
+	changed  chan struct{}
+	restarts map[string]int
+
+	refreshing sync.Mutex // one refresh at a time
+}
+
+type running struct {
+	rec      Record
+	manifest *Manifest
+	revoke   func()
+	facets   []string
+}
+
+type published struct {
+	key   string // the host's definition, canonically encoded
+	facet *node.Facet
+}
+
+// New makes a manager; Run starts it.
+func New(o Options) *Manager {
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	return &Manager{o: o, log: o.Log, active: map[string]*running{}, facets: map[string]*published{},
+		modules: map[string]*Module{}, handled: map[string]bool{}, changed: make(chan struct{}), restarts: map[string]int{}}
+}
+
+// Changed is closed when the facets or ref.web change.
+func (m *Manager) Changed() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.changed
+}
+
+func (m *Manager) signal() {
+	m.mu.Lock()
+	close(m.changed)
+	m.changed = make(chan struct{})
+	m.mu.Unlock()
+}
+
+// Install installs the plugin in dir, or updates it, and starts it.
+func (m *Manager) Install(ctx context.Context, dir, source string) (Record, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return Record{}, err
+	}
+	man, err := ReadManifest(dir)
+	if err != nil {
+		return Record{}, err
+	}
+	migrations, err := ReadMigrations(dir)
+	if err != nil {
+		return Record{}, err
+	}
+	if man.Client != "" {
+		mod, err := m.buildClient(ctx, man, dir)
+		if err != nil {
+			return Record{}, fmt.Errorf("plugin %s: the client half: %w", man.ID, err)
+		}
+		m.mu.Lock()
+		m.modules[man.ID] = mod
+		m.mu.Unlock()
+	}
+	in := Installing{Plugin: man.ID, Manifest: man.Raw, Dir: dir, Migrations: migrations,
+		Transform: func(ctx context.Context, migration, step string) error {
+			return m.transform(ctx, man.ID, dir, migration, step)
+		}}
+	for _, p := range m.o.Parts {
+		if err := p.Install(ctx, in); err != nil {
+			return Record{}, fmt.Errorf("plugin %s: %w", man.ID, err)
+		}
+	}
+	rec := Record{ID: man.ID, Dir: dir, Source: source, Manifest: man.Raw, Enabled: true}
+	if old, err := m.o.Store.Get(ctx, man.ID); err == nil {
+		rec.Enabled = old.Enabled
+	}
+	if err := m.o.Store.Put(ctx, rec); err != nil {
+		return Record{}, err
+	}
+	m.handleJobs(man)
+	// Run activates every enabled plugin on a new host session; once it
+	// took this one, a plugin installed now starts here.
+	if s := m.o.Host.Current(); s != nil && rec.Enabled && m.onSession(s) {
+		m.deactivate(ctx, s, man.ID)
+		m.activate(ctx, s, rec)
+	}
+	m.signal()
+	return m.o.Store.Get(ctx, man.ID)
+}
+
+// Uninstall stops a plugin and removes it; purge also drops its data.
+func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
+	if _, err := m.o.Store.Get(ctx, id); err != nil {
+		return err
+	}
+	if s := m.o.Host.Current(); s != nil {
+		m.deactivate(ctx, s, id)
+	}
+	for i := len(m.o.Parts) - 1; i >= 0; i-- {
+		if err := m.o.Parts[i].Uninstall(ctx, id, purge); err != nil {
+			return fmt.Errorf("plugin %s: %w", id, err)
+		}
+	}
+	if err := m.o.Store.Delete(ctx, id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.modules, id)
+	m.mu.Unlock()
+	m.signal()
+	return nil
+}
+
+// SetEnabled turns a plugin on or off.
+func (m *Manager) SetEnabled(ctx context.Context, id string, on bool) (Record, error) {
+	rec, err := m.o.Store.Get(ctx, id)
+	if err != nil {
+		return Record{}, err
+	}
+	rec.Enabled = on
+	if on {
+		rec.Problem = ""
+	}
+	if err := m.o.Store.Put(ctx, rec); err != nil {
+		return Record{}, err
+	}
+	if s := m.o.Host.Current(); s != nil {
+		if on {
+			m.activate(ctx, s, rec)
+		} else {
+			m.deactivate(ctx, s, id)
+		}
+	}
+	m.signal()
+	return m.o.Store.Get(ctx, id)
+}
+
+func (m *Manager) onSession(s *session.Session) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.session == s
+}
+
+// Active is the ids of the plugins running now.
+func (m *Manager) Active() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.active))
+	for id := range m.active {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// FacetsOf is the facets a running plugin's host half publishes.
+func (m *Manager) FacetsOf(id string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.active[id]; r != nil {
+		return append([]string(nil), r.facets...)
+	}
+	return nil
+}
+
+// Run activates the enabled plugins on each host session, and keeps
+// the published facets in step with what the host publishes. Run it on
+// the leader, beside the Host's own Run.
+func (m *Manager) Run(ctx context.Context) error {
+	recs, err := m.o.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range recs {
+		man, err := ParseManifest(r.Manifest)
+		if err != nil {
+			m.log.Warn("an installed plugin's manifest no longer reads", "plugin", r.ID, "err", err)
+			continue
+		}
+		m.handleJobs(man)
+		if man.Client != "" {
+			if mod, err := m.buildClient(ctx, man, r.Dir); err == nil {
+				m.mu.Lock()
+				m.modules[man.ID] = mod
+				m.mu.Unlock()
+			} else {
+				m.log.Warn("cannot build a plugin's client half", "plugin", r.ID, "err", err)
+			}
+		}
+	}
+	for {
+		changed := m.o.Host.Changed()
+		s := m.o.Host.Current()
+		m.mu.Lock()
+		fresh := s != nil && s != m.session
+		if fresh {
+			m.session = s
+			m.active = map[string]*running{}
+		}
+		m.mu.Unlock()
+		if fresh {
+			m.activateAll(ctx, s)
+		}
+		m.refresh(s)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changed:
+		}
+	}
+}
+
+func (m *Manager) activateAll(ctx context.Context, s *session.Session) {
+	recs, err := m.o.Store.List(ctx)
+	if err != nil {
+		m.log.Error("cannot list the plugins", "err", err)
+		return
+	}
+	for _, r := range recs {
+		if r.Enabled {
+			m.activate(ctx, s, r)
+		}
+	}
+}
+
+// activate starts a plugin's host half on s.
+func (m *Manager) activate(ctx context.Context, s *session.Session, rec Record) {
+	man, err := ParseManifest(rec.Manifest)
+	if err != nil {
+		m.fail(ctx, rec.ID, err)
+		return
+	}
+	r := &running{rec: rec, manifest: man}
+	if man.Host != "" {
+		token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: rec.ID})
+		facets, err := m.callActivate(ctx, s, rec, token)
+		if err != nil {
+			revoke()
+			m.fail(ctx, rec.ID, err)
+			return
+		}
+		r.revoke, r.facets = revoke, facets
+	}
+	m.mu.Lock()
+	m.active[rec.ID] = r
+	m.mu.Unlock()
+	if rec.Problem != "" {
+		_ = m.o.Store.SetProblem(ctx, rec.ID, "")
+	}
+	m.log.Info("plugin started", "plugin", rec.ID, "facets", r.facets)
+	// The host published its facets before it answered: publish them now.
+	m.refresh(s)
+}
+
+func (m *Manager) fail(ctx context.Context, id string, err error) {
+	m.log.Warn("a plugin could not start", "plugin", id, "err", err)
+	_ = m.o.Store.SetProblem(ctx, id, err.Error())
+}
+
+func (m *Manager) callActivate(ctx context.Context, s *session.Session, rec Record, token string) ([]string, error) {
+	f := s.PeerFacet(exthost.ExtFacet)
+	if f == nil {
+		return nil, session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	}
+	meth, err := node.MethodByName(f, "activate")
+	if err != nil {
+		return nil, err
+	}
+	t := sval.New(f)
+	in, err := t.Struct("Activate", map[string]any{"plugin": rec.ID, "dir": rec.Dir, "manifest": string(rec.Manifest), "token": token})
+	if err != nil {
+		return nil, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := s.Unary(cctx, f.ID, meth.ID, in, nil)
+	if err != nil {
+		return nil, err
+	}
+	fs, err := t.Fields("Activated", out)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, n := range sval.List(fs, "facets") {
+		if s, ok := n.(string); ok {
+			names = append(names, s)
+		}
+	}
+	return names, nil
+}
+
+func (m *Manager) deactivate(ctx context.Context, s *session.Session, id string) {
+	m.mu.Lock()
+	r := m.active[id]
+	delete(m.active, id)
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	if r.manifest.Host != "" {
+		if f := s.PeerFacet(exthost.ExtFacet); f != nil {
+			if meth, err := node.MethodByName(f, "deactivate"); err == nil {
+				cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				_, err := s.Unary(cctx, f.ID, meth.ID, id, nil)
+				cancel()
+				if err != nil {
+					m.log.Warn("the extension host did not stop a plugin cleanly", "plugin", id, "err", err)
+				}
+			}
+		}
+	}
+	if r.revoke != nil {
+		r.revoke()
+	}
+	m.o.Host.Tokens().RevokePlugin(id)
+	m.refresh(s)
+}
+
+// Exited is told when a plugin's worker ended by itself: it starts the
+// plugin again after a wait, up to five times in a row.
+func (m *Manager) Exited(plugin, message string) {
+	m.mu.Lock()
+	r := m.active[plugin]
+	delete(m.active, plugin)
+	m.restarts[plugin]++
+	n := m.restarts[plugin]
+	s := m.session
+	m.mu.Unlock()
+	m.signal()
+	if r == nil || s == nil {
+		return
+	}
+	ctx := context.Background()
+	if n > 5 {
+		m.fail(ctx, plugin, fmt.Errorf("its host half ended %d times in a row: %s", n-1, message))
+		return
+	}
+	time.AfterFunc(time.Duration(n)*time.Second, func() {
+		if m.o.Host.Current() != s {
+			return
+		}
+		rec, err := m.o.Store.Get(ctx, plugin)
+		if err != nil || !rec.Enabled {
+			return
+		}
+		m.activate(ctx, s, rec)
+		m.signal()
+	})
+}
+
+// transform runs a migration's transform step in the extension host.
+func (m *Manager) transform(ctx context.Context, plugin, dir, migration, step string) error {
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	s, err := m.o.Host.Session(wctx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	f := s.PeerFacet(exthost.ExtFacet)
+	if f == nil {
+		return session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	}
+	meth, err := node.MethodByName(f, "transform")
+	if err != nil {
+		return err
+	}
+	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin})
+	defer revoke()
+	t := sval.New(f)
+	in, err := t.Struct("Transform", map[string]any{"plugin": plugin, "dir": dir, "name": step, "migration": migration, "token": token})
+	if err != nil {
+		return err
+	}
+	_, err = s.Unary(ctx, f.ID, meth.ID, in, nil)
+	return err
+}
+
+// handleJobs registers the host jobs of a plugin with the platform's
+// jobs, once per kind.
+func (m *Manager) handleJobs(man *Manifest) {
+	if m.o.Platform == nil {
+		return
+	}
+	for _, j := range man.HostJobs() {
+		m.mu.Lock()
+		done := m.handled[j.ID]
+		m.handled[j.ID] = true
+		m.mu.Unlock()
+		if done {
+			continue
+		}
+		plugin, kind := man.ID, j.ID
+		maxAttempts := j.MaxAttempts
+		if maxAttempts <= 0 {
+			maxAttempts = 3
+		}
+		timeout := time.Duration(j.TimeoutSecs) * time.Second
+		if timeout <= 0 {
+			timeout = time.Hour
+		}
+		m.o.Platform.Jobs().Handle(kind, api.JobHandlerFunc(func(ctx context.Context, run api.JobRun) (api.Value, error) {
+			ctx, cancel := context.WithTimeout(ctx, min(timeout, 24*time.Hour))
+			defer cancel()
+			return m.runJob(ctx, plugin, run)
+		}), api.HandlerOptions{MaxAttempts: maxAttempts})
+	}
+}
+
+// runJob runs one attempt of a plugin's job in its host half.
+func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (api.Value, error) {
+	m.mu.Lock()
+	_, active := m.active[plugin]
+	m.mu.Unlock()
+	if !active {
+		return nil, api.Fail(uint64(status.Unavailable), "", "plugin "+plugin+" is not running")
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	s, err := m.o.Host.Session(wctx)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	f := s.PeerFacet(exthost.ExtFacet)
+	if f == nil {
+		return nil, session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	}
+	meth, err := node.MethodByName(f, "job")
+	if err != nil {
+		return nil, err
+	}
+	j := run.Job()
+	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin, Job: run})
+	defer revoke()
+	t := sval.New(f)
+	fields := map[string]any{"plugin": plugin, "kind": j.Kind, "id": uuidString(j.ID), "attempt": uint64(max(j.Attempt, 1)),
+		"maxAttempts": uint64(max(j.MaxAttempts, 1)), "params": exthost.ValueOut(t, j.Params), "token": token}
+	if j.Subject != "" {
+		fields["subject"] = j.Subject
+	}
+	in, err := t.Struct("JobCall", fields)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Unary(ctx, f.ID, meth.ID, in, nil)
+	if err != nil {
+		return nil, jobFailure(err)
+	}
+	return exthost.ValueIn(t, out)
+}
+
+// jobFailure keeps the code of an error the host half answered with.
+func jobFailure(err error) error {
+	var se *session.Error
+	if errors.As(err, &se) {
+		return api.Fail(uint64(se.Code), "", se.Message)
+	}
+	return err
+}
+
+func uuidString(id [16]byte) string {
+	h := hex.EncodeToString(id[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// EnqueueWebhook enqueues the job a plugin's webhook names, with the
+// delivery as its params, as the plugin.
+func (m *Manager) EnqueueWebhook(ctx context.Context, plugin, name string, params api.Values) (api.Job, error) {
+	rec, err := m.o.Store.Get(ctx, plugin)
+	if err != nil {
+		return api.Job{}, err
+	}
+	man, err := ParseManifest(rec.Manifest)
+	if err != nil {
+		return api.Job{}, err
+	}
+	w, ok := man.Webhook(name)
+	if !ok {
+		return api.Job{}, fmt.Errorf("plugin %s has no webhook %s: %w", plugin, name, api.ErrNotFound)
+	}
+	if !rec.Enabled {
+		return api.Job{}, fmt.Errorf("plugin %s is turned off: %w", plugin, api.ErrPrecondition)
+	}
+	return m.o.Platform.Jobs().Enqueue(ctx, api.NewJob{Kind: w.Job, Params: params, CreatedBy: "plugin:" + plugin})
+}
+
+// buildClient makes a plugin's client half a signed single-file module
+// and writes its file where the hub serves it.
+func (m *Manager) buildClient(ctx context.Context, man *Manifest, dir string) (*Module, error) {
+	if m.o.Signer == nil {
+		return nil, nil
+	}
+	entry := filepath.Join(dir, man.Client)
+	var file []byte
+	var err error
+	switch filepath.Ext(entry) {
+	case ".js", ".mjs":
+		file, err = os.ReadFile(entry)
+	default:
+		file, err = bundleClient(ctx, m.o.Bun, entry)
+	}
+	if err != nil {
+		return nil, err
+	}
+	mod, err := m.o.Signer.Sign(ctx, man.ID, man.Version, file)
+	if err != nil {
+		return nil, err
+	}
+	if err := WriteModule(m.o.ModulesDir, mod); err != nil {
+		return nil, fmt.Errorf("write the module: %w", err)
+	}
+	return mod, nil
+}
+
+// bundleClient builds a TypeScript client half into one ES module.
+func bundleClient(ctx context.Context, bun, entry string) ([]byte, error) {
+	if bun == "" {
+		return nil, fmt.Errorf("%s is TypeScript and there is no bun to build it: %w", filepath.Base(entry), api.ErrInvalid)
+	}
+	out, err := os.MkdirTemp("", "rookery-client-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(out)
+	bctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(bctx, bun, "build", entry, "--target=browser", "--format=esm", "--minify",
+		"--outfile="+filepath.Join(out, "client.js"))
+	cmd.Dir = filepath.Dir(entry)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "NO_COLOR=1"}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("bun build: %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	return os.ReadFile(filepath.Join(out, "client.js"))
+}
+
+// ModuleOf is a plugin's signed client half, or nil.
+func (m *Manager) ModuleOf(id string) *Module {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.modules[id]
+}
+
+// WebExtension is the hub document's ref.web: the certificates of the
+// plugins whose client halves are served. Nil when there are none.
+func (m *Manager) WebExtension(ctx context.Context) ([]byte, error) {
+	if m.o.Signer == nil || !m.o.WebKeys {
+		return nil, nil
+	}
+	m.mu.Lock()
+	var ids []string
+	for id, mod := range m.modules {
+		if mod != nil {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return m.o.Signer.WebExtension(ctx, ids)
+}

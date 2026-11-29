@@ -1,0 +1,17 @@
+{
+  "id": "fixture",
+  "name": "Fixture",
+  "version": "1.2.0",
+  "apiVersion": "1",
+  "description": "The plugin the tests of platform/plugins and rookery serve run: both halves, a method, a stream, a job and a collection.",
+  "host": "host.ts",
+  "client": "client.ts",
+  "provides": { "services": ["ticker"] },
+  "contributes": {
+    "collections": [
+      { "name": "notes", "scope": "user", "trash": true, "fields": [{ "name": "text", "type": "text", "required": true, "search": true }] }
+    ],
+    "jobs": [{ "id": "fixture.double", "title": "Double a number", "maxAttempts": 2 }],
+    "webhooks": [{ "id": "fixture.push", "job": "fixture.double", "verify": { "scheme": "none" } }]
+  }
+}
