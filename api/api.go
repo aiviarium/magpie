@@ -30,8 +30,6 @@ var (
 // a part can grow or move without touching the others.
 type Platform interface {
 	Hosts() Hosts
-	Secrets() Secrets
-	Settings() Settings
 	HubLinks() HubLinks
 	Grants() Grants
 	Leader() Leader
@@ -41,7 +39,7 @@ type Platform interface {
 	// document: hosts, hub links and grants, by this process or another.
 	Changes() Changes
 	// Facilities are jobs, leases, topics, events, notifications,
-	// storage, access grants, the audit log and people.
+	// storage, secrets, access grants, the audit log and people.
 	Facilities
 	Close()
 }
@@ -130,23 +128,6 @@ type Hosts interface {
 	// host's LastSeenAt forward; unknown hosts are skipped. It returns
 	// how many hosts changed.
 	Seen(ctx context.Context, seen map[[16]byte]time.Time) (int, error)
-}
-
-// Secrets are values sealed at rest under a key Rookery holds outside the
-// database. A scope groups names, such as "hub" or a plugin's id.
-type Secrets interface {
-	Put(ctx context.Context, scope, name string, value []byte) error
-	Get(ctx context.Context, scope, name string) ([]byte, error)
-	Delete(ctx context.Context, scope, name string) error
-	List(ctx context.Context, scope string) ([]string, error)
-}
-
-// Settings are the installation's settings, as JSON values by key.
-type Settings interface {
-	Get(ctx context.Context, key string) ([]byte, error)
-	Set(ctx context.Context, key string, value []byte) error
-	Delete(ctx context.Context, key string) error
-	List(ctx context.Context, prefix string) (map[string][]byte, error)
 }
 
 // HubLink is a node's dial-in credential at the hub. The hub stores

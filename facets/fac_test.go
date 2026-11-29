@@ -30,7 +30,6 @@ import (
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/secrets"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -55,7 +54,6 @@ const (
 
 type facDeps struct {
 	settings    *settings.Settings
-	secrets     *secrets.Secrets
 	connections *connections.Connections
 	blobs       *blobs.Blobs
 	dir         string
@@ -73,10 +71,6 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	se, err := secrets.New(pool, key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	co, err := connections.Open(connections.Options{Pool: pool, Key: key, AllowPrivate: true, TestTimeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +80,7 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return facDeps{st, se, co, bl, dir}
+	return facDeps{st, co, bl, dir}
 }
 
 func newFacEnv(t *testing.T) (*env, facDeps) {
@@ -101,7 +95,7 @@ func newFacEnv(t *testing.T) (*env, facDeps) {
 		t.Fatal(err)
 	}
 	p := apitest.NewFake().Open()
-	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Secrets: d.secrets, Connections: d.connections, Blobs: d.blobs,
+	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Connections: d.connections, Blobs: d.blobs,
 		Caller: func(_ context.Context, call *session.ServerCall) api.Actor {
 			pr, _ := call.Principal()
 			if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
@@ -138,13 +132,13 @@ func TestFacilitiesImplement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	d := newFacDeps(t, ctx)
-	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings, Secrets: d.secrets,
+	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings,
 		Connections: d.connections, Blobs: d.blobs,
 		Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings, "rookery.secrets": interfaces.Secrets,
+	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings,
 		"rookery.connections": interfaces.Connections, "rookery.blobs": interfaces.Blobs}
 	n := 0
 	for _, f := range fs {
@@ -302,6 +296,35 @@ func TestSecretsFacet(t *testing.T) {
 	e.must(mo, fs, "Secrets.delete", key("notes", "api2", "user"))
 	_, err = e.call(mo, fs, "Secrets.delete", key("notes", "api", "global"))
 	wantCode(t, "mo deleting a namespace's secret", err, status.PermissionDenied)
+
+	// Rookery's own secrets are not served, to an administrator or anyone.
+	own := api.SecretKey{Namespace: api.RookeryNamespace, Name: "mesh.online-ca-key"}
+	if err := e.p.Secrets().Set(e.ctx, own, []byte("key"), "node:rookery"); err != nil {
+		t.Fatal(err)
+	}
+	for _, as := range []string{ada, "node:rookery"} {
+		for _, scope := range []string{"global", "user"} {
+			k := key(api.RookeryNamespace, own.Name, scope)
+			wantCode(t, as+" setting a rookery secret", set(as, k, "x"), status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.get", k)
+			wantCode(t, as+" reading a rookery secret", err, status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.delete", k)
+			wantCode(t, as+" deleting a rookery secret", err, status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.rename", st.MustStruct("RenameSecret", map[string]any{"key": k, "name": "x"}))
+			wantCode(t, as+" renaming a rookery secret", err, status.PermissionDenied)
+		}
+		_, err = e.call(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{"namespace": api.RookeryNamespace}))
+		wantCode(t, as+" listing rookery secrets", err, status.PermissionDenied)
+		all, _ := e.must(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{})).([]any)
+		for _, i := range all {
+			if ns := sval.String(e.fields(fs, "SecretKey", e.fields(fs, "SecretInfo", i)["key"]), "namespace"); ns == api.RookeryNamespace {
+				t.Fatalf("%s lists a rookery secret", as)
+			}
+		}
+	}
+	if v, err := e.p.Secrets().Get(e.ctx, own); err != nil || string(v) != "key" {
+		t.Fatalf("the secret itself: %q %v", v, err)
+	}
 }
 
 func TestConnectionsFacet(t *testing.T) {

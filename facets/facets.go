@@ -43,7 +43,6 @@ import (
 	"github.com/aiviarium/rookery/platform/internal/codes"
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
-	"github.com/aiviarium/rookery/platform/secrets"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -63,10 +62,9 @@ type Deps struct {
 	Entities  *entities.Entities
 	Schedules *schedules.Schedules
 	SQL       *rawsql.SQL
-	// Settings, Secrets, Connections and Blobs serve rookery.settings,
-	// rookery.secrets, rookery.connections and rookery.blobs.
+	// Settings, Connections and Blobs serve rookery.settings,
+	// rookery.connections and rookery.blobs.
 	Settings    *settings.Settings
-	Secrets     *secrets.Secrets
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
 	// Documents serves rookery.documents.
@@ -75,7 +73,7 @@ type Deps struct {
 
 // Names of the facilities' facets Build always makes, in its order.
 var Names = []string{"rookery.access", "rookery.audit", "rookery.events", "rookery.jobs", "rookery.notify",
-	"rookery.storage", "rookery.topics", "rookery.users"}
+	"rookery.secrets", "rookery.storage", "rookery.topics", "rookery.users"}
 
 // builders make every facet, by name. The facilities' are always made; a
 // part's builder returns nil, nil when its part is not in Deps.

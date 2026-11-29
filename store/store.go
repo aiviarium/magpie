@@ -1,17 +1,17 @@
 // Package store is the platform's store core on Postgres: the schema
-// rookery made by numbered, embedded migrations, sealed secrets, settings,
-// hosts, the state the hub's document is computed from, the leader lock
+// rookery made by numbered, embedded migrations, hosts, the state the hub's document is computed from, the leader lock
 // and change notifications. *Store implements api.Platform.
 package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -141,8 +141,6 @@ func (s *Store) Close() {
 }
 
 func (s *Store) Hosts() api.Hosts       { return hosts{s} }
-func (s *Store) Secrets() api.Secrets   { return secrets{s} }
-func (s *Store) Settings() api.Settings { return settings{s} }
 func (s *Store) HubLinks() api.HubLinks { return hubLinks{s} }
 func (s *Store) Grants() api.Grants     { return grants{s} }
 func (s *Store) Leader() api.Leader     { return &leader{s: s} }
@@ -181,89 +179,94 @@ func notFound(err error, what string) error {
 
 type secrets struct{ s *Store }
 
-func secretContext(scope, name string) string { return "secrets/" + scope + "/" + name }
-
-func (x secrets) Put(ctx context.Context, scope, name string, value []byte) error {
-	if scope == "" || name == "" {
-		return fmt.Errorf("a secret needs a scope and a name: %w", api.ErrInvalid)
+func checkSecret(k api.SecretKey) error {
+	if k.Namespace == "" {
+		return fmt.Errorf("a secret has a namespace: %w", api.ErrInvalid)
 	}
-	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.secrets (scope, name, sealed) VALUES ($1, $2, $3)
-		ON CONFLICT (scope, name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = now()`,
-		scope, name, x.s.o.Key.Seal(value, secretContext(scope, name)))
+	return checkSecretName(k.Name)
+}
+
+func checkSecretName(name string) error {
+	if name == "" || len(name) > 200 || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("a secret's name is 1 to 200 characters, without control characters: %w", api.ErrInvalid)
+	}
+	return nil
+}
+
+// A sealed value is bound to its row: a copy in another row does not open.
+func secretContext(k api.SecretKey) string {
+	return "secrets/" + k.Namespace + "/" + k.Owner + "/" + k.Name
+}
+
+func (x secrets) Set(ctx context.Context, k api.SecretKey, value []byte, by string) error {
+	if err := checkSecret(k); err != nil {
+		return err
+	}
+	if len(value) > api.MaxSecret {
+		return fmt.Errorf("a secret is at most 64 KiB: %w", api.ErrInvalid)
+	}
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (namespace, owner, name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+		k.Namespace, k.Owner, k.Name, x.s.o.Key.Seal(value, secretContext(k)), by)
 	return err
 }
 
-func (x secrets) Get(ctx context.Context, scope, name string) ([]byte, error) {
-	var b []byte
-	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT sealed FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name).Scan(&b)
+func (x secrets) Get(ctx context.Context, k api.SecretKey) ([]byte, error) {
+	var sealed []byte
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT sealed FROM rookery.secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
+		k.Namespace, k.Owner, k.Name).Scan(&sealed)
 	if err != nil {
-		return nil, notFound(err, "secret "+scope+"/"+name)
+		return nil, notFound(err, "secret "+k.Namespace+"/"+k.Name)
 	}
-	return x.s.o.Key.Open(b, secretContext(scope, name))
-}
-
-func (x secrets) Delete(ctx context.Context, scope, name string) error {
-	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name)
-	if err == nil && t.RowsAffected() == 0 {
-		return fmt.Errorf("secret %s/%s: %w", scope, name, api.ErrNotFound)
-	}
-	return err
-}
-
-func (x secrets) List(ctx context.Context, scope string) ([]string, error) {
-	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT name FROM rookery.secrets WHERE scope = $1 ORDER BY name", scope)
+	v, err := x.s.o.Key.Open(sealed, secretContext(k))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opening secret %s/%s: %w", k.Namespace, k.Name, err)
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return v, nil
 }
 
-// ---- settings
-
-type settings struct{ s *Store }
-
-func (x settings) Get(ctx context.Context, key string) ([]byte, error) {
-	var b []byte
-	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT value FROM rookery.settings WHERE key = $1", key).Scan(&b)
-	if err != nil {
-		return nil, notFound(err, "setting "+key)
+func (x secrets) List(ctx context.Context, q api.SecretQuery) ([]api.SecretInfo, error) {
+	var ns *string
+	if q.Namespace != "" {
+		ns = &q.Namespace
 	}
-	return b, nil
-}
-
-func (x settings) Set(ctx context.Context, key string, value []byte) error {
-	if key == "" || !json.Valid(value) {
-		return fmt.Errorf("a setting is a key and a JSON value: %w", api.ErrInvalid)
-	}
-	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.settings (key, value) VALUES ($1, $2)
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, key, value)
-	return err
-}
-
-func (x settings) Delete(ctx context.Context, key string) error {
-	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.settings WHERE key = $1", key)
-	if err == nil && t.RowsAffected() == 0 {
-		return fmt.Errorf("setting %s: %w", key, api.ErrNotFound)
-	}
-	return err
-}
-
-func (x settings) List(ctx context.Context, prefix string) (map[string][]byte, error) {
-	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT key, value FROM rookery.settings WHERE starts_with(key, $1)", prefix)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT namespace, owner, name, updated_at, updated_by FROM rookery.secrets
+		WHERE ($1::text IS NULL OR namespace = $1) AND ($2::text[] IS NULL OR owner = ANY ($2))
+		ORDER BY namespace, name, owner`, ns, q.Owners)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string][]byte{}
-	for rows.Next() {
-		var k string
-		var v []byte
-		if err := rows.Scan(&k, &v); err != nil {
-			return nil, err
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (api.SecretInfo, error) {
+		var i api.SecretInfo
+		err := r.Scan(&i.Key.Namespace, &i.Key.Owner, &i.Key.Name, &i.UpdatedAt, &i.UpdatedBy)
+		return i, err
+	})
+}
+
+func (x secrets) Delete(ctx context.Context, k api.SecretKey) (bool, error) {
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.secrets WHERE namespace = $1 AND owner = $2 AND name = $3", k.Namespace, k.Owner, k.Name)
+	return err == nil && t.RowsAffected() > 0, err
+}
+
+// Rename opens the value and seals it again under its new name.
+func (x secrets) Rename(ctx context.Context, k api.SecretKey, name, by string) error {
+	if err := checkSecretName(name); err != nil {
+		return err
+	}
+	return dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
+		v, err := x.Get(ctx, k)
+		if err != nil {
+			return err
 		}
-		out[k] = v
-	}
-	return out, rows.Err()
+		to := k
+		to.Name = name
+		_, err = tx.Exec(ctx, `UPDATE rookery.secrets SET name = $4, sealed = $5, updated_by = $6, updated_at = now()
+			WHERE namespace = $1 AND owner = $2 AND name = $3`, k.Namespace, k.Owner, k.Name, name, x.s.o.Key.Seal(v, secretContext(to)), by)
+		if isUnique(err) {
+			return fmt.Errorf("there is a secret %s already: %w", name, api.ErrExists)
+		}
+		return err
+	})
 }
 
 // ---- hub links
