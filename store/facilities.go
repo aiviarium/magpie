@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 	"github.com/aiviarium/rookery/platform/internal/names"
@@ -61,7 +62,7 @@ func (x leases) Acquire(ctx context.Context, name, holder string, ttl time.Durat
 	if name == "" || holder == "" {
 		return api.FencedLease{}, fmt.Errorf("a lease has a name and a holder: %w", api.ErrInvalid)
 	}
-	l, err := scanLease(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.leases AS l (name, holder, fence, expires_at)
+	l, err := scanLease(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.leases AS l (name, holder, fence, expires_at)
 		VALUES ($1, $2, 1, now() + make_interval(secs => $3))
 		ON CONFLICT (name) DO UPDATE SET
 			fence = CASE WHEN l.holder = $2 AND l.expires_at > now() THEN l.fence ELSE l.fence + 1 END,
@@ -78,7 +79,7 @@ func (x leases) Renew(ctx context.Context, name, holder string, fence uint64, tt
 	if err := checkTTL(ttl); err != nil {
 		return api.FencedLease{}, err
 	}
-	l, err := scanLease(x.s.pool.QueryRow(ctx, `UPDATE rookery.leases SET expires_at = now() + make_interval(secs => $4)
+	l, err := scanLease(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.leases SET expires_at = now() + make_interval(secs => $4)
 		WHERE name = $1 AND holder = $2 AND fence = $3 AND expires_at > now()
 		RETURNING name, holder, fence, expires_at`, name, holder, int64(fence), secs(ttl)))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -88,13 +89,13 @@ func (x leases) Renew(ctx context.Context, name, holder string, fence uint64, tt
 }
 
 func (x leases) Release(ctx context.Context, name, holder string, fence uint64) error {
-	_, err := x.s.pool.Exec(ctx, `UPDATE rookery.leases SET holder = NULL, expires_at = NULL
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `UPDATE rookery.leases SET holder = NULL, expires_at = NULL
 		WHERE name = $1 AND holder = $2 AND fence = $3`, name, holder, int64(fence))
 	return err
 }
 
 func (x leases) Inspect(ctx context.Context, name string) (*api.FencedLease, error) {
-	l, err := scanLease(x.s.pool.QueryRow(ctx, `SELECT name, holder, fence, expires_at FROM rookery.leases
+	l, err := scanLease(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT name, holder, fence, expires_at FROM rookery.leases
 		WHERE name = $1 AND holder IS NOT NULL AND expires_at > now()`, name))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -120,7 +121,7 @@ func (x topics) Publish(ctx context.Context, topic, by string, payloads []api.Va
 			return 0, 0, err
 		}
 	}
-	err = pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	err = dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", topic, int64(topicLock)); err != nil {
 			return err
 		}
@@ -137,7 +138,7 @@ func (x topics) Publish(ctx context.Context, topic, by string, payloads []api.Va
 }
 
 func (x topics) Subscribe(ctx context.Context, topic, sub string, fromStart bool) error {
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.topic_subscriptions (topic, subscription, acked)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.topic_subscriptions (topic, subscription, acked)
 		VALUES ($1, $2, CASE WHEN $3 THEN 0 ELSE coalesce((SELECT max(seq) FROM rookery.topic_messages WHERE topic = $1), 0) END)
 		ON CONFLICT DO NOTHING`, topic, sub, fromStart)
 	return err
@@ -158,7 +159,7 @@ func scanMessage(row pgx.Row) (*api.TopicMessage, error) {
 }
 
 func (x topics) Next(ctx context.Context, topic, sub string) (*api.TopicMessage, time.Time, error) {
-	m, err := scanMessage(x.s.pool.QueryRow(ctx, `SELECT m.seq, m.published_at, m.published_by, m.payload, d.attempts + 1
+	m, err := scanMessage(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT m.seq, m.published_at, m.published_by, m.payload, d.attempts + 1
 		FROM rookery.dead_letters d JOIN rookery.topic_messages m ON m.seq = d.seq
 		WHERE d.topic = $1 AND d.subscription = $2 AND d.retry ORDER BY d.seq LIMIT 1`, topic, sub))
 	if err == nil {
@@ -171,7 +172,7 @@ func (x topics) Next(ctx context.Context, topic, sub string) (*api.TopicMessage,
 	var attempts int32
 	var notBefore *time.Time
 	var waiting bool
-	err = x.s.pool.QueryRow(ctx, `SELECT acked, attempts, not_before, coalesce(not_before > now(), false) FROM rookery.topic_subscriptions
+	err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT acked, attempts, not_before, coalesce(not_before > now(), false) FROM rookery.topic_subscriptions
 		WHERE topic = $1 AND subscription = $2`, topic, sub).Scan(&acked, &attempts, &notBefore, &waiting)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, time.Time{}, fmt.Errorf("no subscription %s of %s: %w", sub, topic, api.ErrNotFound)
@@ -179,7 +180,7 @@ func (x topics) Next(ctx context.Context, topic, sub string) (*api.TopicMessage,
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	m, err = scanMessage(x.s.pool.QueryRow(ctx, `SELECT seq, published_at, published_by, payload, $3::int + 1
+	m, err = scanMessage(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT seq, published_at, published_by, payload, $3::int + 1
 		FROM rookery.topic_messages WHERE topic = $1 AND seq > $2 ORDER BY seq LIMIT 1`, topic, acked, attempts))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, time.Time{}, nil
@@ -200,11 +201,11 @@ func notWaiting(seq uint64, sub string) error {
 }
 
 func (x topics) Ack(ctx context.Context, topic, sub string, seq uint64) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.dead_letters WHERE topic = $1 AND subscription = $2 AND seq = $3 AND retry", topic, sub, int64(seq))
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.dead_letters WHERE topic = $1 AND subscription = $2 AND seq = $3 AND retry", topic, sub, int64(seq))
 	if err != nil || t.RowsAffected() > 0 {
 		return err
 	}
-	t, err = x.s.pool.Exec(ctx, `UPDATE rookery.topic_subscriptions SET acked = $3, attempts = 0, not_before = NULL
+	t, err = dbtx.On(ctx, x.s.pool).Exec(ctx, `UPDATE rookery.topic_subscriptions SET acked = $3, attempts = 0, not_before = NULL
 		WHERE topic = $1 AND subscription = $2 AND $3 = `+headOf, topic, sub, int64(seq))
 	if err == nil && t.RowsAffected() == 0 {
 		return notWaiting(seq, sub)
@@ -217,7 +218,7 @@ const topicBackoff = time.Second
 func (x topics) Nack(ctx context.Context, topic, sub string, seq uint64, why api.Failure, retryAfter time.Duration) (bool, error) {
 	fb := string(failureBytes(&why))
 	var dead bool
-	err := pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		t, err := tx.Exec(ctx, `UPDATE rookery.dead_letters SET retry = false, attempts = attempts + 1, failure = $4::jsonb, at = now()
 			WHERE topic = $1 AND subscription = $2 AND seq = $3 AND retry`, topic, sub, int64(seq), fb)
 		if err != nil {
@@ -262,13 +263,13 @@ func (x topics) Nack(ctx context.Context, topic, sub string, seq uint64, why api
 func (x topics) Inspect(ctx context.Context, topic string) (api.TopicInfo, error) {
 	info := api.TopicInfo{Topic: topic}
 	var head *int64
-	if err := x.s.pool.QueryRow(ctx, "SELECT max(seq) FROM rookery.topic_messages WHERE topic = $1", topic).Scan(&head); err != nil {
+	if err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT max(seq) FROM rookery.topic_messages WHERE topic = $1", topic).Scan(&head); err != nil {
 		return info, err
 	}
 	if head != nil {
 		info.Head = uint64(*head)
 	}
-	rows, err := x.s.pool.Query(ctx, `SELECT s.subscription, s.acked,
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT s.subscription, s.acked,
 			(SELECT count(*) FROM rookery.topic_messages m WHERE m.topic = s.topic AND m.seq > s.acked),
 			(SELECT count(*) FROM rookery.dead_letters d WHERE d.topic = s.topic AND d.subscription = s.subscription)
 		FROM rookery.topic_subscriptions s WHERE s.topic = $1 ORDER BY s.subscription COLLATE "C"`, topic)
@@ -293,7 +294,7 @@ func (x topics) DeadLetters(ctx context.Context, q api.DeadLetterQuery) ([]api.D
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
 	}
-	rows, err := x.s.pool.Query(ctx, `SELECT d.subscription, d.seq, m.payload, d.failure, d.attempts, d.at
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT d.subscription, d.seq, m.payload, d.failure, d.attempts, d.at
 		FROM rookery.dead_letters d JOIN rookery.topic_messages m ON m.seq = d.seq
 		WHERE d.topic = $1 AND ($2 = '' OR d.subscription = $2) AND d.seq > $3
 		ORDER BY d.seq, d.subscription COLLATE "C" LIMIT $4`, q.Topic, q.Subscription, int64(q.After), limit)
@@ -319,7 +320,7 @@ func (x topics) DeadLetters(ctx context.Context, q api.DeadLetterQuery) ([]api.D
 }
 
 func (x topics) Retry(ctx context.Context, topic, sub string, seq uint64) error {
-	t, err := x.s.pool.Exec(ctx, "UPDATE rookery.dead_letters SET retry = true WHERE topic = $1 AND subscription = $2 AND seq = $3", topic, sub, int64(seq))
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "UPDATE rookery.dead_letters SET retry = true WHERE topic = $1 AND subscription = $2 AND seq = $3", topic, sub, int64(seq))
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("no dead letter %d of %s: %w", seq, sub, api.ErrNotFound)
 	}
@@ -327,7 +328,7 @@ func (x topics) Retry(ctx context.Context, topic, sub string, seq uint64) error 
 }
 
 func (x topics) Discard(ctx context.Context, topic, sub string, seq uint64) error {
-	_, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.dead_letters WHERE topic = $1 AND subscription = $2 AND seq = $3", topic, sub, int64(seq))
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.dead_letters WHERE topic = $1 AND subscription = $2 AND seq = $3", topic, sub, int64(seq))
 	return err
 }
 
@@ -378,7 +379,7 @@ func (x notify) Send(ctx context.Context, n api.Notification) (*api.Notification
 		as[i] = actionJSON{a.ID, a.Label}
 	}
 	actions, _ := json.Marshal(as)
-	out, err := scanNotification(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.notifications
+	out, err := scanNotification(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.notifications
 		(id, recipient, kind, title, body, link, data, actions, sender)
 		SELECT $1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9
 		WHERE NOT EXISTS (SELECT 1 FROM rookery.notification_prefs WHERE recipient = $2 AND kind = $3 AND muted)
@@ -426,7 +427,7 @@ func (x notify) List(ctx context.Context, person string, q api.NotifyQuery) (api
 		after = &a
 	}
 	page := api.NotificationPage{}
-	rows, err := x.s.pool.Query(ctx, `SELECT `+notificationCols+` FROM rookery.notifications
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+notificationCols+` FROM rookery.notifications
 		WHERE recipient = $1 AND (NOT $2 OR read_at IS NULL) AND ($3::uuid IS NULL OR id < $3)
 		ORDER BY id DESC LIMIT $4`, person, q.UnreadOnly, after, limit+1)
 	if err != nil {
@@ -442,7 +443,7 @@ func (x notify) List(ctx context.Context, person string, q api.NotifyQuery) (api
 	}
 	page.Notifications = ns
 	var unread int64
-	err = x.s.pool.QueryRow(ctx, "SELECT count(*) FROM rookery.notifications WHERE recipient = $1 AND read_at IS NULL", person).Scan(&unread)
+	err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT count(*) FROM rookery.notifications WHERE recipient = $1 AND read_at IS NULL", person).Scan(&unread)
 	page.Unread = uint64(unread)
 	return page, err
 }
@@ -452,7 +453,7 @@ func (x notify) MarkRead(ctx context.Context, person string, list [][16]byte) (i
 	if len(list) > 0 {
 		arr = list
 	}
-	t, err := x.s.pool.Exec(ctx, `UPDATE rookery.notifications SET read_at = now()
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `UPDATE rookery.notifications SET read_at = now()
 		WHERE recipient = $1 AND read_at IS NULL AND ($2::uuid[] IS NULL OR id = ANY($2))`, person, arr)
 	if err != nil {
 		return 0, err
@@ -462,7 +463,7 @@ func (x notify) MarkRead(ctx context.Context, person string, list [][16]byte) (i
 
 func (x notify) Answer(ctx context.Context, person string, id [16]byte, action string) (api.Notification, error) {
 	var out api.Notification
-	err := pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		n, err := scanNotification(tx.QueryRow(ctx, "SELECT "+notificationCols+" FROM rookery.notifications WHERE id = $1 AND recipient = $2 FOR UPDATE", id, person))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("notification %s: %w", ids.Hex(id), api.ErrNotFound)
@@ -491,7 +492,7 @@ func (x notify) SetPreference(ctx context.Context, person string, p api.NotifyPr
 	if p.Kind == "" {
 		return fmt.Errorf("a preference names a kind: %w", api.ErrInvalid)
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.notification_prefs (recipient, kind, muted, native) VALUES ($1, $2, $3, $4)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.notification_prefs (recipient, kind, muted, native) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (recipient, kind) DO UPDATE SET muted = EXCLUDED.muted, native = EXCLUDED.native`, person, p.Kind, p.Muted, p.Native)
 	if isForeignKey(err) {
 		return fmt.Errorf("person %s: %w", person, api.ErrNotFound)
@@ -500,7 +501,7 @@ func (x notify) SetPreference(ctx context.Context, person string, p api.NotifyPr
 }
 
 func (x notify) Preferences(ctx context.Context, person string) ([]api.NotifyPreference, error) {
-	rows, err := x.s.pool.Query(ctx, `SELECT kind, muted, native FROM rookery.notification_prefs WHERE recipient = $1 ORDER BY kind COLLATE "C"`, person)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT kind, muted, native FROM rookery.notification_prefs WHERE recipient = $1 ORDER BY kind COLLATE "C"`, person)
 	if err != nil {
 		return nil, err
 	}
@@ -528,7 +529,7 @@ func (x notify) Watch(ctx context.Context, person string) <-chan api.Notificatio
 				return
 			case <-changed:
 			}
-			rows, err := x.s.pool.Query(ctx, `SELECT `+notificationCols+` FROM rookery.notifications
+			rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+notificationCols+` FROM rookery.notifications
 				WHERE recipient = $1 AND id > $2 ORDER BY id LIMIT 100`, person, last)
 			if err != nil {
 				continue
@@ -590,7 +591,7 @@ func (x storage) Get(ctx context.Context, k api.StorageKey) (*api.Entry, error) 
 	if err := checkStorageKey(k); err != nil {
 		return nil, err
 	}
-	e, err := scanEntry(x.s.pool.QueryRow(ctx, `SELECT key, value, revision, updated_at FROM rookery.storage
+	e, err := scanEntry(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT key, value, revision, updated_at FROM rookery.storage
 		WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4`, k.Namespace, string(k.Scope), k.Owner, k.Key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -611,18 +612,18 @@ func (x storage) Set(ctx context.Context, k api.StorageKey, v api.Value, ifRevis
 	}
 	var rev int64
 	if ifRevision == nil {
-		err = x.s.pool.QueryRow(ctx, `INSERT INTO rookery.storage AS s (namespace, scope, owner, key, value, revision)
+		err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.storage AS s (namespace, scope, owner, key, value, revision)
 			VALUES ($1, $2, $3, $4, $5::jsonb, 1)
 			ON CONFLICT (namespace, scope, owner, key) DO UPDATE SET value = EXCLUDED.value, revision = s.revision + 1, updated_at = now()
 			RETURNING revision`, k.Namespace, string(k.Scope), k.Owner, k.Key, val).Scan(&rev)
 		return uint64(rev), err
 	}
 	if *ifRevision == 0 {
-		err = x.s.pool.QueryRow(ctx, `INSERT INTO rookery.storage (namespace, scope, owner, key, value, revision)
+		err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.storage (namespace, scope, owner, key, value, revision)
 			VALUES ($1, $2, $3, $4, $5::jsonb, 1) ON CONFLICT DO NOTHING RETURNING revision`,
 			k.Namespace, string(k.Scope), k.Owner, k.Key, val).Scan(&rev)
 	} else {
-		err = x.s.pool.QueryRow(ctx, `UPDATE rookery.storage SET value = $5::jsonb, revision = revision + 1, updated_at = now()
+		err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.storage SET value = $5::jsonb, revision = revision + 1, updated_at = now()
 			WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4 AND revision = $6 RETURNING revision`,
 			k.Namespace, string(k.Scope), k.Owner, k.Key, val, int64(*ifRevision)).Scan(&rev)
 	}
@@ -637,12 +638,12 @@ func (x storage) Delete(ctx context.Context, k api.StorageKey, ifRevision *uint6
 		return false, err
 	}
 	if ifRevision == nil {
-		t, err := x.s.pool.Exec(ctx, `DELETE FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4`,
+		t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `DELETE FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4`,
 			k.Namespace, string(k.Scope), k.Owner, k.Key)
 		return err == nil && t.RowsAffected() > 0, err
 	}
 	var rev int64
-	err := x.s.pool.QueryRow(ctx, `SELECT revision FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4`,
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT revision FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4`,
 		k.Namespace, string(k.Scope), k.Owner, k.Key).Scan(&rev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if *ifRevision == 0 {
@@ -653,7 +654,7 @@ func (x storage) Delete(ctx context.Context, k api.StorageKey, ifRevision *uint6
 	if err != nil {
 		return false, err
 	}
-	t, err := x.s.pool.Exec(ctx, `DELETE FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4 AND revision = $5`,
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `DELETE FROM rookery.storage WHERE namespace = $1 AND scope = $2 AND owner = $3 AND key = $4 AND revision = $5`,
 		k.Namespace, string(k.Scope), k.Owner, k.Key, int64(*ifRevision))
 	if err == nil && t.RowsAffected() == 0 {
 		return false, fmt.Errorf("%s is at revision %d, not %d: %w", k.Key, rev, *ifRevision, api.ErrConflict)
@@ -670,7 +671,7 @@ func (x storage) List(ctx context.Context, l api.StorageList) ([]api.Entry, stri
 		limit = 100
 	}
 	limit = min(limit, 1000)
-	rows, err := x.s.pool.Query(ctx, `SELECT key, value, revision, updated_at FROM rookery.storage
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT key, value, revision, updated_at FROM rookery.storage
 		WHERE namespace = $1 AND scope = $2 AND owner = $3 AND starts_with(key, $4) AND key COLLATE "C" > $5
 		ORDER BY key COLLATE "C" LIMIT $6`, l.Namespace, string(l.Scope), l.Owner, l.Prefix, l.After, limit+1)
 	if err != nil {
@@ -721,13 +722,13 @@ func (x access) Grant(ctx context.Context, g api.ResourceGrant) (api.ResourceGra
 	if g.Level < api.LevelView || g.Level > api.LevelManage {
 		return g, fmt.Errorf("a level is view, use or manage: %w", api.ErrInvalid)
 	}
-	return scanGrant(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.grants (resource, principal, level, created_by) VALUES ($1, $2, $3, $4)
+	return scanGrant(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.grants (resource, principal, level, created_by) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (resource, principal) DO UPDATE SET level = EXCLUDED.level, created_by = EXCLUDED.created_by, created_at = now()
 		RETURNING resource, principal, level, created_by, created_at`, g.Resource, g.Principal, int16(g.Level), g.CreatedBy))
 }
 
 func (x access) Revoke(ctx context.Context, resource, principal string) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.grants WHERE resource = $1 AND principal = $2", resource, principal)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.grants WHERE resource = $1 AND principal = $2", resource, principal)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("no grant of %s on %s: %w", principal, resource, api.ErrNotFound)
 	}
@@ -744,13 +745,13 @@ const ancestors = `WITH RECURSIVE up(resource, depth) AS (
 func (x access) Grants(ctx context.Context, resource string) (api.ResourceGrants, error) {
 	out := api.ResourceGrants{Grants: []api.ResourceGrant{}, Inherited: []api.ResourceGrant{}}
 	var owner *string
-	if err := x.s.pool.QueryRow(ctx, "SELECT principal FROM rookery.owners WHERE resource = $1", resource).Scan(&owner); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT principal FROM rookery.owners WHERE resource = $1", resource).Scan(&owner); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
 	if owner != nil {
 		out.Owner = *owner
 	}
-	rows, err := x.s.pool.Query(ctx, ancestors+`
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, ancestors+`
 		SELECT g.resource, g.principal, g.level, g.created_by, g.created_at FROM rookery.grants g JOIN up ON g.resource = up.resource
 		ORDER BY up.depth, g.level DESC, g.principal COLLATE "C"`, resource)
 	if err != nil {
@@ -795,7 +796,7 @@ func (x access) Level(ctx context.Context, principal, resource string) (api.Leve
 		return api.LevelManage, err
 	}
 	var l int32
-	err = x.s.pool.QueryRow(ctx, levelSQL, resource, ps, principal).Scan(&l)
+	err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, levelSQL, resource, ps, principal).Scan(&l)
 	return api.Level(l), err
 }
 
@@ -814,7 +815,7 @@ func (x access) Filter(ctx context.Context, principal string, resources []string
 			continue
 		}
 		var l int32
-		if err := x.s.pool.QueryRow(ctx, levelSQL, r, ps, principal).Scan(&l); err != nil {
+		if err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, levelSQL, r, ps, principal).Scan(&l); err != nil {
 			return nil, err
 		}
 		if api.Level(l) >= level {
@@ -829,10 +830,10 @@ func (x access) SetOwner(ctx context.Context, resource, principal string) error 
 		return err
 	}
 	if principal == "" {
-		_, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.owners WHERE resource = $1", resource)
+		_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.owners WHERE resource = $1", resource)
 		return err
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.owners (resource, principal) VALUES ($1, $2)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.owners (resource, principal) VALUES ($1, $2)
 		ON CONFLICT (resource) DO UPDATE SET principal = EXCLUDED.principal`, resource, principal)
 	return err
 }
@@ -842,13 +843,13 @@ func (x access) SetParent(ctx context.Context, resource, parent string) error {
 		return err
 	}
 	if parent == "" {
-		_, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.parents WHERE resource = $1", resource)
+		_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.parents WHERE resource = $1", resource)
 		return err
 	}
 	if err := jobs.CheckResource(parent); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "LOCK TABLE rookery.parents IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
@@ -866,12 +867,12 @@ func (x access) SetParent(ctx context.Context, resource, parent string) error {
 }
 
 func (x access) Forget(ctx context.Context, resource string) error {
-	_, err := x.s.pool.Exec(ctx, `DELETE FROM rookery.grants WHERE resource = $1;`, resource)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `DELETE FROM rookery.grants WHERE resource = $1;`, resource)
 	if err == nil {
-		_, err = x.s.pool.Exec(ctx, `DELETE FROM rookery.owners WHERE resource = $1`, resource)
+		_, err = dbtx.On(ctx, x.s.pool).Exec(ctx, `DELETE FROM rookery.owners WHERE resource = $1`, resource)
 	}
 	if err == nil {
-		_, err = x.s.pool.Exec(ctx, `DELETE FROM rookery.parents WHERE resource = $1`, resource)
+		_, err = dbtx.On(ctx, x.s.pool).Exec(ctx, `DELETE FROM rookery.parents WHERE resource = $1`, resource)
 	}
 	return err
 }
@@ -913,7 +914,7 @@ func (x audit) Record(ctx context.Context, e api.AuditEntry) (uint64, error) {
 		return 0, err
 	}
 	var seq int64
-	err = x.s.pool.QueryRow(ctx, `INSERT INTO rookery.audit (actor, via, action, subject, details, outcome)
+	err = dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.audit (actor, via, action, subject, details, outcome)
 		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) RETURNING seq`,
 		e.Actor, nullIfEmpty(e.Via), e.Action, nullIfEmpty(e.Subject), string(details), jsonArg(failureBytes(e.Outcome))).Scan(&seq)
 	return uint64(seq), err
@@ -965,7 +966,7 @@ func (x audit) List(ctx context.Context, q api.AuditQuery) (api.AuditPage, error
 	if q.FailedOnly {
 		where = append(where, "outcome IS NOT NULL")
 	}
-	rows, err := x.s.pool.Query(ctx, "SELECT "+auditCols+" FROM rookery.audit WHERE "+strings.Join(where, " AND ")+
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+auditCols+" FROM rookery.audit WHERE "+strings.Join(where, " AND ")+
 		" ORDER BY seq DESC LIMIT "+arg(limit+1), args...)
 	if err != nil {
 		return api.AuditPage{}, err
@@ -991,7 +992,7 @@ func (x audit) Since(ctx context.Context, after uint64, actions []string, limit 
 	}
 	var args []any
 	arg := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
-	rows, err := x.s.pool.Query(ctx, "SELECT "+auditCols+" FROM rookery.audit WHERE seq > "+arg(int64(after))+" AND "+
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+auditCols+" FROM rookery.audit WHERE seq > "+arg(int64(after))+" AND "+
 		actionsSQL(arg, actions)+" ORDER BY seq LIMIT "+arg(limit), args...)
 	if err != nil {
 		return nil, err
@@ -1001,7 +1002,7 @@ func (x audit) Since(ctx context.Context, after uint64, actions []string, limit 
 
 func (x audit) Head(ctx context.Context) (uint64, error) {
 	var h int64
-	err := x.s.pool.QueryRow(ctx, "SELECT coalesce(max(seq), 0) FROM rookery.audit").Scan(&h)
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT coalesce(max(seq), 0) FROM rookery.audit").Scan(&h)
 	return uint64(h), err
 }
 
@@ -1048,11 +1049,11 @@ func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 	}
 	var id [16]byte
 	var fresh bool
-	err := x.s.pool.QueryRow(ctx, `UPDATE rookery.users SET last_seen_at = now()
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.users SET last_seen_at = now()
 		WHERE principal = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => $2)) RETURNING id`,
 		principal, secs(seenEvery)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+		err = dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", adminsLock); err != nil {
 				return err
 			}
@@ -1077,12 +1078,12 @@ func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 }
 
 func (x users) Get(ctx context.Context, id [16]byte) (api.User, error) {
-	u, err := scanUser(x.s.pool.QueryRow(ctx, "SELECT "+userCols+" FROM rookery.users u WHERE u.id = $1", id))
+	u, err := scanUser(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+userCols+" FROM rookery.users u WHERE u.id = $1", id))
 	return u, notFound(err, "person "+ids.Hex(id))
 }
 
 func (x users) GetByPrincipal(ctx context.Context, p string) (api.User, error) {
-	u, err := scanUser(x.s.pool.QueryRow(ctx, "SELECT "+userCols+" FROM rookery.users u WHERE u.principal = $1", p))
+	u, err := scanUser(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+userCols+" FROM rookery.users u WHERE u.principal = $1", p))
 	return u, notFound(err, "person "+p)
 }
 
@@ -1099,7 +1100,7 @@ func (x users) List(ctx context.Context, q api.UserQuery) (api.UserPage, error) 
 		}
 		after = &a
 	}
-	us, err := collectUsers(x.s.pool.Query(ctx, `SELECT `+userCols+` FROM rookery.users u
+	us, err := collectUsers(dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+userCols+` FROM rookery.users u
 		WHERE ($1 OR NOT u.disabled) AND ($2::uuid IS NULL OR u.id > $2) ORDER BY u.id LIMIT $3`, q.IncludeDisabled, after, limit+1))
 	if err != nil {
 		return api.UserPage{}, err
@@ -1120,13 +1121,13 @@ func (x users) Search(ctx context.Context, text string, limit int) ([]api.User, 
 	if len(words) == 0 {
 		return []api.User{}, nil
 	}
-	return collectUsers(x.s.pool.Query(ctx, `SELECT `+userCols+` FROM rookery.users u
+	return collectUsers(dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+userCols+` FROM rookery.users u
 		WHERE NOT u.disabled AND (SELECT bool_and(strpos(lower(u.name || ' ' || coalesce(u.email, '')), w) > 0) FROM unnest($1::text[]) w)
 		ORDER BY u.id LIMIT $2`, words, limit))
 }
 
 func (x users) SetDisabled(ctx context.Context, id [16]byte, disabled bool) (api.User, error) {
-	err := pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", adminsLock); err != nil {
 			return err
 		}
@@ -1161,13 +1162,13 @@ func (x users) SetDisabled(ctx context.Context, id [16]byte, disabled bool) (api
 
 func (x users) IsAdmin(ctx context.Context, principal string) (bool, error) {
 	var ok bool
-	err := x.s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rookery.users u JOIN rookery.group_members m ON m.user_id = u.id
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rookery.users u JOIN rookery.group_members m ON m.user_id = u.id
 		JOIN rookery.groups g ON g.id = m.group_id WHERE u.principal = $1 AND NOT u.disabled AND g.name = 'admins' AND g.builtin)`, principal).Scan(&ok)
 	return ok, err
 }
 
 func (x users) PrincipalsOf(ctx context.Context, principal string) ([]string, error) {
-	rows, err := x.s.pool.Query(ctx, `SELECT 'group:' || g.name FROM rookery.users u JOIN rookery.group_members m ON m.user_id = u.id
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT 'group:' || g.name FROM rookery.users u JOIN rookery.group_members m ON m.user_id = u.id
 		JOIN rookery.groups g ON g.id = m.group_id WHERE u.principal = $1 AND NOT u.disabled`, principal)
 	if err != nil {
 		return nil, err
@@ -1196,7 +1197,7 @@ func scanGroup(row pgx.Row) (api.Group, error) {
 }
 
 func (x users) Groups(ctx context.Context) ([]api.Group, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT "+groupCols+` FROM rookery.groups g ORDER BY g.name COLLATE "C"`)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+groupCols+` FROM rookery.groups g ORDER BY g.name COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -1207,7 +1208,7 @@ func (x users) CreateGroup(ctx context.Context, name, description string) (api.G
 	if err := names.Group(name); err != nil {
 		return api.Group{}, err
 	}
-	g, err := scanGroup(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.groups AS g (id, name, description) VALUES ($1, $2, $3)
+	g, err := scanGroup(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.groups AS g (id, name, description) VALUES ($1, $2, $3)
 		RETURNING `+groupCols, ids.New(), name, description))
 	if isUnique(err) {
 		return g, fmt.Errorf("group %s: %w", name, api.ErrExists)
@@ -1216,7 +1217,7 @@ func (x users) CreateGroup(ctx context.Context, name, description string) (api.G
 }
 
 func (x users) DeleteGroup(ctx context.Context, id [16]byte) error {
-	return pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		var name string
 		var builtin bool
 		err := tx.QueryRow(ctx, "SELECT name, builtin FROM rookery.groups WHERE id = $1", id).Scan(&name, &builtin)
@@ -1238,7 +1239,7 @@ func (x users) DeleteGroup(ctx context.Context, id [16]byte) error {
 }
 
 func (x users) AddMember(ctx context.Context, group, user [16]byte) error {
-	_, err := x.s.pool.Exec(ctx, "INSERT INTO rookery.group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", group, user)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "INSERT INTO rookery.group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", group, user)
 	if isForeignKey(err) {
 		return fmt.Errorf("the group or the person: %w", api.ErrNotFound)
 	}
@@ -1246,7 +1247,7 @@ func (x users) AddMember(ctx context.Context, group, user [16]byte) error {
 }
 
 func (x users) RemoveMember(ctx context.Context, group, user [16]byte) error {
-	return pgx.BeginFunc(ctx, x.s.pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, x.s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", adminsLock); err != nil {
 			return err
 		}
@@ -1272,12 +1273,12 @@ func (x users) RemoveMember(ctx context.Context, group, user [16]byte) error {
 
 func (x users) Members(ctx context.Context, group [16]byte) ([]api.User, error) {
 	var ok bool
-	if err := x.s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.groups WHERE id = $1)", group).Scan(&ok); err != nil {
+	if err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.groups WHERE id = $1)", group).Scan(&ok); err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("group %s: %w", ids.Hex(group), api.ErrNotFound)
 	}
-	return collectUsers(x.s.pool.Query(ctx, `SELECT `+userCols+` FROM rookery.users u
+	return collectUsers(dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+userCols+` FROM rookery.users u
 		WHERE EXISTS (SELECT 1 FROM rookery.group_members m WHERE m.group_id = $1 AND m.user_id = u.id) ORDER BY u.id`, group))
 }

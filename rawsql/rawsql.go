@@ -30,6 +30,7 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
@@ -194,13 +195,13 @@ func (s *SQL) Deprovision(ctx context.Context, plugin string) error {
 // Enabled reports whether a plugin has raw SQL.
 func (s *SQL) Enabled(ctx context.Context, plugin string) (bool, error) {
 	var ok bool
-	err := s.o.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.plugin_sql WHERE plugin = $1)", plugin).Scan(&ok)
+	err := dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.plugin_sql WHERE plugin = $1)", plugin).Scan(&ok)
 	return ok, err
 }
 
 // Plugins lists the plugins that have raw SQL.
 func (s *SQL) Plugins(ctx context.Context) ([]string, error) {
-	rows, err := s.o.Pool.Query(ctx, "SELECT plugin FROM rookery.plugin_sql ORDER BY plugin")
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT plugin FROM rookery.plugin_sql ORDER BY plugin")
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +244,7 @@ $seal$`
 // OpenAdvisoryFunctions lists the advisory lock functions PUBLIC or a
 // plugin's role can execute; empty once the database is sealed.
 func (s *SQL) OpenAdvisoryFunctions(ctx context.Context) ([]string, error) {
-	rows, err := s.o.Pool.Query(ctx, "SELECT p.proname::text || '(' || pg_get_function_identity_arguments(p.oid) || ')' FROM pg_proc p "+
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT p.proname::text || '(' || pg_get_function_identity_arguments(p.oid) || ')' FROM pg_proc p "+
 		"WHERE "+advisory+" AND (has_function_privilege('public', p.oid, 'EXECUTE') "+
 		"OR EXISTS (SELECT 1 FROM rookery.plugin_sql s JOIN pg_roles r ON r.rolname = s.role_name "+
 		"WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE'))) ORDER BY 1")
@@ -262,7 +263,7 @@ func (s *SQL) SealAdvisoryLocks(ctx context.Context) error {
 	if err != nil || len(open) == 0 {
 		return err
 	}
-	tx, err := s.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -278,7 +279,7 @@ func (s *SQL) SealAdvisoryLocks(ctx context.Context) error {
 		return err
 	}
 	var db string
-	_ = s.o.Pool.QueryRow(ctx, "SELECT current_database()").Scan(&db)
+	_ = dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT current_database()").Scan(&db)
 	return api.Fail(uint64(status.Unavailable), "rookery.sql.unsealed", fmt.Sprintf("raw SQL is unavailable until a database superuser seals the advisory locks of database %s: "+
 		"%d advisory lock function(s) such as %s can be executed by PUBLIC. Connected to it as a superuser, revoke EXECUTE on the pg_catalog "+
 		"pg_advisory_* and pg_try_advisory_* functions from PUBLIC and grant it to Rookery's database user", QuoteIdent(db), len(open), open[0]))
@@ -304,7 +305,7 @@ func (s *SQL) Enable(ctx context.Context, plugin string, direct bool) error {
 		_, _ = s.Disable(ctx, plugin)
 		return err
 	}
-	tx, err := s.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -485,7 +486,7 @@ func (s *SQL) Disable(ctx context.Context, plugin string) (bool, error) {
 	}
 	role := QuoteIdent(n.Role)
 	if ours {
-		if _, err := s.o.Pool.Exec(ctx, "ALTER ROLE "+role+" NOLOGIN"); err != nil {
+		if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "ALTER ROLE "+role+" NOLOGIN"); err != nil {
 			return false, err
 		}
 	}
@@ -493,7 +494,7 @@ func (s *SQL) Disable(ctx context.Context, plugin string) (bool, error) {
 	if ours {
 		s.terminate(ctx, n.Role)
 	}
-	tx, err := s.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -537,7 +538,7 @@ func (s *SQL) Disable(ctx context.Context, plugin string) (bool, error) {
 func (s *SQL) ownsRole(ctx context.Context, plugin, role string) (bool, error) {
 	var comment *string
 	var db string
-	err := s.o.Pool.QueryRow(ctx, "SELECT shobj_description(oid, 'pg_authid'), current_database() FROM pg_roles WHERE rolname = $1", role).Scan(&comment, &db)
+	err := dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT shobj_description(oid, 'pg_authid'), current_database() FROM pg_roles WHERE rolname = $1", role).Scan(&comment, &db)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -549,7 +550,7 @@ func (s *SQL) ownsRole(ctx context.Context, plugin, role string) (bool, error) {
 
 // terminate ends the role's sessions in this database.
 func (s *SQL) terminate(ctx context.Context, role string) {
-	_, _ = s.o.Pool.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND datname = current_database() AND pid <> pg_backend_pid()", role)
+	_, _ = dbtx.On(ctx, s.o.Pool).Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND datname = current_database() AND pid <> pg_backend_pid()", role)
 }
 
 // Rotate replaces a plugin's credential. What held the old one (a
@@ -559,7 +560,7 @@ func (s *SQL) Rotate(ctx context.Context, plugin string) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -601,7 +602,7 @@ func (s *SQL) Rotate(ctx context.Context, plugin string) error {
 // credential is the role's password and whether services may use it.
 func (s *SQL) credential(ctx context.Context, plugin string) (password string, direct bool, err error) {
 	var sealed []byte
-	err = s.o.Pool.QueryRow(ctx, "SELECT password_sealed, direct FROM rookery.plugin_sql WHERE plugin = $1", plugin).Scan(&sealed, &direct)
+	err = dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT password_sealed, direct FROM rookery.plugin_sql WHERE plugin = $1", plugin).Scan(&sealed, &direct)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, fmt.Errorf("%w: plugin %s has no raw SQL (database.sql in its manifest)", api.ErrNotFound, plugin)
 	}
@@ -666,7 +667,7 @@ func (s *SQL) SyncViews(ctx context.Context, plugin string) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return err
 	}

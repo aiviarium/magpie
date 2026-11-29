@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 type hosts struct{ s *Store }
@@ -73,7 +74,7 @@ func (x hosts) List(ctx context.Context, q api.HostQuery) (api.HostPage, error) 
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += " ORDER BY name LIMIT " + arg(limit+1)
-	rows, err := x.s.pool.Query(ctx, sql, args...)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, sql, args...)
 	if err != nil {
 		return api.HostPage{}, err
 	}
@@ -91,12 +92,12 @@ func (x hosts) List(ctx context.Context, q api.HostQuery) (api.HostPage, error) 
 }
 
 func (x hosts) Get(ctx context.Context, id [16]byte) (api.Host, error) {
-	h, err := scanHost(x.s.pool.QueryRow(ctx, "SELECT "+hostCols+" FROM rookery.hosts WHERE id = $1", id))
+	h, err := scanHost(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+hostCols+" FROM rookery.hosts WHERE id = $1", id))
 	return h, notFound(err, "host")
 }
 
 func (x hosts) GetByName(ctx context.Context, name string) (api.Host, error) {
-	h, err := scanHost(x.s.pool.QueryRow(ctx, "SELECT "+hostCols+" FROM rookery.hosts WHERE name = $1", name))
+	h, err := scanHost(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+hostCols+" FROM rookery.hosts WHERE name = $1", name))
 	return h, notFound(err, "host "+name)
 }
 
@@ -115,7 +116,7 @@ func (x hosts) Create(ctx context.Context, h api.Host) (api.Host, error) {
 		h.Labels = map[string]string{}
 	}
 	labels, _ := json.Marshal(h.Labels)
-	_, err := x.s.pool.Exec(ctx, "INSERT INTO rookery.hosts ("+hostCols+") VALUES ($1, $2, $3, $4, $5, $6, $7)",
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "INSERT INTO rookery.hosts ("+hostCols+") VALUES ($1, $2, $3, $4, $5, $6, $7)",
 		h.ID, h.Name, string(h.Type), labels, int64(h.ProfileRevision), h.CreatedAt, h.LastSeenAt)
 	if isUnique(err) {
 		return h, fmt.Errorf("host %s: %w", h.Name, api.ErrExists)
@@ -124,7 +125,7 @@ func (x hosts) Create(ctx context.Context, h api.Host) (api.Host, error) {
 }
 
 func (x hosts) Remove(ctx context.Context, id [16]byte) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.hosts WHERE id = $1", id)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hosts WHERE id = $1", id)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("host: %w", api.ErrNotFound)
 	}
@@ -144,11 +145,11 @@ func (x hosts) Seen(ctx context.Context, seen map[[16]byte]time.Time) (int, erro
 	// Look first: the hosts trigger tells the hub controller of every
 	// statement, so a time that changes nothing writes nothing.
 	var due bool
-	if err := x.s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rookery.hosts h JOIN unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
+	if err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rookery.hosts h JOIN unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
 		ON h.id = t.id WHERE h.last_seen_at IS NULL OR h.last_seen_at < t.at)`, idl, ats).Scan(&due); err != nil || !due {
 		return 0, err
 	}
-	t, err := x.s.pool.Exec(ctx, `UPDATE rookery.hosts h SET last_seen_at = t.at FROM unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `UPDATE rookery.hosts h SET last_seen_at = t.at FROM unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
 		WHERE h.id = t.id AND (h.last_seen_at IS NULL OR h.last_seen_at < t.at)`, idl, ats)
 	if err != nil {
 		return 0, err

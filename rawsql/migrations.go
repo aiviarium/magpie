@@ -17,6 +17,7 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Migration is one file of a plugin's migrations/sql/.
@@ -95,7 +96,7 @@ func (s *SQL) Migrate(ctx context.Context, plugin string, files []Migration) ([]
 		return nil, err
 	}
 	// Two servers on one database run a file once.
-	lock, err := s.o.Pool.Begin(ctx)
+	lock, err := dbtx.On(ctx, s.o.Pool).Begin(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -79,8 +79,14 @@ func withDatabase(base, name string) string {
 		panic(err)
 	}
 	cfg.Database = name
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", cfg.User, cfg.Password, cfg.Host, cfg.Port, name)
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable&pool_max_conns=%d", cfg.User, cfg.Password, cfg.Host, cfg.Port, name, MaxConns)
 }
+
+// MaxConns is the size of the pools the tests' URLs open. The store's
+// listener keeps one of them, so code that takes a second connection
+// while it holds a transaction waits for itself and the test times out,
+// as it would in production under a burst larger than the pool.
+const MaxConns = 2
 
 func randHex(n int) string {
 	b := make([]byte, n)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/filter"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 	"github.com/aiviarium/rookery/platform/jobs"
@@ -169,9 +170,9 @@ func (t *wtx) target(ctx context.Context, ref Ref) (*Collection, who, error) {
 // one: a repeat of the same request with the key answers as the first
 // did (with the rows as they are now), another request with it is
 // invalid.
-func (d *Data) write(ctx context.Context, a api.Actor, key, method string, request any, f func(t *wtx) ([]Result, error)) ([]Result, error) {
+func (d *Data) write(ctx context.Context, a api.Actor, key, method string, request any, f func(ctx context.Context, t *wtx) ([]Result, error)) ([]Result, error) {
 	var out []Result
-	err := pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		t := &wtx{d: d, tx: tx, actor: a, whos: map[string]who{}}
 		var scope, hash string
 		if key != "" {
@@ -208,7 +209,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			}
 		}
 		var err error
-		if out, err = f(t); err != nil {
+		if out, err = f(ctx, t); err != nil {
 			return err
 		}
 		if err := t.flush(ctx); err != nil {
@@ -352,7 +353,7 @@ func writeErr(err error) error {
 
 // Insert inserts a row.
 func (d *Data) Insert(ctx context.Context, a api.Actor, in Insert, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "insert", in, func(t *wtx) ([]Result, error) {
+	return one(d.write(ctx, a, key, "insert", in, func(ctx context.Context, t *wtx) ([]Result, error) {
 		r, err := t.insert(ctx, in)
 		return []Result{r}, err
 	}))
@@ -360,7 +361,7 @@ func (d *Data) Insert(ctx context.Context, a api.Actor, in Insert, key string) (
 
 // Update changes fields of a row.
 func (d *Data) Update(ctx context.Context, a api.Actor, u Update, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "update", u, func(t *wtx) ([]Result, error) {
+	return one(d.write(ctx, a, key, "update", u, func(ctx context.Context, t *wtx) ([]Result, error) {
 		r, err := t.update(ctx, u)
 		return []Result{r}, err
 	}))
@@ -368,7 +369,7 @@ func (d *Data) Update(ctx context.Context, a api.Actor, u Update, key string) (R
 
 // Upsert inserts a row or updates the one whose On fields match.
 func (d *Data) Upsert(ctx context.Context, a api.Actor, u Upsert, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "upsert", u, func(t *wtx) ([]Result, error) {
+	return one(d.write(ctx, a, key, "upsert", u, func(ctx context.Context, t *wtx) ([]Result, error) {
 		r, _, err := t.upsert(ctx, u)
 		return []Result{r}, err
 	}))
@@ -376,7 +377,7 @@ func (d *Data) Upsert(ctx context.Context, a api.Actor, u Upsert, key string) (R
 
 // Delete deletes a row, to the trash when its collection has one.
 func (d *Data) Delete(ctx context.Context, a api.Actor, del Delete) (Row, error) {
-	return one(d.write(ctx, a, "", "delete", del, func(t *wtx) ([]Result, error) {
+	return one(d.write(ctx, a, "", "delete", del, func(ctx context.Context, t *wtx) ([]Result, error) {
 		r, err := t.delete(ctx, del)
 		return []Result{r}, err
 	}))
@@ -384,7 +385,7 @@ func (d *Data) Delete(ctx context.Context, a api.Actor, del Delete) (Row, error)
 
 // Restore takes a row out of the trash.
 func (d *Data) Restore(ctx context.Context, a api.Actor, r Restore) (Row, error) {
-	return one(d.write(ctx, a, "", "restore", r, func(t *wtx) ([]Result, error) {
+	return one(d.write(ctx, a, "", "restore", r, func(ctx context.Context, t *wtx) ([]Result, error) {
 		res, err := t.restore(ctx, r)
 		return []Result{res}, err
 	}))
@@ -408,7 +409,7 @@ func (d *Data) Batch(ctx context.Context, a api.Actor, ops []Op, key string) ([]
 	if len(ops) == 0 || len(ops) > MaxBatch {
 		return nil, fmt.Errorf("a batch has 1 to %d ops: %w", MaxBatch, api.ErrInvalid)
 	}
-	return d.write(ctx, a, key, "batch", ops, func(t *wtx) ([]Result, error) {
+	return d.write(ctx, a, key, "batch", ops, func(ctx context.Context, t *wtx) ([]Result, error) {
 		out := make([]Result, len(ops))
 		for i, op := range ops {
 			var err error
@@ -1131,7 +1132,7 @@ func (d *Data) Import(ctx context.Context, a api.Actor, im Import) (ImportResult
 	if len(im.Rows) > MaxImport {
 		return out, fmt.Errorf("an import has at most %d rows: %w", MaxImport, api.ErrInvalid)
 	}
-	_, err := d.write(ctx, a, "", "import", nil, func(t *wtx) ([]Result, error) {
+	_, err := d.write(ctx, a, "", "import", nil, func(ctx context.Context, t *wtx) ([]Result, error) {
 		c, w, err := t.target(ctx, im.Collection)
 		if err != nil {
 			return nil, err

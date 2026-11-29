@@ -13,6 +13,7 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // LeaseFence is a lease a transaction commits under: the commit fails
@@ -68,7 +69,7 @@ func (s *SQL) Begin(ctx context.Context, plugin, by string, lease *LeaseFence) (
 		s.mu.Unlock()
 	}
 	if lease != nil {
-		if err := s.checkLease(ctx, s.o.Pool, *lease); err != nil {
+		if err := s.checkLease(ctx, dbtx.On(ctx, s.o.Pool), *lease); err != nil {
 			release()
 			return nil, err
 		}
@@ -198,7 +199,7 @@ func (t *Tx) Commit(ctx context.Context) error {
 	var kernel pgx.Tx
 	if t.lease != nil {
 		var err error
-		if kernel, err = t.s.o.Pool.Begin(ctx); err != nil {
+		if kernel, err = dbtx.On(ctx, t.s.o.Pool).Begin(ctx); err != nil {
 			_ = t.tx.Rollback(ctx)
 			return err
 		}

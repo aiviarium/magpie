@@ -38,6 +38,7 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 )
 
@@ -188,7 +189,7 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 	if n.Space != nil {
 		space = *n.Space
 	}
-	doc, err := scanDoc(d.pool.QueryRow(ctx, `INSERT INTO rookery.documents (id, plugin, parent, space_id, title, created_by, updated_by, snapshot)
+	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `INSERT INTO rookery.documents (id, plugin, parent, space_id, title, created_by, updated_by, snapshot)
 		VALUES ($1, $2, $3, $4, $5, $6, $6, $7) RETURNING `+docColumns,
 		id, plugin, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), n.CreatedBy, n.Initial))
 	if err != nil {
@@ -209,12 +210,12 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 
 // Get is a document's record.
 func (d *Documents) Get(ctx context.Context, id [16]byte) (Document, error) {
-	return scanDoc(d.pool.QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1", id))
+	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1", id))
 }
 
 // List is the documents attached to an entity, oldest first, at most 500.
 func (d *Documents) List(ctx context.Context, parent string) ([]Document, error) {
-	rows, err := d.pool.Query(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE parent = $1 ORDER BY created_at, id LIMIT 500", parent)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE parent = $1 ORDER BY created_at, id LIMIT 500", parent)
 	if err != nil {
 		return nil, err
 	}
@@ -223,14 +224,14 @@ func (d *Documents) List(ctx context.Context, parent string) ([]Document, error)
 
 // Rename changes a document's given title.
 func (d *Documents) Rename(ctx context.Context, id [16]byte, title, by string) (Document, error) {
-	return scanDoc(d.pool.QueryRow(ctx, `UPDATE rookery.documents SET title = $2, updated_at = now(), updated_by = $3
+	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents SET title = $2, updated_at = now(), updated_by = $3
 		WHERE id = $1 RETURNING `+docColumns, id, truncate(strings.TrimSpace(title), MaxTitle), by))
 }
 
 // Delete removes a document with its updates, versions and grants. It
 // reports whether there was one.
 func (d *Documents) Delete(ctx context.Context, id [16]byte) (bool, error) {
-	tag, err := d.pool.Exec(ctx, "DELETE FROM rookery.documents WHERE id = $1", id)
+	tag, err := dbtx.On(ctx, d.pool).Exec(ctx, "DELETE FROM rookery.documents WHERE id = $1", id)
 	if err != nil {
 		return false, err
 	}
@@ -241,7 +242,7 @@ func (d *Documents) Delete(ctx context.Context, id [16]byte) (bool, error) {
 }
 
 func (d *Documents) purge(ctx context.Context, id [16]byte) error {
-	_, err := d.pool.Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.documents WHERE id = $1", id)
+	_, err := dbtx.On(ctx, d.pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.documents WHERE id = $1", id)
 	return err
 }
 
@@ -257,7 +258,7 @@ type Row struct {
 func (d *Documents) Load(ctx context.Context, id [16]byte, fn func(Row) error) error {
 	var snap []byte
 	var snapSeq int64
-	err := d.pool.QueryRow(ctx, "SELECT snapshot, snapshot_seq FROM rookery.documents WHERE id = $1", id).Scan(&snap, &snapSeq)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT snapshot, snapshot_seq FROM rookery.documents WHERE id = $1", id).Scan(&snap, &snapSeq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -269,7 +270,7 @@ func (d *Documents) Load(ctx context.Context, id [16]byte, fn func(Row) error) e
 			return err
 		}
 	}
-	rows, err := d.pool.Query(ctx, "SELECT seq, data FROM rookery.document_updates WHERE document_id = $1 AND seq > $2 ORDER BY seq", id, snapSeq)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT seq, data FROM rookery.document_updates WHERE document_id = $1 AND seq > $2 ORDER BY seq", id, snapSeq)
 	if err != nil {
 		return err
 	}
@@ -292,7 +293,7 @@ func (d *Documents) Append(ctx context.Context, id [16]byte, data []byte, by str
 	if len(data) == 0 {
 		return 0, fmt.Errorf("an empty update: %w", api.ErrInvalid)
 	}
-	tx, err := d.pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, d.pool).Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -328,7 +329,7 @@ func (d *Documents) Compact(ctx context.Context, id [16]byte, state []byte, upto
 	if len(state) == 0 {
 		return 0, fmt.Errorf("an empty state: %w", api.ErrInvalid)
 	}
-	tx, err := d.pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, d.pool).Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -375,7 +376,7 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 	if ix.Mentions == nil {
 		ix.Mentions = []string{}
 	}
-	tag, err := d.pool.Exec(ctx, `UPDATE rookery.documents SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
+	tag, err := dbtx.On(ctx, d.pool).Exec(ctx, `UPDATE rookery.documents SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
 		WHERE id = $1`, id, truncate(strings.TrimSpace(ix.Title), MaxTitle), truncate(ix.Text, MaxSearchText), ix.Mentions)
 	if err == nil && tag.RowsAffected() == 0 {
 		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
@@ -386,7 +387,7 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 // Indexed is what was stored by SetIndex.
 func (d *Documents) Indexed(ctx context.Context, id [16]byte) (Index, error) {
 	var ix Index
-	err := d.pool.QueryRow(ctx, "SELECT content_title, search_text, mentions FROM rookery.documents WHERE id = $1", id).Scan(&ix.Title, &ix.Text, &ix.Mentions)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT content_title, search_text, mentions FROM rookery.documents WHERE id = $1", id).Scan(&ix.Title, &ix.Text, &ix.Mentions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -438,7 +439,7 @@ func (d *Documents) AddVersion(ctx context.Context, id [16]byte, kind, name stri
 	if by != "" {
 		bp = &by
 	}
-	v, err := scanVersion(d.pool.QueryRow(ctx, `INSERT INTO rookery.document_versions (id, document_id, kind, name, data, created_by)
+	v, err := scanVersion(dbtx.On(ctx, d.pool).QueryRow(ctx, `INSERT INTO rookery.document_versions (id, document_id, kind, name, data, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+versionColumns, ids.New(), id, kind, np, state, bp))
 	if err != nil && strings.Contains(err.Error(), "document_versions_document_id_fkey") {
 		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
@@ -452,7 +453,7 @@ func (d *Documents) Versions(ctx context.Context, id [16]byte, limit int) ([]Ver
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := d.pool.Query(ctx, "SELECT "+versionColumns+" FROM rookery.document_versions WHERE document_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2", id, limit)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+versionColumns+" FROM rookery.document_versions WHERE document_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2", id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +465,7 @@ func (d *Documents) Version(ctx context.Context, id, version [16]byte) (Version,
 	var data []byte
 	var v Version
 	var size int64
-	err := d.pool.QueryRow(ctx, "SELECT "+versionColumns+", data FROM rookery.document_versions WHERE document_id = $1 AND id = $2", id, version).
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+versionColumns+", data FROM rookery.document_versions WHERE document_id = $1 AND id = $2", id, version).
 		Scan(&v.ID, &v.Document, &v.Kind, &v.Name, &v.CreatedAt, &v.CreatedBy, &size, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, nil, fmt.Errorf("no such version: %w", api.ErrNotFound)
@@ -476,7 +477,7 @@ func (d *Documents) Version(ctx context.Context, id, version [16]byte) (Version,
 // LastVersionAt is when the newest version was saved, zero for none.
 func (d *Documents) LastVersionAt(ctx context.Context, id [16]byte) (time.Time, error) {
 	var at *time.Time
-	err := d.pool.QueryRow(ctx, "SELECT max(created_at) FROM rookery.document_versions WHERE document_id = $1", id).Scan(&at)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT max(created_at) FROM rookery.document_versions WHERE document_id = $1", id).Scan(&at)
 	if at == nil {
 		return time.Time{}, err
 	}

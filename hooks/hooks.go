@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 	"github.com/aiviarium/rookery/platform/seal"
 )
@@ -190,7 +191,7 @@ func (h *Hooks) Declare(ctx context.Context, plugin string, manifest []byte) err
 		}
 		names = append(names, d.ID)
 	}
-	return pgx.BeginFunc(ctx, h.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, h.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.webhooks WHERE plugin = $1 AND NOT (name = ANY ($2))", plugin, names); err != nil {
 			return err
 		}
@@ -215,7 +216,7 @@ func (h *Hooks) Declare(ctx context.Context, plugin string, manifest []byte) err
 
 // Forget removes a plugin's webhooks, their secrets and deliveries.
 func (h *Hooks) Forget(ctx context.Context, plugin string) error {
-	return pgx.BeginFunc(ctx, h.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, h.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.webhooks WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
@@ -237,7 +238,7 @@ func (h *Hooks) SetSecret(ctx context.Context, plugin, name string, secret []byt
 		}
 		sealed = h.o.Key.Seal(secret, sealContext(plugin, name))
 	}
-	t, err := h.o.Pool.Exec(ctx, "UPDATE rookery.webhooks SET secret = $3, updated_at = now() WHERE plugin = $1 AND name = $2", plugin, name, sealed)
+	t, err := dbtx.On(ctx, h.o.Pool).Exec(ctx, "UPDATE rookery.webhooks SET secret = $3, updated_at = now() WHERE plugin = $1 AND name = $2", plugin, name, sealed)
 	if err != nil {
 		return err
 	}
@@ -280,7 +281,7 @@ func Path(plugin, name string) string { return "/hooks/" + plugin + "/" + name }
 // with their last deliveries. It is the Webhooks.list method of
 // rookery.plugins.
 func (h *Hooks) List(ctx context.Context, plugin string) ([]Webhook, error) {
-	rows, err := h.o.Pool.Query(ctx, `SELECT plugin, name, job, verify->>'scheme', max_bytes, secret IS NOT NULL FROM rookery.webhooks
+	rows, err := dbtx.On(ctx, h.o.Pool).Query(ctx, `SELECT plugin, name, job, verify->>'scheme', max_bytes, secret IS NOT NULL FROM rookery.webhooks
 		WHERE $1 = '' OR plugin = $1 ORDER BY plugin, name`, plugin)
 	if err != nil {
 		return nil, err
@@ -302,7 +303,7 @@ func (h *Hooks) List(ctx context.Context, plugin string) ([]Webhook, error) {
 		return nil, err
 	}
 	for i := range out {
-		rows, err := h.o.Pool.Query(ctx, `SELECT received_at, status, outcome, coalesce(reason, ''), bytes FROM rookery.webhook_deliveries
+		rows, err := dbtx.On(ctx, h.o.Pool).Query(ctx, `SELECT received_at, status, outcome, coalesce(reason, ''), bytes FROM rookery.webhook_deliveries
 			WHERE plugin = $1 AND name = $2 ORDER BY received_at DESC LIMIT $3`, out[i].Plugin, out[i].Name, Shown)
 		if err != nil {
 			return nil, err
@@ -390,10 +391,10 @@ func (h *Hooks) Addr() net.Addr {
 func (h *Hooks) prune(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if _, err := h.o.Pool.Exec(ctx, "DELETE FROM rookery.webhook_deliveries WHERE received_at < $1", h.o.Now().Add(-ReplayKept)); err != nil {
+	if _, err := dbtx.On(ctx, h.o.Pool).Exec(ctx, "DELETE FROM rookery.webhook_deliveries WHERE received_at < $1", h.o.Now().Add(-ReplayKept)); err != nil {
 		h.o.Log.Warn("cannot prune webhook deliveries", "err", err)
 	}
-	if _, err := h.o.Pool.Exec(ctx, `DELETE FROM rookery.webhook_deliveries d USING (
+	if _, err := dbtx.On(ctx, h.o.Pool).Exec(ctx, `DELETE FROM rookery.webhook_deliveries d USING (
 		SELECT id, row_number() OVER (PARTITION BY plugin, name ORDER BY received_at DESC) AS n
 		FROM rookery.webhook_deliveries WHERE outcome <> 'accepted') o WHERE d.id = o.id AND o.n > $1`, Kept); err != nil {
 		h.o.Log.Warn("cannot prune webhook deliveries", "err", err)
@@ -440,7 +441,7 @@ type hook struct {
 func (h *Hooks) find(ctx context.Context, plugin, name string) (*hook, error) {
 	x := &hook{plugin: plugin, name: name}
 	var v, sealed []byte
-	err := h.o.Pool.QueryRow(ctx, "SELECT job, verify, max_bytes, secret FROM rookery.webhooks WHERE plugin = $1 AND name = $2", plugin, name).
+	err := dbtx.On(ctx, h.o.Pool).QueryRow(ctx, "SELECT job, verify, max_bytes, secret FROM rookery.webhooks WHERE plugin = $1 AND name = $2", plugin, name).
 		Scan(&x.job, &v, &x.maxBytes, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -465,7 +466,7 @@ func (h *Hooks) record(ctx context.Context, x *hook, status int, outcome, reason
 	if outcome != "accepted" && !h.allow(h.refused, x.plugin+"/"+x.name, 30) {
 		return
 	}
-	if _, err := h.o.Pool.Exec(ctx, `INSERT INTO rookery.webhook_deliveries (id, plugin, name, status, outcome, reason, replay_key, bytes, received_at)
+	if _, err := dbtx.On(ctx, h.o.Pool).Exec(ctx, `INSERT INTO rookery.webhook_deliveries (id, plugin, name, status, outcome, reason, replay_key, bytes, received_at)
 		VALUES ($1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''), $8, $9)`, ids.New(), x.plugin, x.name, status, outcome, reason, key, n, h.o.Now()); err != nil {
 		h.o.Log.Warn("cannot record a webhook delivery", "plugin", x.plugin, "webhook", x.name, "err", err)
 	}
@@ -532,7 +533,7 @@ func (h *Hooks) serve(w http.ResponseWriter, r *http.Request) {
 	// Claim the replay key: a second delivery of the same is a duplicate.
 	id := ids.New()
 	now := h.o.Now()
-	_, err = h.o.Pool.Exec(ctx, `INSERT INTO rookery.webhook_deliveries (id, plugin, name, status, outcome, replay_key, bytes, received_at)
+	_, err = dbtx.On(ctx, h.o.Pool).Exec(ctx, `INSERT INTO rookery.webhook_deliveries (id, plugin, name, status, outcome, replay_key, bytes, received_at)
 		VALUES ($1, $2, $3, 202, 'accepted', nullif($4, ''), $5, $6)`, id, plugin, name, v.ReplayKey, len(body), now)
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
@@ -555,7 +556,7 @@ func (h *Hooks) serve(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.deliver(ctx, plugin, name, d)
 	if err != nil {
 		// Not delivered: forget the claim, so the sender's retry is taken.
-		_, _ = h.o.Pool.Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.webhook_deliveries WHERE id = $1", id)
+		_, _ = dbtx.On(ctx, h.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.webhook_deliveries WHERE id = $1", id)
 		h.record(ctx, x, http.StatusServiceUnavailable, "refused", "it could not be delivered", "", len(body))
 		h.o.Log.Warn("cannot deliver a webhook delivery", "plugin", plugin, "webhook", name, "err", err)
 		answer(w, http.StatusServiceUnavailable, nil)
@@ -566,7 +567,7 @@ func (h *Hooks) serve(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusAccepted
 	}
 	if status != http.StatusAccepted {
-		_, _ = h.o.Pool.Exec(ctx, "UPDATE rookery.webhook_deliveries SET status = $2 WHERE id = $1", id, status)
+		_, _ = dbtx.On(ctx, h.o.Pool).Exec(ctx, "UPDATE rookery.webhook_deliveries SET status = $2 WHERE id = $1", id, status)
 	}
 	out := map[string]any{"accepted": true}
 	if resp.Job != nil {

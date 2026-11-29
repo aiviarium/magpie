@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // SpaceURI is a space's resource.
@@ -225,7 +226,7 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 }
 
 func (d *Data) allSpaces(ctx context.Context) ([][16]byte, error) {
-	rows, err := d.o.Pool.Query(ctx, "SELECT id FROM rookery.spaces")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT id FROM rookery.spaces")
 	if err != nil {
 		return nil, err
 	}

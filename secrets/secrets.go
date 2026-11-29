@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
@@ -96,7 +97,7 @@ func (s *Secrets) Set(ctx context.Context, k Key, value []byte, by string) error
 	if len(value) > MaxValue {
 		return fmt.Errorf("%w: a secret is at most 64 KiB", api.ErrInvalid)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO rookery.ns_secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, $5)
+	_, err := dbtx.On(ctx, s.pool).Exec(ctx, `INSERT INTO rookery.ns_secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (namespace, owner, name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_by = EXCLUDED.updated_by, updated_at = now()`,
 		k.Namespace, k.Owner, k.Name, s.key.Seal(value, context_(k)), by)
 	return err
@@ -105,7 +106,7 @@ func (s *Secrets) Set(ctx context.Context, k Key, value []byte, by string) error
 // Get opens a secret.
 func (s *Secrets) Get(ctx context.Context, k Key) ([]byte, error) {
 	var sealed []byte
-	err := s.pool.QueryRow(ctx, "SELECT sealed FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
+	err := dbtx.On(ctx, s.pool).QueryRow(ctx, "SELECT sealed FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
 		k.Namespace, k.Owner, k.Name).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: no secret %s", api.ErrNotFound, k.Name)
@@ -123,7 +124,7 @@ func (s *Secrets) Get(ctx context.Context, k Key) ([]byte, error) {
 // Info returns a secret's record.
 func (s *Secrets) Info(ctx context.Context, k Key) (Info, error) {
 	i := Info{Key: k}
-	err := s.pool.QueryRow(ctx, "SELECT updated_at, updated_by FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
+	err := dbtx.On(ctx, s.pool).QueryRow(ctx, "SELECT updated_at, updated_by FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
 		k.Namespace, k.Owner, k.Name).Scan(&i.UpdatedAt, &i.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, fmt.Errorf("%w: no secret %s", api.ErrNotFound, k.Name)
@@ -137,7 +138,7 @@ func (s *Secrets) List(ctx context.Context, q Query) ([]Info, error) {
 	if q.Namespace != "" {
 		ns = &q.Namespace
 	}
-	rows, err := s.pool.Query(ctx, `SELECT namespace, owner, name, updated_at, updated_by FROM rookery.ns_secrets
+	rows, err := dbtx.On(ctx, s.pool).Query(ctx, `SELECT namespace, owner, name, updated_at, updated_by FROM rookery.ns_secrets
 		WHERE ($1::text IS NULL OR namespace = $1) AND ($2::text[] IS NULL OR owner = ANY ($2))
 		ORDER BY namespace, name, owner`, ns, q.Owners)
 	if err != nil {
@@ -152,7 +153,7 @@ func (s *Secrets) List(ctx context.Context, q Query) ([]Info, error) {
 
 // Delete removes a secret; it answers whether there was one.
 func (s *Secrets) Delete(ctx context.Context, k Key) (bool, error) {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3", k.Namespace, k.Owner, k.Name)
+	tag, err := dbtx.On(ctx, s.pool).Exec(ctx, "DELETE FROM rookery.ns_secrets WHERE namespace = $1 AND owner = $2 AND name = $3", k.Namespace, k.Owner, k.Name)
 	return tag.RowsAffected() > 0, err
 }
 
@@ -161,7 +162,7 @@ func (s *Secrets) Rename(ctx context.Context, k Key, name string, by string) err
 	if err := CheckName(name); err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE rookery.ns_secrets SET name = $4, updated_by = $5, updated_at = now()
+	tag, err := dbtx.On(ctx, s.pool).Exec(ctx, `UPDATE rookery.ns_secrets SET name = $4, updated_by = $5, updated_at = now()
 		WHERE namespace = $1 AND owner = $2 AND name = $3`, k.Namespace, k.Owner, k.Name, name, by)
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
@@ -178,6 +179,6 @@ func (s *Secrets) Rename(ctx context.Context, k Key, name string, by string) err
 
 // Forget removes every secret of a namespace, as when a plugin is purged.
 func (s *Secrets) Forget(ctx context.Context, namespace string) error {
-	_, err := s.pool.Exec(ctx, "DELETE FROM rookery.ns_secrets WHERE namespace = $1", namespace)
+	_, err := dbtx.On(ctx, s.pool).Exec(ctx, "DELETE FROM rookery.ns_secrets WHERE namespace = $1", namespace)
 	return err
 }

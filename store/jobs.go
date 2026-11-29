@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 	"github.com/aiviarium/rookery/platform/internal/signal"
@@ -122,13 +123,13 @@ func (q queue) Insert(ctx context.Context, n api.NewJob) (api.Job, error) {
 		subject = &n.Subject
 	}
 	id := ids.New()
-	j, err := scanJob(q.s.pool.QueryRow(ctx, `INSERT INTO rookery.jobs
+	j, err := scanJob(dbtx.On(ctx, q.s.pool).QueryRow(ctx, `INSERT INTO rookery.jobs
 		(id, kind, subject, params, state, max_attempts, run_after, idempotency_key, created_by, parent)
 		VALUES ($1, $2, $3, $4::jsonb, 'queued', $5, coalesce($6, now()), $7, $8, $9)
 		ON CONFLICT (kind, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 		RETURNING `+jobCols, id, n.Kind, subject, string(params), n.MaxAttempts, runAt, key, n.CreatedBy, n.Parent))
 	if errors.Is(err, pgx.ErrNoRows) && key != nil {
-		return scanJob(q.s.pool.QueryRow(ctx, "SELECT "+jobCols+" FROM rookery.jobs WHERE kind = $1 AND idempotency_key = $2", n.Kind, *key))
+		return scanJob(dbtx.On(ctx, q.s.pool).QueryRow(ctx, "SELECT "+jobCols+" FROM rookery.jobs WHERE kind = $1 AND idempotency_key = $2", n.Kind, *key))
 	}
 	if isCheck(err) {
 		return j, fmt.Errorf("a job: %v: %w", err, api.ErrInvalid)
@@ -137,7 +138,7 @@ func (q queue) Insert(ctx context.Context, n api.NewJob) (api.Job, error) {
 }
 
 func (q queue) Get(ctx context.Context, id [16]byte) (api.Job, error) {
-	j, err := scanJob(q.s.pool.QueryRow(ctx, "SELECT "+jobCols+" FROM rookery.jobs WHERE id = $1", id))
+	j, err := scanJob(dbtx.On(ctx, q.s.pool).QueryRow(ctx, "SELECT "+jobCols+" FROM rookery.jobs WHERE id = $1", id))
 	return j, notFound(err, "job "+ids.Hex(id))
 }
 
@@ -176,7 +177,7 @@ func (q queue) List(ctx context.Context, jq api.JobQuery) (api.JobPage, error) {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += " ORDER BY id DESC LIMIT " + arg(jq.Limit+1)
-	rows, err := q.s.pool.Query(ctx, sql, args...)
+	rows, err := dbtx.On(ctx, q.s.pool).Query(ctx, sql, args...)
 	if err != nil {
 		return api.JobPage{}, err
 	}
@@ -194,7 +195,7 @@ func (q queue) List(ctx context.Context, jq api.JobQuery) (api.JobPage, error) {
 }
 
 func (q queue) Cancel(ctx context.Context, id [16]byte) (api.Job, error) {
-	j, err := scanJob(q.s.pool.QueryRow(ctx, `UPDATE rookery.jobs SET
+	j, err := scanJob(dbtx.On(ctx, q.s.pool).QueryRow(ctx, `UPDATE rookery.jobs SET
 			cancel_requested = cancel_requested OR state IN ('queued', 'running'),
 			state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
 			finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END
@@ -206,7 +207,7 @@ func (q queue) Log(ctx context.Context, id [16]byte, after uint64, limit int) ([
 	if _, err := q.Get(ctx, id); err != nil {
 		return nil, err
 	}
-	rows, err := q.s.pool.Query(ctx, `SELECT seq, at, attempt, level, text, fields FROM rookery.job_log
+	rows, err := dbtx.On(ctx, q.s.pool).Query(ctx, `SELECT seq, at, attempt, level, text, fields FROM rookery.job_log
 		WHERE job_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`, id, int64(after), limit)
 	if err != nil {
 		return nil, err
@@ -231,7 +232,7 @@ func secs(d time.Duration) float64 { return d.Seconds() }
 func (q queue) Claim(ctx context.Context, kinds []string, worker string, lease time.Duration) (*api.Claimed, error) {
 	var fence int64
 	var until time.Time
-	row := q.s.pool.QueryRow(ctx, `UPDATE rookery.jobs SET state = 'running', attempt = attempt + 1, fence = fence + 1,
+	row := dbtx.On(ctx, q.s.pool).QueryRow(ctx, `UPDATE rookery.jobs SET state = 'running', attempt = attempt + 1, fence = fence + 1,
 			claimed_by = $2, claimed_until = now() + make_interval(secs => $3), started_at = coalesce(started_at, now())
 		WHERE id = (SELECT id FROM rookery.jobs WHERE state = 'queued' AND kind = ANY($1) AND run_after <= now()
 		            ORDER BY run_after, id LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -258,7 +259,7 @@ func lostClaim(id [16]byte, fence uint64) error {
 
 func (q queue) Heartbeat(ctx context.Context, id [16]byte, fence uint64, lease time.Duration) (api.Reported, error) {
 	var r api.Reported
-	err := q.s.pool.QueryRow(ctx, `UPDATE rookery.jobs SET claimed_until = now() + make_interval(secs => $3)
+	err := dbtx.On(ctx, q.s.pool).QueryRow(ctx, `UPDATE rookery.jobs SET claimed_until = now() + make_interval(secs => $3)
 		WHERE id = $1 AND fence = $2 AND state = 'running' RETURNING claimed_until, cancel_requested`,
 		id, int64(fence), secs(lease)).Scan(&r.LeaseUntil, &r.CancelRequested)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -284,7 +285,7 @@ func (q queue) Append(ctx context.Context, id [16]byte, fence uint64, lines []ap
 	}
 	// One statement: the UPDATE takes the next seqs of the job's log and
 	// holds its row until the lines are in.
-	t, err := q.s.pool.Exec(ctx, `WITH job AS (
+	t, err := dbtx.On(ctx, q.s.pool).Exec(ctx, `WITH job AS (
 			UPDATE rookery.jobs SET log_size = log_size + $3 WHERE id = $1 AND fence = $2 AND state = 'running'
 			RETURNING id, attempt, log_size - $3 AS base)
 		INSERT INTO rookery.job_log (job_id, seq, attempt, level, text, fields)
@@ -305,7 +306,7 @@ func (q queue) Append(ctx context.Context, id [16]byte, fence uint64, lines []ap
 
 func (q queue) SetProgress(ctx context.Context, id [16]byte, fence uint64, p api.Progress) error {
 	b, _ := json.Marshal(progressJSON{p.Done, p.Total, p.Note})
-	t, err := q.s.pool.Exec(ctx, `UPDATE rookery.jobs SET progress = $3::jsonb WHERE id = $1 AND fence = $2 AND state = 'running'`,
+	t, err := dbtx.On(ctx, q.s.pool).Exec(ctx, `UPDATE rookery.jobs SET progress = $3::jsonb WHERE id = $1 AND fence = $2 AND state = 'running'`,
 		id, int64(fence), string(b))
 	if err == nil && t.RowsAffected() == 0 {
 		return lostClaim(id, fence)
@@ -326,7 +327,7 @@ func (q queue) Finish(ctx context.Context, id [16]byte, fence uint64, result api
 		s := secs(retryIn)
 		retry = &s
 	}
-	j, err := scanJob(q.s.pool.QueryRow(ctx, `UPDATE rookery.jobs SET
+	j, err := scanJob(dbtx.On(ctx, q.s.pool).QueryRow(ctx, `UPDATE rookery.jobs SET
 			state = CASE WHEN cancel_requested THEN 'cancelled'
 			             WHEN $4::jsonb IS NULL THEN 'succeeded'
 			             WHEN $5::float8 IS NOT NULL AND attempt < max_attempts THEN 'queued'
@@ -349,7 +350,7 @@ func (q queue) Finish(ctx context.Context, id [16]byte, fence uint64, result api
 // endClaims is Recover and Reclaim: it ends running attempts that match
 // cond, the SQL condition over $3 and $4.
 func (q queue) endClaims(ctx context.Context, once []string, why api.Failure, cond string, a3, a4 any) ([]api.Job, error) {
-	rows, err := q.s.pool.Query(ctx, `UPDATE rookery.jobs SET
+	rows, err := dbtx.On(ctx, q.s.pool).Query(ctx, `UPDATE rookery.jobs SET
 			state = CASE WHEN cancel_requested THEN 'cancelled'
 			             WHEN kind = ANY($1) OR attempt >= max_attempts THEN 'failed' ELSE 'queued' END,
 			failure = CASE WHEN cancel_requested THEN failure ELSE $2::jsonb END,
@@ -376,7 +377,7 @@ func (q queue) Reclaim(ctx context.Context, once []string, except [][16]byte, wh
 
 func (q queue) NextReady(ctx context.Context, kinds []string) (time.Time, bool, error) {
 	var at *time.Time
-	err := q.s.pool.QueryRow(ctx, "SELECT min(run_after) FROM rookery.jobs WHERE state = 'queued' AND kind = ANY($1)", kinds).Scan(&at)
+	err := dbtx.On(ctx, q.s.pool).QueryRow(ctx, "SELECT min(run_after) FROM rookery.jobs WHERE state = 'queued' AND kind = ANY($1)", kinds).Scan(&at)
 	if err != nil || at == nil {
 		return time.Time{}, false, err
 	}

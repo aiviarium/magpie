@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 	"github.com/aiviarium/rookery/platform/internal/jsonv"
 	"github.com/aiviarium/rookery/platform/seal"
@@ -287,7 +288,7 @@ func (c *Connections) Declare(ctx context.Context, plugin string, manifestJSON [
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, c.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, c.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.connection_types WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
@@ -311,7 +312,7 @@ func (c *Connections) Declare(ctx context.Context, plugin string, manifestJSON [
 // Forget removes a plugin's types, as when it is uninstalled. With purge,
 // the connections of its types go too.
 func (c *Connections) Forget(ctx context.Context, plugin string, purge bool) error {
-	return pgx.BeginFunc(ctx, c.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, c.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if purge {
 			if _, err := tx.Exec(ctx, `DELETE FROM rookery.connections WHERE type IN
 				(SELECT id FROM rookery.connection_types WHERE plugin = $1)`, plugin); err != nil {
@@ -326,7 +327,7 @@ func (c *Connections) Forget(ctx context.Context, plugin string, purge bool) err
 // Types returns every type: Rookery's, then the plugins' by id.
 func (c *Connections) Types(ctx context.Context) ([]Type, error) {
 	out := slices.Clone(Builtin)
-	rows, err := c.o.Pool.Query(ctx, "SELECT decl FROM rookery.connection_types ORDER BY id")
+	rows, err := dbtx.On(ctx, c.o.Pool).Query(ctx, "SELECT decl FROM rookery.connection_types ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +370,7 @@ func (c *Connections) Type(ctx context.Context, id string) (Type, error) {
 		}
 	}
 	var raw []byte
-	err := c.o.Pool.QueryRow(ctx, "SELECT decl FROM rookery.connection_types WHERE id = $1", id).Scan(&raw)
+	err := dbtx.On(ctx, c.o.Pool).QueryRow(ctx, "SELECT decl FROM rookery.connection_types WHERE id = $1", id).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Type{}, fmt.Errorf("%w: there is no type of connection %s", api.ErrNotFound, id)
 	}
@@ -529,7 +530,7 @@ func (c *Connections) Create(ctx context.Context, n New) (Connection, error) {
 		}
 		owner = &n.Owner
 	}
-	got, err := scan(c.o.Pool.QueryRow(ctx, `INSERT INTO rookery.connections (id, type, name, scope, space_id, owner, config, secret_names, sealed, created_by)
+	got, err := scan(dbtx.On(ctx, c.o.Pool).QueryRow(ctx, `INSERT INTO rookery.connections (id, type, name, scope, space_id, owner, config, secret_names, sealed, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+cols,
 		id, n.Type, strings.TrimSpace(n.Name), string(n.Scope), space, owner, config, names, sealed, n.By))
 	return got, unique(err)
@@ -547,7 +548,7 @@ func nonEmpty(m map[string][]byte) map[string][]byte {
 
 // Get returns a connection.
 func (c *Connections) Get(ctx context.Context, id [16]byte) (Connection, error) {
-	got, err := scan(c.o.Pool.QueryRow(ctx, "SELECT "+cols+" FROM rookery.connections WHERE id = $1", id))
+	got, err := scan(dbtx.On(ctx, c.o.Pool).QueryRow(ctx, "SELECT "+cols+" FROM rookery.connections WHERE id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return got, fmt.Errorf("%w: no such connection", api.ErrNotFound)
 	}
@@ -567,7 +568,7 @@ func (c *Connections) List(ctx context.Context, q Query) ([]Connection, error) {
 	if spaces == nil {
 		spaces = [][16]byte{}
 	}
-	rows, err := c.o.Pool.Query(ctx, `SELECT `+cols+` FROM rookery.connections
+	rows, err := dbtx.On(ctx, c.o.Pool).Query(ctx, `SELECT `+cols+` FROM rookery.connections
 		WHERE ($1::text IS NULL OR type = $1) AND ($4::text[] IS NULL OR type = ANY ($4))
 		  AND (scope = 'global' OR owner = $2 OR space_id = ANY ($3))
 		ORDER BY type, lower(name), scope`, typ, owner, spaces, q.Types)
@@ -584,7 +585,7 @@ func (c *Connections) Find(ctx context.Context, typ, name, owner string, space *
 	if owner != "" {
 		o = &owner
 	}
-	got, err := scan(c.o.Pool.QueryRow(ctx, `SELECT `+cols+` FROM rookery.connections
+	got, err := scan(dbtx.On(ctx, c.o.Pool).QueryRow(ctx, `SELECT `+cols+` FROM rookery.connections
 		WHERE type = $1 AND lower(name) = lower($2) AND (scope = 'global' OR owner = $3 OR space_id = $4)
 		ORDER BY CASE scope WHEN 'user' THEN 0 WHEN 'space' THEN 1 ELSE 2 END LIMIT 1`, typ, name, o, space))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -596,7 +597,7 @@ func (c *Connections) Find(ctx context.Context, typ, name, owner string, space *
 // Secrets opens a connection's secrets.
 func (c *Connections) Secrets(ctx context.Context, id [16]byte) (map[string][]byte, error) {
 	var sealed []byte
-	err := c.o.Pool.QueryRow(ctx, "SELECT sealed FROM rookery.connections WHERE id = $1", id).Scan(&sealed)
+	err := dbtx.On(ctx, c.o.Pool).QueryRow(ctx, "SELECT sealed FROM rookery.connections WHERE id = $1", id).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: no such connection", api.ErrNotFound)
 	}
@@ -624,7 +625,7 @@ func (c *Connections) open(id [16]byte, sealed []byte) (map[string][]byte, error
 // Update changes a connection, checking the result against its type.
 func (c *Connections) Update(ctx context.Context, id [16]byte, ch Change) (Connection, error) {
 	var out Connection
-	err := pgx.BeginFunc(ctx, c.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, c.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		cur, err := scan(tx.QueryRow(ctx, "SELECT "+cols+" FROM rookery.connections WHERE id = $1 FOR UPDATE", id))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: no such connection", api.ErrNotFound)
@@ -701,6 +702,6 @@ func (c *Connections) Update(ctx context.Context, id [16]byte, ch Change) (Conne
 // Remove removes a connection and its secrets; it answers whether there
 // was one.
 func (c *Connections) Remove(ctx context.Context, id [16]byte) (bool, error) {
-	tag, err := c.o.Pool.Exec(ctx, "DELETE FROM rookery.connections WHERE id = $1", id)
+	tag, err := dbtx.On(ctx, c.o.Pool).Exec(ctx, "DELETE FROM rookery.connections WHERE id = $1", id)
 	return tag.RowsAffected() > 0, err
 }

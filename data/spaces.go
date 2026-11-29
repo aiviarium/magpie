@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 )
 
@@ -107,7 +108,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 		return Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrInvalid)
 	}
 	get := func() ([]Space, error) {
-		rows, err := d.o.Pool.Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces WHERE owner = $1 AND personal", principal)
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces WHERE owner = $1 AND personal", principal)
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +135,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 	}
 	var made bool
 	id := ids.New()
-	err := pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.spaces', 0))"); err != nil {
 			return err
 		}
@@ -177,7 +178,7 @@ func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
 			return nil, err
 		}
 	}
-	rows, err := d.o.Pool.Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces ORDER BY name, id")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces ORDER BY name, id")
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +251,7 @@ func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, err
 		if ref.ID != nil {
 			q, arg, what = "SELECT "+spaceCols+" FROM rookery.spaces WHERE id = $1", *ref.ID, ids.Hex(*ref.ID)
 		}
-		rows, err := d.o.Pool.Query(ctx, q, arg)
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, q, arg)
 		if err != nil {
 			return Space{}, err
 		}
@@ -292,7 +293,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 		}
 	}
 	var known bool
-	if err := d.o.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
+	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
 		return Space{}, err
 	}
 	if !known || kind == PersonalKind {
@@ -300,7 +301,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 	}
 	id := ids.New()
 	owner := w.by()
-	err = pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err = dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.spaces', 0))"); err != nil {
 			return err
 		}
@@ -320,7 +321,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 		return Space{}, err
 	}
 	if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), owner); err != nil {
-		_, _ = d.o.Pool.Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.spaces WHERE id = $1", id)
+		_, _ = dbtx.On(ctx, d.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.spaces WHERE id = $1", id)
 		return Space{}, err
 	}
 	return d.Space(ctx, a, SpaceRef{ID: &id})
@@ -349,7 +350,7 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, name, 
 		}
 		s.Slug = *slug
 	}
-	_, err = d.o.Pool.Exec(ctx, "UPDATE rookery.spaces SET name = $2, slug = $3, updated_at = now() WHERE id = $1", id, s.Name, s.Slug)
+	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, "UPDATE rookery.spaces SET name = $2, slug = $3, updated_at = now() WHERE id = $1", id, s.Name, s.Slug)
 	if isUnique(err) {
 		return Space{}, fmt.Errorf("a space has the slug %s: %w", s.Slug, api.ErrExists)
 	}
@@ -358,7 +359,7 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, name, 
 
 // SpaceKinds lists the kinds of space plugins contribute.
 func (d *Data) SpaceKinds(ctx context.Context) ([]SpaceKind, error) {
-	rows, err := d.o.Pool.Query(ctx, "SELECT kind, plugin, label, coalesce(description, '') FROM rookery.space_kinds ORDER BY plugin, kind")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, plugin, label, coalesce(description, '') FROM rookery.space_kinds ORDER BY plugin, kind")
 	if err != nil {
 		return nil, err
 	}

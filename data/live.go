@@ -8,6 +8,7 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // LiveEvent is one event of a live query: exactly one field is set.
@@ -33,7 +34,7 @@ const MaxLiveChanges = 1000
 // until they commit, so every change up to it has committed.
 func (d *Data) head(ctx context.Context) (head, trimmed uint64, err error) {
 	var h, t int64
-	err = d.o.Pool.QueryRow(ctx, "SELECT seq, trimmed_through FROM rookery.change_counter").Scan(&h, &t)
+	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT seq, trimmed_through FROM rookery.change_counter").Scan(&h, &t)
 	return uint64(h), uint64(t), err
 }
 
@@ -159,7 +160,7 @@ func (d *Data) Live(ctx context.Context, a api.Actor, q Query, send func(LiveEve
 			}
 			continue
 		}
-		rows, err := d.o.Pool.Query(ctx, `SELECT seq, id FROM rookery.changes WHERE plugin = $1 AND collection = $2 AND seq > $3
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT seq, id FROM rookery.changes WHERE plugin = $1 AND collection = $2 AND seq > $3
 			ORDER BY seq LIMIT $4`, c.Plugin, c.Def.Name, int64(last), MaxLiveChanges+1)
 		if err != nil {
 			return err
@@ -204,7 +205,7 @@ func (d *Data) Live(ctx context.Context, a api.Actor, q Query, send func(LiveEve
 		if err != nil {
 			return err
 		}
-		res, err := d.o.Pool.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE "+cond+" AND id = ANY("+ar.add(changed)+"::uuid[])", ar...)
+		res, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE "+cond+" AND id = ANY("+ar.add(changed)+"::uuid[])", ar...)
 		if err != nil {
 			return err
 		}
@@ -304,7 +305,7 @@ func (d *Data) Changes(ctx context.Context, a api.Actor, refs []Ref, after *uint
 		if last < trimmed {
 			return errTrimmed(last, trimmed)
 		}
-		rows, err := d.o.Pool.Query(ctx, `SELECT c.seq, c.plugin, c.collection, c.op, c.id, c.space_id, c.at, c.by
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT c.seq, c.plugin, c.collection, c.op, c.id, c.space_id, c.at, c.by
 			FROM rookery.changes c JOIN unnest($1::text[], $2::text[]) AS w(plugin, collection)
 			ON c.plugin = w.plugin AND c.collection = w.collection
 			WHERE c.seq > $3 ORDER BY c.seq LIMIT $4`, plugins, names, int64(last), FeedBatch)
@@ -330,7 +331,7 @@ func (d *Data) Changes(ctx context.Context, a api.Actor, refs []Ref, after *uint
 		for _, e := range evs {
 			c := byName[e.Collection.Namespace+"/"+e.Collection.Name]
 			if e.Op != "purge" {
-				rs, err := d.o.Pool.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1", e.ID)
+				rs, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1", e.ID)
 				if err != nil {
 					return err
 				}

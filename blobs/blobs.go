@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 )
 
@@ -142,7 +143,7 @@ func (b *Blobs) Put(ctx context.Context, p Put, r io.Reader) (Blob, error) {
 	out := Blob{ID: ids.New(), Name: p.Name, ContentType: p.ContentType, Size: uint64(n), SHA256: sum, CreatedBy: p.By, Plugin: p.Plugin}
 	// Under the hash's lock, so a delete of another blob with the same
 	// bytes never removes the file this one needs.
-	err = pgx.BeginFunc(ctx, b.o.Pool, func(tx pgx.Tx) error {
+	err = dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
 			return err
 		}
@@ -172,7 +173,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (b *Blobs) Get(ctx context.Context, id [16]byte) (Blob, error) {
 	out := Blob{ID: id}
 	var size int64
-	err := b.o.Pool.QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, plugin, created_at FROM rookery.blobs WHERE id = $1", id).
+	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, plugin, created_at FROM rookery.blobs WHERE id = $1", id).
 		Scan(&out.SHA256, &size, &out.ContentType, &out.Name, &out.CreatedBy, &out.Plugin, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, fmt.Errorf("%w: no blob %s", api.ErrNotFound, ids.Hex(id))
@@ -205,7 +206,7 @@ func (b *Blobs) Open(blob Blob, offset, length uint64) (io.ReadCloser, uint64, e
 // bytes. It answers whether there was one.
 func (b *Blobs) Delete(ctx context.Context, id [16]byte) (bool, error) {
 	found := false
-	err := pgx.BeginFunc(ctx, b.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var sum []byte
 		if err := tx.QueryRow(ctx, "SELECT sha256 FROM rookery.blobs WHERE id = $1", id).Scan(&sum); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

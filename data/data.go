@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Signals tells of changes by key, as the store's listener hears them
@@ -102,7 +103,7 @@ func New(o Options) (*Data, error) {
 
 // reload reads every declared collection.
 func (d *Data) reload(ctx context.Context) error {
-	rows, err := d.o.Pool.Query(ctx, "SELECT plugin, collections FROM rookery.plugin_schemas WHERE installed")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT plugin, collections FROM rookery.plugin_schemas WHERE installed")
 	if err != nil {
 		return err
 	}
@@ -253,14 +254,14 @@ func (d *Data) Install(ctx context.Context, plugin string, manifestJSON []byte, 
 		return err
 	}
 	var known int
-	if err := d.o.Pool.QueryRow(ctx, "SELECT count(*) FROM rookery.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
+	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM rookery.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
 		return err
 	}
 	post, err := d.migrate(ctx, plugin, migs, o.Transform)
 	if err != nil {
 		return err
 	}
-	err = pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err = dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockPlugin(ctx, tx, plugin); err != nil {
 			return err
 		}
@@ -497,7 +498,7 @@ func (d *Data) Uninstall(ctx context.Context, plugin string, purge bool) error {
 	if err := ValidPlugin(plugin); err != nil {
 		return err
 	}
-	err := pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockPlugin(ctx, tx, plugin); err != nil {
 			return err
 		}
@@ -558,10 +559,10 @@ const FeedRetention = 7 * 24 * time.Hour
 func (d *Data) upkeep(ctx context.Context) error {
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if _, err := d.o.Pool.Exec(cctx, "DELETE FROM rookery.idempotency WHERE expires_at < now()"); err != nil {
+	if _, err := dbtx.On(cctx, d.o.Pool).Exec(cctx, "DELETE FROM rookery.idempotency WHERE expires_at < now()"); err != nil {
 		return err
 	}
-	err := pgx.BeginFunc(cctx, d.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(cctx, d.o.Pool, func(cctx context.Context, tx pgx.Tx) error {
 		var through *int64
 		if err := tx.QueryRow(cctx, "SELECT max(seq) FROM rookery.changes WHERE at < $1", time.Now().Add(-FeedRetention)).Scan(&through); err != nil || through == nil {
 			return err
@@ -581,7 +582,7 @@ func (d *Data) upkeep(ctx context.Context) error {
 	}
 	for _, c := range cs {
 		if c.Def.IsLog() && c.Def.Retention != nil {
-			if _, err := d.o.Pool.Exec(cctx, "DELETE FROM "+c.Table+" WHERE created_at < $1",
+			if _, err := dbtx.On(cctx, d.o.Pool).Exec(cctx, "DELETE FROM "+c.Table+" WHERE created_at < $1",
 				time.Now().Add(-time.Duration(c.Def.Retention.Days)*24*time.Hour)); err != nil {
 				return err
 			}

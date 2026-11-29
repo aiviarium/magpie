@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Limits.
@@ -191,7 +192,7 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 	if ns == "" {
 		ns = "rookery"
 	}
-	tx, err := e.o.Pool.Begin(ctx)
+	tx, err := dbtx.On(ctx, e.o.Pool).Begin(ctx)
 	if err != nil {
 		return Entity{}, err
 	}
@@ -262,7 +263,7 @@ func setRefs(ctx context.Context, tx pgx.Tx, src, field string, targets []string
 // that keep references of their own (a row's ref fields, links in a
 // document). The source need not be registered.
 func (e *Entities) SetRefs(ctx context.Context, src, field string, targets []string) error {
-	return pgx.BeginFunc(ctx, e.o.Pool, func(tx pgx.Tx) error { return setRefs(ctx, tx, src, field, targets) })
+	return dbtx.Begin(ctx, e.o.Pool, func(ctx context.Context, tx pgx.Tx) error { return setRefs(ctx, tx, src, field, targets) })
 }
 
 // Remove takes an entity out of the index, with its grants and the
@@ -271,7 +272,7 @@ func (e *Entities) SetRefs(ctx context.Context, src, field string, targets []str
 func (e *Entities) Remove(ctx context.Context, namespace, uri string) (bool, error) {
 	ns := namespace
 	var have string
-	err := e.o.Pool.QueryRow(ctx, "SELECT namespace FROM rookery.entities WHERE uri = $1", uri).Scan(&have)
+	err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT namespace FROM rookery.entities WHERE uri = $1", uri).Scan(&have)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -281,7 +282,7 @@ func (e *Entities) Remove(ctx context.Context, namespace, uri string) (bool, err
 	if ns != "" && have != ns {
 		return false, fmt.Errorf("%w: %s is %s's entity", api.ErrDenied, uri, have)
 	}
-	err = pgx.BeginFunc(ctx, e.o.Pool, func(tx pgx.Tx) error {
+	err = dbtx.Begin(ctx, e.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.entities WHERE uri = $1", uri); err != nil {
 			return err
 		}
@@ -311,7 +312,7 @@ func (e *Entities) Alias(ctx context.Context, namespace, uri, target string) err
 		return fmt.Errorf("%w: an alias names another entity", api.ErrInvalid)
 	}
 	var exists bool
-	if err := e.o.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE uri = $1)", target).Scan(&exists); err != nil {
+	if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE uri = $1)", target).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
@@ -321,7 +322,7 @@ func (e *Entities) Alias(ctx context.Context, namespace, uri, target string) err
 	if ns == "" {
 		ns = "rookery"
 	}
-	_, err = e.o.Pool.Exec(ctx, `INSERT INTO rookery.entity_aliases (uri, target, namespace) VALUES ($1, $2, $3)
+	_, err = dbtx.On(ctx, e.o.Pool).Exec(ctx, `INSERT INTO rookery.entity_aliases (uri, target, namespace) VALUES ($1, $2, $3)
 		ON CONFLICT (uri) DO UPDATE SET target = EXCLUDED.target, namespace = EXCLUDED.namespace, created_at = now()`, uri, target, ns)
 	return err
 }
@@ -332,7 +333,7 @@ func (e *Entities) resolve(ctx context.Context, uris []string) (map[string]strin
 	for _, u := range uris {
 		out[u] = u
 	}
-	rows, err := e.o.Pool.Query(ctx, "SELECT uri, target FROM rookery.entity_aliases WHERE uri = ANY ($1)", uris)
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT uri, target FROM rookery.entity_aliases WHERE uri = ANY ($1)", uris)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +359,7 @@ func scanEntity(row pgx.Row) (Entity, error) {
 }
 
 func (e *Entities) load(ctx context.Context, uris []string) (map[string]Entity, error) {
-	rows, err := e.o.Pool.Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE uri = ANY ($1)", uris)
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE uri = ANY ($1)", uris)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +533,7 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 	pos := offset
 	batch := max(limit*4, 50)
 	for len(res.Hits) < limit {
-		rows, err := e.o.Pool.Query(ctx, "SELECT "+entityCols+", "+score+" AS score, "+
+		rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+", "+score+" AS score, "+
 			"left(coalesce(nullif(search_text, ''), coalesce(subtitle, '')), 200) FROM rookery.entities WHERE "+schemeWhere+
 			" ORDER BY "+order+" OFFSET "+strconv.Itoa(pos)+" LIMIT "+strconv.Itoa(batch), args...)
 		if err != nil {
@@ -591,12 +592,12 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		// Is there a visible one after? Only say so when there is a
 		// candidate; a last empty page is acceptable.
 		var more bool
-		if err := e.o.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE "+schemeWhere+" ORDER BY 1 OFFSET "+res.Next+")", args...).Scan(&more); err == nil && !more {
+		if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE "+schemeWhere+" ORDER BY 1 OFFSET "+res.Next+")", args...).Scan(&more); err == nil && !more {
 			res.Next = ""
 		}
 	}
 	// Counts by scheme over what the viewer may view.
-	rows, err := e.o.Pool.Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE "+base+" ORDER BY "+strings.ReplaceAll(order, "score DESC, ", "")+
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE "+base+" ORDER BY "+strings.ReplaceAll(order, "score DESC, ", "")+
 		" LIMIT "+strconv.Itoa(countScan), args[:countArgs(args, len(q.Schemes) > 0)]...)
 	if err != nil {
 		return Result{}, err
@@ -668,7 +669,7 @@ func (e *Entities) Text(ctx context.Context, v Viewer, uris []string, maxChars i
 		}
 		if !found {
 			var st string
-			if err := e.o.Pool.QueryRow(ctx, "SELECT search_text FROM rookery.entities WHERE uri = $1", x.URI).Scan(&st); err != nil {
+			if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT search_text FROM rookery.entities WHERE uri = $1", x.URI).Scan(&st); err != nil {
 				return nil, nil, err
 			}
 			parts := []string{x.Title}
@@ -708,10 +709,10 @@ func (e *Entities) References(ctx context.Context, v Viewer, uri string, to bool
 	}
 	var rows pgx.Rows
 	if to {
-		rows, err = e.o.Pool.Query(ctx, `SELECT src, field, dst FROM rookery.refs
+		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, `SELECT src, field, dst FROM rookery.refs
 			WHERE dst = $1 OR dst IN (SELECT uri FROM rookery.entity_aliases WHERE target = $1) ORDER BY created_at, src`, self.URI)
 	} else {
-		rows, err = e.o.Pool.Query(ctx, "SELECT src, field, dst FROM rookery.refs WHERE src = $1 ORDER BY created_at, dst", self.URI)
+		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT src, field, dst FROM rookery.refs WHERE src = $1 ORDER BY created_at, dst", self.URI)
 	}
 	if err != nil {
 		return nil, err

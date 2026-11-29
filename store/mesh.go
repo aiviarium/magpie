@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Mesh implements api.Platform.
@@ -33,7 +34,7 @@ func scanAddr(row pgx.Row) (api.MeshAddress, error) {
 const addrCols = "address, owner_kind, owner_id, created_at"
 
 func (x meshStore) Address(ctx context.Context, owner api.MeshOwner) (api.MeshAddress, error) {
-	a, err := scanAddr(x.s.pool.QueryRow(ctx, "SELECT "+addrCols+" FROM rookery.mesh_addresses WHERE owner_kind = $1 AND owner_id = $2",
+	a, err := scanAddr(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+addrCols+" FROM rookery.mesh_addresses WHERE owner_kind = $1 AND owner_id = $2",
 		string(owner.Kind), owner.ID))
 	return a, notFound(err, "the address of "+string(owner.Kind)+" "+owner.ID)
 }
@@ -51,7 +52,7 @@ func (x meshStore) Allocate(ctx context.Context, owner api.MeshOwner, r api.Mesh
 	}
 	for range 8 {
 		var free netip.Prefix
-		err := x.s.pool.QueryRow(ctx, `SELECT $1::inet + g FROM generate_series(0::bigint, ($2::inet - $1::inet)) g
+		err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `SELECT $1::inet + g FROM generate_series(0::bigint, ($2::inet - $1::inet)) g
 			WHERE NOT EXISTS (SELECT 1 FROM rookery.mesh_addresses m WHERE m.address = $1::inet + g) ORDER BY g LIMIT 1`,
 			r.First.String(), r.Last.String()).Scan(&free)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -60,7 +61,7 @@ func (x meshStore) Allocate(ctx context.Context, owner api.MeshOwner, r api.Mesh
 		if err != nil {
 			return api.MeshAddress{}, err
 		}
-		a, err := scanAddr(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.mesh_addresses (address, owner_kind, owner_id) VALUES ($1::inet, $2, $3)
+		a, err := scanAddr(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `INSERT INTO rookery.mesh_addresses (address, owner_kind, owner_id) VALUES ($1::inet, $2, $3)
 			RETURNING `+addrCols, free.Addr().String(), string(owner.Kind), owner.ID))
 		if err == nil {
 			return a, nil
@@ -80,7 +81,7 @@ func (x meshStore) Allocate(ctx context.Context, owner api.MeshOwner, r api.Mesh
 }
 
 func (x meshStore) Release(ctx context.Context, owner api.MeshOwner) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.mesh_addresses WHERE owner_kind = $1 AND owner_id = $2", string(owner.Kind), owner.ID)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.mesh_addresses WHERE owner_kind = $1 AND owner_id = $2", string(owner.Kind), owner.ID)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("the address of %s %s: %w", owner.Kind, owner.ID, api.ErrNotFound)
 	}
@@ -88,7 +89,7 @@ func (x meshStore) Release(ctx context.Context, owner api.MeshOwner) error {
 }
 
 func (x meshStore) Addresses(ctx context.Context) ([]api.MeshAddress, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT "+addrCols+" FROM rookery.mesh_addresses ORDER BY address")
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+addrCols+" FROM rookery.mesh_addresses ORDER BY address")
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +121,7 @@ func (x meshStore) PutCertificate(ctx context.Context, c api.MeshCertificate) er
 	if groups == nil {
 		groups = []string{}
 	}
-	_, err := x.s.pool.Exec(ctx, "INSERT INTO rookery.mesh_certificates ("+certCols+") VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12, $13)",
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "INSERT INTO rookery.mesh_certificates ("+certCols+") VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12, $13)",
 		c.Fingerprint, string(c.Owner.Kind), c.Owner.ID, c.Principal, c.Name, c.Address.String(), groups, c.CA,
 		c.NotBefore, c.NotAfter, c.RevokedAt, c.RevokedBy, c.Reason)
 	switch {
@@ -133,7 +134,7 @@ func (x meshStore) PutCertificate(ctx context.Context, c api.MeshCertificate) er
 }
 
 func (x meshStore) Certificate(ctx context.Context, fp string) (api.MeshCertificate, error) {
-	c, err := scanCert(x.s.pool.QueryRow(ctx, "SELECT "+certCols+" FROM rookery.mesh_certificates WHERE fingerprint = $1", fp))
+	c, err := scanCert(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+certCols+" FROM rookery.mesh_certificates WHERE fingerprint = $1", fp))
 	return c, notFound(err, "certificate "+fp)
 }
 
@@ -177,7 +178,7 @@ func (x meshStore) Certificates(ctx context.Context, q api.MeshCertQuery) (api.M
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += " ORDER BY not_before DESC, fingerprint DESC LIMIT " + arg(limit+1)
-	rows, err := x.s.pool.Query(ctx, sql, args...)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, sql, args...)
 	if err != nil {
 		return api.MeshCertPage{}, err
 	}
@@ -196,7 +197,7 @@ func (x meshStore) Certificates(ctx context.Context, q api.MeshCertQuery) (api.M
 }
 
 func (x meshStore) Claim(ctx context.Context, fp, principal string) (api.MeshCertificate, error) {
-	c, err := scanCert(x.s.pool.QueryRow(ctx, `UPDATE rookery.mesh_certificates SET principal = $2
+	c, err := scanCert(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.mesh_certificates SET principal = $2
 		WHERE fingerprint = $1 AND principal IN ('', $2) RETURNING `+certCols, fp, principal))
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, gerr := x.Certificate(ctx, fp); gerr != nil {
@@ -211,7 +212,7 @@ func (x meshStore) Revoke(ctx context.Context, fps []string, at time.Time, by, r
 	if len(fps) == 0 {
 		return nil, nil
 	}
-	rows, err := x.s.pool.Query(ctx, `UPDATE rookery.mesh_certificates SET revoked_at = $2, revoked_by = $3, reason = $4
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `UPDATE rookery.mesh_certificates SET revoked_at = $2, revoked_by = $3, reason = $4
 		WHERE fingerprint = ANY($1) AND revoked_at IS NULL RETURNING `+certCols, fps, at, by, reason)
 	if err != nil {
 		return nil, err
@@ -220,7 +221,7 @@ func (x meshStore) Revoke(ctx context.Context, fps []string, at time.Time, by, r
 }
 
 func (x meshStore) Blocklist(ctx context.Context, now time.Time) ([]api.MeshCertificate, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT "+certCols+" FROM rookery.mesh_certificates WHERE revoked_at IS NOT NULL AND not_after > $1 ORDER BY fingerprint", now)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+certCols+" FROM rookery.mesh_certificates WHERE revoked_at IS NOT NULL AND not_after > $1 ORDER BY fingerprint", now)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +247,7 @@ func (x meshStore) PutInvite(ctx context.Context, inv api.MeshInvite) error {
 	if inv.CreatedAt.IsZero() {
 		inv.CreatedAt = time.Now()
 	}
-	_, err := x.s.pool.Exec(ctx, "INSERT INTO rookery.mesh_invites ("+inviteCols+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "INSERT INTO rookery.mesh_invites ("+inviteCols+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
 		inv.ID, inv.TokenHash, inv.Kind, inv.Label, inv.Host, inv.CreatedAt, inv.CreatedBy, inv.ExpiresAt, inv.Uses, inv.Fingerprint)
 	switch {
 	case isUnique(err):
@@ -258,23 +259,23 @@ func (x meshStore) PutInvite(ctx context.Context, inv api.MeshInvite) error {
 }
 
 func (x meshStore) Invite(ctx context.Context, id [16]byte) (api.MeshInvite, error) {
-	i, err := scanInvite(x.s.pool.QueryRow(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE id = $1", id))
+	i, err := scanInvite(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE id = $1", id))
 	return i, notFound(err, "invite")
 }
 
 func (x meshStore) InviteByToken(ctx context.Context, h []byte) (api.MeshInvite, error) {
-	i, err := scanInvite(x.s.pool.QueryRow(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE token_hash = $1", h))
+	i, err := scanInvite(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE token_hash = $1", h))
 	return i, notFound(err, "invite")
 }
 
 func (x meshStore) UseInvite(ctx context.Context, id [16]byte, now time.Time) (api.MeshInvite, error) {
-	i, err := scanInvite(x.s.pool.QueryRow(ctx, `UPDATE rookery.mesh_invites SET uses = uses - 1
+	i, err := scanInvite(dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.mesh_invites SET uses = uses - 1
 		WHERE id = $1 AND uses > 0 AND expires_at > $2 RETURNING `+inviteCols, id, now))
 	return i, notFound(err, "invite")
 }
 
 func (x meshStore) Invites(ctx context.Context, now time.Time) ([]api.MeshInvite, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE uses > 0 AND expires_at > $1 ORDER BY created_at DESC", now)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+inviteCols+" FROM rookery.mesh_invites WHERE uses > 0 AND expires_at > $1 ORDER BY created_at DESC", now)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +283,7 @@ func (x meshStore) Invites(ctx context.Context, now time.Time) ([]api.MeshInvite
 }
 
 func (x meshStore) RemoveInvite(ctx context.Context, id [16]byte) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.mesh_invites WHERE id = $1", id)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.mesh_invites WHERE id = $1", id)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("invite: %w", api.ErrNotFound)
 	}

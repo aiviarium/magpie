@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/filter"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 )
 
@@ -288,7 +289,7 @@ func (d *Data) find(ctx context.Context, c *Collection, w who, q Query) (Page, e
 	if err != nil {
 		return Page{}, err
 	}
-	rows, err := d.o.Pool.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d OFFSET %d",
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d OFFSET %d",
 		c.columns(""), c.Table, cond, order, limit+1, off), a...)
 	if err != nil {
 		return Page{}, queryErr(err)
@@ -401,7 +402,7 @@ func (d *Data) byIDs(ctx context.Context, c *Collection, w who, ids [][16]byte, 
 	if c.Def.IsLog() {
 		order = "seq"
 	}
-	rows, err := d.o.Pool.Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", c.columns(""), c.Table, cond, order), a...)
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", c.columns(""), c.Table, cond, order), a...)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +452,7 @@ func (d *Data) Count(ctx context.Context, a api.Actor, q Query) (uint64, error) 
 		return 0, err
 	}
 	var n int64
-	err = d.o.Pool.QueryRow(ctx, "SELECT count(*) FROM "+c.Table+" WHERE "+cond, ar...).Scan(&n)
+	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM "+c.Table+" WHERE "+cond, ar...).Scan(&n)
 	return uint64(n), queryErr(err)
 }
 
@@ -581,7 +582,7 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 		limit = MaxLimit
 	}
 	sql += fmt.Sprintf(" LIMIT %d", limit)
-	rows, err := d.o.Pool.Query(ctx, sql, ar...)
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, sql, ar...)
 	if err != nil {
 		return nil, queryErr(err)
 	}
@@ -653,7 +654,7 @@ func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, l
 		}
 		before = n
 	}
-	rows, err := d.o.Pool.Query(ctx, `SELECT id, rev, at, principal, changes::text FROM rookery.history
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT id, rev, at, principal, changes::text FROM rookery.history
 		WHERE plugin = $1 AND collection = $2 AND row_id = $3 AND id < $4 ORDER BY id DESC LIMIT $5`,
 		c.Plugin, c.Def.Name, id, before, limit+1)
 	if err != nil {

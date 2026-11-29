@@ -139,7 +139,7 @@ func TestLeaderLostWithItsConnection(t *testing.T) {
 		}
 	}()
 	// Cut the leader's session off, as a broken network would.
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := pgx.ConnectConfig(ctx, a.Pool().Config().ConnConfig.Copy())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Record is an installed plugin.
@@ -138,7 +139,7 @@ func scanRecord(row pgx.Row) (Record, error) {
 }
 
 func (s *PGStore) List(ctx context.Context) ([]Record, error) {
-	rows, err := s.Pool.Query(ctx, "SELECT "+recordCols+" FROM rookery.plugins ORDER BY id")
+	rows, err := dbtx.On(ctx, s.Pool).Query(ctx, "SELECT "+recordCols+" FROM rookery.plugins ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +156,7 @@ func (s *PGStore) List(ctx context.Context) ([]Record, error) {
 }
 
 func (s *PGStore) Get(ctx context.Context, id string) (Record, error) {
-	r, err := scanRecord(s.Pool.QueryRow(ctx, "SELECT "+recordCols+" FROM rookery.plugins WHERE id = $1", id))
+	r, err := scanRecord(dbtx.On(ctx, s.Pool).QueryRow(ctx, "SELECT "+recordCols+" FROM rookery.plugins WHERE id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Record{}, fmt.Errorf("plugin %s: %w", id, api.ErrNotFound)
 	}
@@ -163,7 +164,7 @@ func (s *PGStore) Get(ctx context.Context, id string) (Record, error) {
 }
 
 func (s *PGStore) Put(ctx context.Context, r Record) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO rookery.plugins (id, dir, source, source_commit, manifest, enabled, problem)
+	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, `INSERT INTO rookery.plugins (id, dir, source, source_commit, manifest, enabled, problem)
 		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
 		ON CONFLICT (id) DO UPDATE SET dir = $2, source = $3, source_commit = $4, manifest = $5::jsonb,
 			enabled = $6, problem = $7, updated_at = now()`,
@@ -172,18 +173,18 @@ func (s *PGStore) Put(ctx context.Context, r Record) error {
 }
 
 func (s *PGStore) Delete(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, "DELETE FROM rookery.plugins WHERE id = $1", id)
+	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, "DELETE FROM rookery.plugins WHERE id = $1", id)
 	return err
 }
 
 func (s *PGStore) SetProblem(ctx context.Context, id, problem string) error {
-	_, err := s.Pool.Exec(ctx, "UPDATE rookery.plugins SET problem = $2, updated_at = now() WHERE id = $1", id, problem)
+	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, "UPDATE rookery.plugins SET problem = $2, updated_at = now() WHERE id = $1", id, problem)
 	return err
 }
 
 func (s *PGStore) Key(ctx context.Context, name string) ([]byte, bool, error) {
 	var b []byte
-	err := s.Pool.QueryRow(ctx, "SELECT sealed FROM rookery.web_keys WHERE name = $1", name).Scan(&b)
+	err := dbtx.On(ctx, s.Pool).QueryRow(ctx, "SELECT sealed FROM rookery.web_keys WHERE name = $1", name).Scan(&b)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -191,7 +192,7 @@ func (s *PGStore) Key(ctx context.Context, name string) ([]byte, bool, error) {
 }
 
 func (s *PGStore) AddKey(ctx context.Context, name string, sealed []byte) ([]byte, error) {
-	if _, err := s.Pool.Exec(ctx, "INSERT INTO rookery.web_keys (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+	if _, err := dbtx.On(ctx, s.Pool).Exec(ctx, "INSERT INTO rookery.web_keys (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
 		name, sealed); err != nil {
 		return nil, err
 	}

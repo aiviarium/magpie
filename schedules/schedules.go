@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
 )
 
@@ -320,7 +321,7 @@ func (s *Schedules) create(ctx context.Context, namespace, by string, n New, dec
 	now := s.o.Now()
 	next, _ := n.When.next(now)
 	var count int
-	if err := s.o.Pool.QueryRow(ctx, "SELECT count(*) FROM rookery.schedules WHERE namespace = $1", ns).Scan(&count); err != nil {
+	if err := dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT count(*) FROM rookery.schedules WHERE namespace = $1", ns).Scan(&count); err != nil {
 		return Schedule{}, err
 	}
 	if count >= MaxPerNamespace {
@@ -330,7 +331,7 @@ func (s *Schedules) create(ctx context.Context, namespace, by string, n New, dec
 	if tz == "" {
 		tz = "UTC"
 	}
-	x, err := scan(s.o.Pool.QueryRow(ctx, `INSERT INTO rookery.schedules (id, namespace, name, kind, params, subject, max_attempts, cron,
+	x, err := scan(dbtx.On(ctx, s.o.Pool).QueryRow(ctx, `INSERT INTO rookery.schedules (id, namespace, name, kind, params, subject, max_attempts, cron,
 		interval_secs, timezone, missed, enabled, declared, created_by, next_run_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING `+cols,
 		ids.New(), ns, n.Name, n.Job.Kind, params, nullable(n.Job.Subject), nullable(n.Job.MaxAttempts), nullable(n.When.Cron),
@@ -348,7 +349,7 @@ func (s *Schedules) create(ctx context.Context, namespace, by string, n New, dec
 
 // Get is a schedule of a namespace ("" any).
 func (s *Schedules) Get(ctx context.Context, namespace string, id [16]byte) (Schedule, error) {
-	x, err := scan(s.o.Pool.QueryRow(ctx, "SELECT "+cols+" FROM rookery.schedules WHERE id = $1", id))
+	x, err := scan(dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT "+cols+" FROM rookery.schedules WHERE id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && namespace != "" && x.Namespace != namespace {
 		return Schedule{}, fmt.Errorf("%w: no schedule %x", api.ErrNotFound, id)
 	}
@@ -357,7 +358,7 @@ func (s *Schedules) Get(ctx context.Context, namespace string, id [16]byte) (Sch
 
 // List is the schedules of a namespace, or all of them for "", by name.
 func (s *Schedules) List(ctx context.Context, namespace string) ([]Schedule, error) {
-	rows, err := s.o.Pool.Query(ctx, "SELECT "+cols+" FROM rookery.schedules WHERE $1 = '' OR namespace = $1 ORDER BY namespace, name", namespace)
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT "+cols+" FROM rookery.schedules WHERE $1 = '' OR namespace = $1 ORDER BY namespace, name", namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +413,7 @@ func (s *Schedules) Update(ctx context.Context, namespace string, id [16]byte, c
 	if tz == "" {
 		tz = "UTC"
 	}
-	x, err = scan(s.o.Pool.QueryRow(ctx, `UPDATE rookery.schedules SET kind = $2, params = $3, subject = $4, max_attempts = $5, cron = $6,
+	x, err = scan(dbtx.On(ctx, s.o.Pool).QueryRow(ctx, `UPDATE rookery.schedules SET kind = $2, params = $3, subject = $4, max_attempts = $5, cron = $6,
 		interval_secs = $7, timezone = $8, missed = $9, enabled = $10, next_run_at = $11, updated_at = now() WHERE id = $1 RETURNING `+cols,
 		id, x.Job.Kind, params, nullable(x.Job.Subject), nullable(x.Job.MaxAttempts), nullable(x.When.Cron), nullable(int64(x.When.Every)), tz,
 		x.Missed, x.Enabled, *next))
@@ -426,7 +427,7 @@ func (s *Schedules) Update(ctx context.Context, namespace string, id [16]byte, c
 // Remove removes a schedule of a namespace ("" any); jobs it started go
 // on. Removing one that is not there is no error.
 func (s *Schedules) Remove(ctx context.Context, namespace string, id [16]byte) error {
-	_, err := s.o.Pool.Exec(ctx, "DELETE FROM rookery.schedules WHERE id = $1 AND ($2 = '' OR namespace = $2)", id, namespace)
+	_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.schedules WHERE id = $1 AND ($2 = '' OR namespace = $2)", id, namespace)
 	return err
 }
 
@@ -441,7 +442,7 @@ func (s *Schedules) Fire(ctx context.Context, namespace string, id [16]byte) (ap
 	if err != nil {
 		return api.Job{}, err
 	}
-	_, err = s.o.Pool.Exec(ctx, "UPDATE rookery.schedules SET last_run_at = now(), last_job_id = $2 WHERE id = $1", id, j.ID)
+	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, "UPDATE rookery.schedules SET last_run_at = now(), last_job_id = $2 WHERE id = $1", id, j.ID)
 	return j, err
 }
 
@@ -492,7 +493,7 @@ func (s *Schedules) Tick(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	var next *time.Time
-	if err := s.o.Pool.QueryRow(ctx, "SELECT min(next_run_at) FROM rookery.schedules WHERE enabled").Scan(&next); err != nil {
+	if err := dbtx.On(ctx, s.o.Pool).QueryRow(ctx, "SELECT min(next_run_at) FROM rookery.schedules WHERE enabled").Scan(&next); err != nil {
 		return 0, err
 	}
 	wait := s.o.Poll
@@ -506,7 +507,7 @@ func (s *Schedules) Tick(ctx context.Context) (time.Duration, error) {
 // its row.
 func (s *Schedules) tickOnce(ctx context.Context) (int, error) {
 	now := s.o.Now()
-	rows, err := s.o.Pool.Query(ctx, "SELECT id FROM rookery.schedules WHERE enabled AND next_run_at <= $1 ORDER BY next_run_at LIMIT 50", now)
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT id FROM rookery.schedules WHERE enabled AND next_run_at <= $1 ORDER BY next_run_at LIMIT 50", now)
 	if err != nil {
 		return 0, err
 	}
@@ -544,7 +545,7 @@ func slots(x Schedule, now time.Time) ([]time.Time, time.Time, error) {
 }
 
 func (s *Schedules) fireDue(ctx context.Context, id [16]byte, now time.Time) error {
-	return pgx.BeginFunc(ctx, s.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		x, err := scan(tx.QueryRow(ctx, "SELECT "+cols+" FROM rookery.schedules WHERE id = $1 AND enabled AND next_run_at <= $2 FOR UPDATE SKIP LOCKED", id, now))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // another took it, or it changed
@@ -712,6 +713,6 @@ func (s *Schedules) Declare(ctx context.Context, plugin string, manifest []byte)
 // Forget removes a plugin's schedules, declared or not, as when it is
 // removed.
 func (s *Schedules) Forget(ctx context.Context, plugin string) error {
-	_, err := s.o.Pool.Exec(ctx, "DELETE FROM rookery.schedules WHERE namespace = $1", plugin)
+	_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.schedules WHERE namespace = $1", plugin)
 	return err
 }

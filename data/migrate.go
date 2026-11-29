@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // step is one step of a manifest migration (rust-final:crates/rookery-store
@@ -88,7 +89,7 @@ func (d *Data) migrate(ctx context.Context, plugin string, ms []migration, trans
 	var post []string
 	fresh := false
 	var done map[int64]bool
-	err := pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockPlugin(ctx, tx, plugin); err != nil {
 			return err
 		}
@@ -127,7 +128,7 @@ func (d *Data) migrate(ctx context.Context, plugin string, ms []migration, trans
 					}
 				}
 			}
-			if _, err := d.o.Pool.Exec(ctx, "INSERT INTO rookery.plugin_migrations (plugin, version) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+			if _, err := dbtx.On(ctx, d.o.Pool).Exec(ctx, "INSERT INTO rookery.plugin_migrations (plugin, version) VALUES ($1, $2) ON CONFLICT DO NOTHING",
 				plugin, m.Version); err != nil {
 				return nil, err
 			}
@@ -150,7 +151,7 @@ func (d *Data) migrate(ctx context.Context, plugin string, ms []migration, trans
 func (d *Data) runMigration(ctx context.Context, plugin string, m migration, transform func(ctx context.Context, plugin, step string) error) error {
 	var batch []step
 	flush := func(last bool) error {
-		err := pgx.BeginFunc(ctx, d.o.Pool, func(tx pgx.Tx) error {
+		err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 			if err := lockPlugin(ctx, tx, plugin); err != nil {
 				return err
 			}

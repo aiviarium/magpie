@@ -19,6 +19,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/events"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/signal"
 	"github.com/aiviarium/rookery/platform/jobs"
 	"github.com/aiviarium/rookery/platform/seal"
@@ -186,7 +187,7 @@ func (x secrets) Put(ctx context.Context, scope, name string, value []byte) erro
 	if scope == "" || name == "" {
 		return fmt.Errorf("a secret needs a scope and a name: %w", api.ErrInvalid)
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.secrets (scope, name, sealed) VALUES ($1, $2, $3)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.secrets (scope, name, sealed) VALUES ($1, $2, $3)
 		ON CONFLICT (scope, name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = now()`,
 		scope, name, x.s.o.Key.Seal(value, secretContext(scope, name)))
 	return err
@@ -194,7 +195,7 @@ func (x secrets) Put(ctx context.Context, scope, name string, value []byte) erro
 
 func (x secrets) Get(ctx context.Context, scope, name string) ([]byte, error) {
 	var b []byte
-	err := x.s.pool.QueryRow(ctx, "SELECT sealed FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name).Scan(&b)
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT sealed FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name).Scan(&b)
 	if err != nil {
 		return nil, notFound(err, "secret "+scope+"/"+name)
 	}
@@ -202,7 +203,7 @@ func (x secrets) Get(ctx context.Context, scope, name string) ([]byte, error) {
 }
 
 func (x secrets) Delete(ctx context.Context, scope, name string) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.secrets WHERE scope = $1 AND name = $2", scope, name)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("secret %s/%s: %w", scope, name, api.ErrNotFound)
 	}
@@ -210,7 +211,7 @@ func (x secrets) Delete(ctx context.Context, scope, name string) error {
 }
 
 func (x secrets) List(ctx context.Context, scope string) ([]string, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT name FROM rookery.secrets WHERE scope = $1 ORDER BY name", scope)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT name FROM rookery.secrets WHERE scope = $1 ORDER BY name", scope)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +224,7 @@ type settings struct{ s *Store }
 
 func (x settings) Get(ctx context.Context, key string) ([]byte, error) {
 	var b []byte
-	err := x.s.pool.QueryRow(ctx, "SELECT value FROM rookery.settings WHERE key = $1", key).Scan(&b)
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT value FROM rookery.settings WHERE key = $1", key).Scan(&b)
 	if err != nil {
 		return nil, notFound(err, "setting "+key)
 	}
@@ -234,13 +235,13 @@ func (x settings) Set(ctx context.Context, key string, value []byte) error {
 	if key == "" || !json.Valid(value) {
 		return fmt.Errorf("a setting is a key and a JSON value: %w", api.ErrInvalid)
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.settings (key, value) VALUES ($1, $2)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.settings (key, value) VALUES ($1, $2)
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, key, value)
 	return err
 }
 
 func (x settings) Delete(ctx context.Context, key string) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.settings WHERE key = $1", key)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.settings WHERE key = $1", key)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("setting %s: %w", key, api.ErrNotFound)
 	}
@@ -248,7 +249,7 @@ func (x settings) Delete(ctx context.Context, key string) error {
 }
 
 func (x settings) List(ctx context.Context, prefix string) (map[string][]byte, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT key, value FROM rookery.settings WHERE starts_with(key, $1)", prefix)
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT key, value FROM rookery.settings WHERE starts_with(key, $1)", prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +287,7 @@ func (x hubLinks) scan(row pgx.Row) (api.HubLink, error) {
 }
 
 func (x hubLinks) List(ctx context.Context) ([]api.HubLink, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links ORDER BY node")
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links ORDER BY node")
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +304,7 @@ func (x hubLinks) List(ctx context.Context) ([]api.HubLink, error) {
 }
 
 func (x hubLinks) Get(ctx context.Context, node string) (api.HubLink, error) {
-	l, err := x.scan(x.s.pool.QueryRow(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links WHERE node = $1", node))
+	l, err := x.scan(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links WHERE node = $1", node))
 	return l, notFound(err, "hub link of "+node)
 }
 
@@ -311,7 +312,7 @@ func (x hubLinks) Put(ctx context.Context, l api.HubLink) error {
 	if l.Node == "" || l.SecretName == "" || len(l.Credential) == 0 {
 		return fmt.Errorf("a hub link needs a node, a secret name and a credential: %w", api.ErrInvalid)
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.hub_links (node, secret_name, credential) VALUES ($1, $2, $3)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.hub_links (node, secret_name, credential) VALUES ($1, $2, $3)
 		ON CONFLICT (node) DO UPDATE SET secret_name = EXCLUDED.secret_name, credential = EXCLUDED.credential, created_at = now()`,
 		l.Node, l.SecretName, x.s.o.Key.Seal(l.Credential, linkContext(l.Node)))
 	if isUnique(err) {
@@ -321,7 +322,7 @@ func (x hubLinks) Put(ctx context.Context, l api.HubLink) error {
 }
 
 func (x hubLinks) Remove(ctx context.Context, node string) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.hub_links WHERE node = $1", node)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hub_links WHERE node = $1", node)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("hub link of %s: %w", node, api.ErrNotFound)
 	}
@@ -333,7 +334,7 @@ func (x hubLinks) Remove(ctx context.Context, node string) error {
 type grants struct{ s *Store }
 
 func (x grants) List(ctx context.Context) ([]api.Grant, error) {
-	rows, err := x.s.pool.Query(ctx, "SELECT principal, facet, level FROM rookery.hub_grants ORDER BY principal, facet")
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT principal, facet, level FROM rookery.hub_grants ORDER BY principal, facet")
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +349,7 @@ func (x grants) Put(ctx context.Context, g api.Grant) error {
 	if g.Principal == "" || g.Facet == "" {
 		return fmt.Errorf("a grant needs a principal and a facet: %w", api.ErrInvalid)
 	}
-	_, err := x.s.pool.Exec(ctx, `INSERT INTO rookery.hub_grants (principal, facet, level) VALUES ($1, $2, $3)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.hub_grants (principal, facet, level) VALUES ($1, $2, $3)
 		ON CONFLICT (principal, facet) DO UPDATE SET level = EXCLUDED.level`, g.Principal, g.Facet, g.Level)
 	if isCheck(err) {
 		return fmt.Errorf("level %q is not view, use or manage: %w", g.Level, api.ErrInvalid)
@@ -357,7 +358,7 @@ func (x grants) Put(ctx context.Context, g api.Grant) error {
 }
 
 func (x grants) Remove(ctx context.Context, g api.Grant) error {
-	t, err := x.s.pool.Exec(ctx, "DELETE FROM rookery.hub_grants WHERE principal = $1 AND facet = $2", g.Principal, g.Facet)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hub_grants WHERE principal = $1 AND facet = $2", g.Principal, g.Facet)
 	if err == nil && t.RowsAffected() == 0 {
 		return fmt.Errorf("grant of %s on %s: %w", g.Principal, g.Facet, api.ErrNotFound)
 	}

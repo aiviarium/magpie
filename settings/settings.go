@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/jsonv"
 	"github.com/aiviarium/rookery/platform/seal"
 )
@@ -272,7 +273,7 @@ func (s *Settings) Declare(ctx context.Context, plugin string, manifestJSON []by
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.o.Pool, func(tx pgx.Tx) error {
+	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
 			return err
 		}
@@ -292,11 +293,11 @@ func (s *Settings) Declare(ctx context.Context, plugin string, manifestJSON []by
 // Forget removes a plugin's declarations, as when it is uninstalled. With
 // purge, its values go too.
 func (s *Settings) Forget(ctx context.Context, plugin string, purge bool) error {
-	if _, err := s.o.Pool.Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
+	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
 		return err
 	}
 	if purge {
-		_, err := s.o.Pool.Exec(ctx, "DELETE FROM rookery.setting_values WHERE namespace = $1", plugin)
+		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.setting_values WHERE namespace = $1", plugin)
 		return err
 	}
 	return nil
@@ -312,7 +313,7 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 	for _, d := range b {
 		out = append(out, d)
 	}
-	rows, err := s.o.Pool.Query(ctx, "SELECT decl FROM rookery.setting_decls WHERE namespace = $1", namespace)
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM rookery.setting_decls WHERE namespace = $1", namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +400,7 @@ func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.
 		return err
 	}
 	space, principal := at.args()
-	_, err = s.o.Pool.Exec(ctx, `INSERT INTO rookery.setting_values (namespace, key, scope, space_id, principal, value, sealed, updated_by)
+	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO rookery.setting_values (namespace, key, scope, space_id, principal, value, sealed, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (namespace, key, scope, coalesce(space_id, '00000000-0000-0000-0000-000000000000'), coalesce(principal, ''))
 		DO UPDATE SET value = EXCLUDED.value, sealed = EXCLUDED.sealed, updated_by = EXCLUDED.updated_by, updated_at = now()`,
@@ -414,7 +415,7 @@ func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (boo
 		return false, err
 	}
 	space, principal := at.args()
-	tag, err := s.o.Pool.Exec(ctx, `DELETE FROM rookery.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3
+	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM rookery.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3
 		AND space_id IS NOT DISTINCT FROM $4 AND principal IS NOT DISTINCT FROM $5`, namespace, key, string(at.Scope), space, principal)
 	return tag.RowsAffected() > 0, err
 }
@@ -435,7 +436,7 @@ func (s *Settings) values(ctx context.Context, namespace string, key *string, t 
 	if t.Principal != "" {
 		principal = &t.Principal
 	}
-	rows, err := s.o.Pool.Query(ctx, `SELECT DISTINCT ON (key) key, scope, space_id, principal, value, sealed, updated_at
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `SELECT DISTINCT ON (key) key, scope, space_id, principal, value, sealed, updated_at
 		FROM rookery.setting_values
 		WHERE namespace = $1 AND ($2::text IS NULL OR key = $2)
 		  AND (scope IN ('default', 'global') OR (scope = 'user' AND principal = $3) OR (scope = 'space' AND space_id = $4))
