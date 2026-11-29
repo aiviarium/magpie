@@ -7,8 +7,8 @@ var (
 		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
-	Provisioner = define("rookery.provisioner", "1.0.0", "Rookery's Incus and Docker provisioners, and external nodes ext.<id>",
-		"An engine adapter: describe, check, plan, create, destroy, change, power, status, endpoints, list, logs, exec, first contact through the engine, and actions. Every call carries the settings and secrets of the registered provisioner it is for, so one facet serves them all. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
+	Provisioner = define("rookery.provisioner", "1.0.0", "host.<id>.prov.<plugin>.<type>, published by a node's rookeryd for each provisioner type its features offer",
+		"An engine adapter on the node's own engine: describe, check, destroy, power, status, list, logs, exec and first contact through the engine. Each kind it makes is a method the facet adds, createMachine, whose input struct holds the kind's arguments as a struct of the facet's own. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
 		provisionerDef)
 	// Feature is an applied plugin feature on a host.
 	Feature = define("rookery.feature", "1.0.0", "host.<id>.f.<plugin>.<feature>, published by rookeryd for each feature its last apply applied",
@@ -22,14 +22,14 @@ var (
 	Profiles = define("rookery.profiles", "1.0.0", "rookery.profiles on node rookery",
 		"Hosts' profiles, with revisions: what an apply makes of a host. And the catalogue of host types, role settings and plugin features a profile can hold.",
 		profilesDef)
-	// Provisioners is the registered provisioners.
+	// Provisioners is the provisioner facets at the hub.
 	Provisioners = define("rookery.provisioners", "1.0.0", "rookery.provisioners on node rookery",
-		"The provisioners registered in Rookery, each a name with settings and secrets for one implementation of rookery.provisioner@1, and the implementations Rookery can reach.",
+		"The provisioner facets at the hub, with the caller's level on each and a check of its engine. Rookery stores no provisioners.",
 		provisionersDef)
-	// Resources is what provisioners made.
-	Resources = define("rookery.resources", "1.0.0", "rookery.resources on node rookery",
-		"What provisioners made, such as hosts' machines: plan, create, change, destroy and power as jobs, actions, logs, and byte streams to their endpoints.",
-		resourcesDef)
+	// Machines is what provisioners made.
+	Machines = define("rookery.machines", "1.0.0", "rookery.machines on node rookery",
+		"The machines provisioners made, each with the provisioner facet that holds it: create, destroy and power as jobs, refresh, exec, logs, and byte streams to their endpoints.",
+		machinesDef)
 	// Mesh is the mesh's certificate authority.
 	Mesh = define("rookery.mesh", "1.2.0", "rookery.mesh on node rookery",
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",

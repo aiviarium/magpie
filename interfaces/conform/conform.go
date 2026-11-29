@@ -115,7 +115,16 @@ func Bind(d *interfaces.Def, name string, handlers map[string]session.Handler) (
 	if err := d.Err(); err != nil {
 		return nil, err
 	}
-	def := Facet(d, name)
+	return BindDef(d, Facet(d, name), handlers)
+}
+
+// BindDef is Bind for a facet definition that implements d and adds
+// types and methods of its own, such as a provisioner's createMachine:
+// handlers may name any method of def.
+func BindDef(d *interfaces.Def, def *schema.Facet, handlers map[string]session.Handler) (*node.Facet, error) {
+	if err := Implements(def, d); err != nil {
+		return nil, err
+	}
 	ids := map[string]uint64{}
 	for _, s := range def.Services {
 		for _, m := range s.Methods {
