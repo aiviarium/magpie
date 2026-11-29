@@ -1,7 +1,6 @@
 package plugindef
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"sort"
@@ -409,16 +408,6 @@ func AnnotationText(a schema.Annotations, key string) string {
 	v, _ := Annotation(a, key)
 	s, _ := v.(string)
 	return s
-}
-
-// Digest names what a review shows and an install accepts: the manifest
-// and the encoded definition.
-func Digest(manifest, definition []byte) []byte {
-	h := sha256.New()
-	fmt.Fprintf(h, "%d\x00", len(manifest))
-	h.Write(manifest)
-	h.Write(definition)
-	return h.Sum(nil)
 }
 
 // Provisioners are the provisioner types the features offer, as
