@@ -9,8 +9,7 @@ import (
 	"github.com/aiviarium/rookery/platform/api"
 )
 
-// Attacks from the review of the Rust data layer
-// (rust-final:crates/rookery-data/tests/review_attacks.rs), as they apply here.
+// Attacks on the data layer from a security review.
 
 // A plugin reads another plugin's rows through include, its caller
 // being an administrator.

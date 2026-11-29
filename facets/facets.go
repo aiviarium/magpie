@@ -55,7 +55,7 @@ type Deps struct {
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
 	Log    *slog.Logger
 
-	// The platform's parts beyond the facilities (phase 5b). A facet
+	// The platform's parts beyond the facilities. A facet
 	// whose part is nil is not built, so a server or a test can publish
 	// a subset. Each part's owner adds its field on its own line here.
 	// Data serves rookery.data (Rows, Live) and rookery.spaces.

@@ -1,8 +1,8 @@
 -- The Nebula mesh (plan section 6): overlay addresses Rookery allocated,
 -- the certificates it signed and revoked, and one-time invites. The CAs
 -- are settings (their certificates) and sealed secrets (the online key).
--- Numbered 0010 so the platform's own migrations of phase 2b, written at
--- the same time, keep the numbers below it.
+-- Numbered 0010 so the platform's own first migrations keep the numbers
+-- below it.
 
 CREATE TABLE rookery.mesh_addresses (
     address    inet PRIMARY KEY,

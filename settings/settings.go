@@ -9,7 +9,7 @@
 // Who may set what is the facet's to decide (platform/facets). This
 // package keeps the declarations and the values.
 //
-// The installation's own key/value settings of phase 1 (api.Settings, the
+// The installation's own key/value settings (api.Settings, the
 // table rookery.settings) are something else and stay as they are.
 package settings
 

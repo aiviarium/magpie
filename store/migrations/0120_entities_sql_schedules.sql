@@ -1,5 +1,5 @@
 -- Entities and their references, raw SQL of plugins, schedules and
--- webhooks (phase 5b). Access to an entity is Access's: a registered
+-- webhooks. Access to an entity is Access's: a registered
 -- entity's owner and parent (its parent entity, or its space) are set
 -- there, so grants are inherited along them.
 

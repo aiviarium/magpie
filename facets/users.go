@@ -174,8 +174,7 @@ func (f *usersFacet) groupOut(g api.Group) value.Struct {
 		"description": opt(g.Description), "builtin": g.Builtin, "members": uint64(g.Members)})
 }
 
-// me is the calling person. Their personal space is their own id until
-// spaces come (phase 5b).
+// me is the calling person. Their personal space is their own id.
 func (f *usersFacet) me(ctx context.Context, _ *session.ServerCall, c caller) (any, error) {
 	person, err := c.person()
 	if err != nil {
