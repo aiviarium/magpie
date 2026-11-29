@@ -124,6 +124,22 @@ func (x hosts) Create(ctx context.Context, h api.Host) (api.Host, error) {
 	return h, err
 }
 
+func (x hosts) Update(ctx context.Context, h api.Host) (api.Host, error) {
+	if h.Name == "" {
+		return h, fmt.Errorf("a host needs a name: %w", api.ErrInvalid)
+	}
+	if h.Labels == nil {
+		h.Labels = map[string]string{}
+	}
+	labels, _ := json.Marshal(h.Labels)
+	out, err := scanHost(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "UPDATE rookery.hosts SET name = $2, labels = $3 WHERE id = $1 RETURNING "+hostCols,
+		h.ID, h.Name, labels))
+	if isUnique(err) {
+		return h, fmt.Errorf("host %s: %w", h.Name, api.ErrExists)
+	}
+	return out, notFound(err, "host")
+}
+
 func (x hosts) Remove(ctx context.Context, id [16]byte) error {
 	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hosts WHERE id = $1", id)
 	if err == nil && t.RowsAffected() == 0 {

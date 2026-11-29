@@ -122,6 +122,9 @@ type Hosts interface {
 	GetByName(ctx context.Context, name string) (Host, error)
 	// Create adds a host. A zero ID or CreatedAt is filled in.
 	Create(ctx context.Context, h Host) (Host, error)
+	// Update gives a host a new name and labels; the other fields stay.
+	// ErrExists when another host has the name.
+	Update(ctx context.Context, h Host) (Host, error)
 	Remove(ctx context.Context, id [16]byte) error
 	// Seen records when hosts were last connected. A time only moves a
 	// host's LastSeenAt forward; unknown hosts are skipped. It returns

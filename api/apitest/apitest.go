@@ -135,6 +135,17 @@ func hosts(t *testing.T, p api.Platform) {
 	if got.LastSeenAt == nil || !got.LastSeenAt.Equal(at) {
 		t.Fatalf("last seen %v, want %v", got.LastSeenAt, at)
 	}
+	up, err := h.Update(c, api.Host{ID: made[0].ID, Name: "foxtrot", Labels: map[string]string{"n": "9"}})
+	must(t, err)
+	if up.Name != "foxtrot" || up.Labels["n"] != "9" || up.Type != made[0].Type || !up.CreatedAt.Equal(made[0].CreatedAt) || up.LastSeenAt == nil {
+		t.Fatalf("update: %+v", up)
+	}
+	if _, err := h.Update(c, api.Host{ID: made[0].ID, Name: "echo"}); !errors.Is(err, api.ErrExists) {
+		t.Fatalf("renaming to a name in use: %v", err)
+	}
+	if _, err := h.Update(c, api.Host{ID: [16]byte{1}, Name: "golf"}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("updating no host: %v", err)
+	}
 	must(t, h.Remove(c, made[4].ID))
 	if _, err := h.Get(c, made[4].ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("a removed host: %v", err)
