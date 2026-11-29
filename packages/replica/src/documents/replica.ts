@@ -1,5 +1,5 @@
 // The live documents: one Yjs replica for each open document, kept in rookery serve's tables through
-// the rookery.doctable facet Go serves on the pipe session. Ported from crates/rookery-documents/src/live.rs,
+// the rookery.doctable facet Go serves on the pipe session. Ported from rust-final:crates/rookery-documents/src/live.rs,
 // with what spike 7 taught:
 //
 //   - A replica loads its rows as a stream and applies them one by one in one transaction (merging the

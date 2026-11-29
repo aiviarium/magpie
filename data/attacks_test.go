@@ -10,7 +10,7 @@ import (
 )
 
 // Attacks from the review of the Rust data layer
-// (crates/rookery-data/tests/review_attacks.rs), as they apply here.
+// (rust-final:crates/rookery-data/tests/review_attacks.rs), as they apply here.
 
 // A plugin reads another plugin's rows through include, its caller
 // being an administrator.

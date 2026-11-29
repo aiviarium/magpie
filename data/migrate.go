@@ -12,7 +12,7 @@ import (
 	"github.com/aiviarium/rookery/platform/api"
 )
 
-// step is one step of a manifest migration (crates/rookery-store
+// step is one step of a manifest migration (rust-final:crates/rookery-store
 // collections/migrations.rs).
 type step struct {
 	Op         string    `json:"op"`

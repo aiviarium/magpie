@@ -1,5 +1,5 @@
 // Content in its three formats, and server-side edits on the XML fragment (rookery.documents edit),
-// applied in one transaction. Ported from crates/rookery-documents/src/edit.rs, with the operations of
+// applied in one transaction. Ported from rust-final:crates/rookery-documents/src/edit.rs, with the operations of
 // interfaces/documents.go: replace, append, insert after a heading, set a section.
 import type * as Y from "yjs"
 import { fromMarkdown, toMarkdown } from "./markdown"

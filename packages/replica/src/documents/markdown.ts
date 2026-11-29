@@ -1,5 +1,5 @@
 // Markdown in and out of the shared editor's ProseMirror JSON. Ported from
-// crates/rookery-documents/src/markdown.rs; reading uses marked's lexer (GitHub-flavoured).
+// rust-final:crates/rookery-documents/src/markdown.rs; reading uses marked's lexer (GitHub-flavoured).
 //
 // - Mentions are links to entity URIs (`[Ada](user://…)`); a link to anything but http(s), ftp, file,
 //   mailto or a relative path reads back as a mention.

@@ -1,6 +1,6 @@
 // The shared editor's document format on the replica's side: ProseMirror JSON in and out of the Yjs XML
 // fragment, as y-prosemirror lays it out, and what the indexes take from it. Ported from
-// crates/rookery-documents/src/schema.rs.
+// rust-final:crates/rookery-documents/src/schema.rs.
 //
 // y-prosemirror stores a node as an XML element named after its type, with the node's attributes as
 // element attributes (nulls left out), and a run of text as one XML text whose formatting attributes are

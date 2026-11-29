@@ -1,4 +1,4 @@
-// Conversions and server-side edits, ported from crates/rookery-documents' tests.
+// Conversions and server-side edits, ported from rust-final:crates/rookery-documents' tests.
 import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { applyEdits, convert, type EditOp, InvalidContent, textBlocks } from "../../src/documents/edit"
