@@ -35,8 +35,16 @@ import (
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/blobs"
+	"github.com/aiviarium/rookery/platform/connections"
+	"github.com/aiviarium/rookery/platform/data"
+	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/codes"
 	"github.com/aiviarium/rookery/platform/internal/sval"
+	"github.com/aiviarium/rookery/platform/rawsql"
+	"github.com/aiviarium/rookery/platform/schedules"
+	"github.com/aiviarium/rookery/platform/secrets"
+	"github.com/aiviarium/rookery/platform/settings"
 )
 
 // Deps is what the facets use.
@@ -49,9 +57,19 @@ type Deps struct {
 	// The platform's parts beyond the facilities (phase 5b). A facet
 	// whose part is nil is not built, so a server or a test can publish
 	// a subset. Each part's owner adds its field on its own line here.
-	// 5b-data
-	// 5b-sql
-	// 5b-facilities
+	// Data serves rookery.data (Rows, Live) and rookery.spaces.
+	Data *data.Data
+	// Entities, Schedules and SQL serve rookery.entities,
+	// rookery.schedules and the Sql service of rookery.data (SqlHandlers).
+	Entities  *entities.Entities
+	Schedules *schedules.Schedules
+	SQL       *rawsql.SQL
+	// Settings, Secrets, Connections and Blobs serve rookery.settings,
+	// rookery.secrets, rookery.connections and rookery.blobs.
+	Settings    *settings.Settings
+	Secrets     *secrets.Secrets
+	Connections *connections.Connections
+	Blobs       *blobs.Blobs
 	// 5b-documents
 	// 5b-plugins
 }
