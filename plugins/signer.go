@@ -19,8 +19,9 @@ import (
 )
 
 // HostAPI is the range of the client host's API a client half is built
-// for (the hostApi of its web-module entry).
-const HostAPI = "^1.0.0"
+// for (the hostApi of its web-module entry): the UI kit came with 3.3.0,
+// and Sparrow's clients refuse a module whose range leaves them out.
+const HostAPI = "^3.3.0"
 
 // certificateLife is how long a plugin's certificate is valid; it is
 // made again at every start.
@@ -129,7 +130,7 @@ func (s *Signer) Sign(ctx context.Context, plugin, version string, file []byte) 
 		"id":      cbor.AppendText(nil, ModuleID(plugin)),
 		"version": cbor.AppendText(nil, version),
 		"hash":    cbor.AppendBytes(nil, hash),
-		"url":     cbor.AppendText(nil, "client.js"),
+		"url":     cbor.AppendText(nil, web.FileName(hash, "js")), // fetched as it is
 		"deps":    cbor.AppendArrayHead(nil, 0),
 		"hostApi": cbor.AppendText(nil, HostAPI),
 		"load":    cbor.AppendText(nil, "lazy"),
