@@ -76,27 +76,8 @@ func (f *settingsFacet) target(ctx context.Context, c caller, in map[string]any)
 	return t, nil
 }
 
-var argumentKinds = map[string]string{"string": "text", "text": "longText", "secret": "secret", "number": "number",
-	"integer": "number", "boolean": "boolean", "enum": "choice", "json": "longText"}
-
-func (f *settingsFacet) declarationOut(d settings.Declaration) value.Struct {
-	m := map[string]any{"name": d.Key, "label": d.Title, "description": opt(d.Description),
-		"kind": f.t.Enum("ArgumentKind." + argumentKinds[d.Type]), "required": false}
-	if d.Default != nil && !d.Secret() {
-		m["default"] = f.valueOut(d.Default)
-	}
-	if len(d.Enum) > 0 {
-		cs := make([]any, len(d.Enum))
-		for i, e := range d.Enum {
-			cs[i] = f.valueOut(e)
-		}
-		m["choices"] = cs
-	}
-	return f.mustStruct("Argument", m)
-}
-
 func (f *settingsFacet) out(r settings.Resolved) value.Struct {
-	m := map[string]any{"namespace": r.Declaration.Namespace, "key": r.Declaration.Key, "declaration": f.declarationOut(r.Declaration)}
+	m := map[string]any{"namespace": r.Declaration.Namespace, "key": r.Declaration.Key}
 	if r.Value != nil {
 		m["value"] = f.valueOut(r.Value)
 	}

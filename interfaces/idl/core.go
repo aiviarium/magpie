@@ -38,9 +38,7 @@ const (
 	TLogItem      uint64 = 90
 	TEndpoint     uint64 = 91
 	TProtocol     uint64 = 92
-	TArgument     uint64 = 93
-	TArgumentKind uint64 = 94
-	// 95 was ActionInfo and 96 ActionResult.
+	// 93 was Argument, 94 ArgumentKind, 95 ActionInfo and 96 ActionResult.
 	TProgress uint64 = 97
 	TPluginId uint64 = 98
 )
@@ -70,7 +68,6 @@ var (
 	LogLevel     = Named(TLogLevel)
 	LogItem      = Named(TLogItem)
 	Endpoint     = Named(TEndpoint)
-	Argument     = Named(TArgument)
 	Progress     = Named(TProgress)
 	PluginId     = Named(TPluginId)
 )
@@ -172,24 +169,6 @@ func core(b *Builder) {
 		F("port", Uint, "1 to 65535."),
 		F("protocol", Named(TProtocol), "tcp or udp."),
 		O("hint", String, "What speaks there, such as http or postgres. For people."))
-	b.Enum(TArgumentKind, "ArgumentKind", "What kind of value an argument takes.",
-		E(73, "text", "One line of text."),
-		E(74, "longText", "Several lines of text."),
-		E(75, "secret", "Text that is never shown or logged."),
-		E(76, "number", "A number."),
-		E(77, "boolean", "Yes or no."),
-		E(78, "choice", "One of choices."),
-		E(79, "size", "A size with its unit, such as 8GiB."),
-		E(80, "path", "A path on the machine it runs on."),
-		E(81, "list", "A list of text values."))
-	b.Struct(TArgument, "Argument", "One value a setting or a feature takes.",
-		F("name", String, "Its name, as a key of the arguments."),
-		F("label", String, "Its name for people."),
-		O("description", String, "What it means."),
-		F("kind", Named(TArgumentKind), "What kind of value it takes."),
-		F("required", Bool, "Whether it must be given."),
-		O("default", ValueT, "Its value when it is not given."),
-		O("choices", List(ValueT), "The values it takes, when there is a fixed set."))
 	b.Struct(TProgress, "Progress", "How far some work is.",
 		F("done", Uint, "Units done."),
 		O("total", Uint, "Units in all, when known."),
