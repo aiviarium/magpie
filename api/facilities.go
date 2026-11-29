@@ -64,7 +64,16 @@ type Actor struct {
 	// Local is set for the local socket: break-glass, root or the
 	// rookery account, holding every level.
 	Local bool
+	// Plugin is set when a plugin's host half makes the call through the
+	// extension host: the plugin's id. Principal is then the person the
+	// invocation serves (user:<sub>), or "" when it serves no one, as in
+	// a job or a schedule. A plugin's own names are its namespace, and
+	// it reaches what the person may reach, as far as its grants allow.
+	Plugin string
 }
+
+// ForPlugin reports whether a plugin's host half acts.
+func (a Actor) ForPlugin() bool { return a.Plugin != "" }
 
 // System is the actor of Rookery's own work, such as its jobs. It holds
 // every level.
@@ -72,7 +81,9 @@ var System = Actor{Principal: "node:rookery"}
 
 // Trusted reports whether the actor holds every level whatever the
 // grants say: the local socket and Rookery itself.
-func (a Actor) Trusted() bool { return a.Local || a.Principal == System.Principal }
+func (a Actor) Trusted() bool {
+	return a.Plugin == "" && (a.Local || a.Principal == System.Principal)
+}
 
 // Facilities are the platform's parts that the domain, plugins and other
 // callers share: jobs and leases, topics, events, notifications, stored

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,11 +45,41 @@ type Deps struct {
 	// Caller says who a call acts for.
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
 	Log    *slog.Logger
+
+	// The platform's parts beyond the facilities (phase 5b). A facet
+	// whose part is nil is not built, so a server or a test can publish
+	// a subset. Each part's owner adds its field on its own line here.
+	// 5b-data
+	// 5b-sql
+	// 5b-facilities
+	// 5b-documents
+	// 5b-plugins
 }
 
-// Names of the facets Build makes, in its order.
+// Names of the facilities' facets Build always makes, in its order.
 var Names = []string{"rookery.access", "rookery.audit", "rookery.events", "rookery.jobs", "rookery.notify",
 	"rookery.storage", "rookery.topics", "rookery.users"}
+
+// part is a facet of a platform part, built when its part is there.
+type part struct {
+	name  string
+	build func(Deps) (*node.Facet, error) // nil, nil when its part is absent
+}
+
+// parts are registered by the files that define them, from init.
+var parts []part
+
+// register adds a part's facet. build returns nil, nil when the part it
+// needs is not in Deps.
+func register(name string, build func(Deps) (*node.Facet, error)) {
+	for _, p := range parts {
+		if p.name == name {
+			panic("facets: " + name + " is registered twice")
+		}
+	}
+	parts = append(parts, part{name, build})
+	sort.Slice(parts, func(i, j int) bool { return parts[i].name < parts[j].name })
+}
 
 // Build makes the facets. It is called once per published node, and
 // starts nothing.
@@ -61,13 +92,22 @@ func Build(d Deps) ([]*node.Facet, error) {
 	}
 	builders := []func(Deps) (*node.Facet, error){buildAccess, buildAudit, buildEvents, buildJobs, buildNotify,
 		buildStorage, buildTopics, buildUsers}
-	out := make([]*node.Facet, 0, len(builders))
+	out := make([]*node.Facet, 0, len(builders)+len(parts))
 	for _, b := range builders {
 		f, err := b(d)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	for _, p := range parts {
+		f, err := p.build(d)
+		if err != nil {
+			return nil, fmt.Errorf("facet %s: %w", p.name, err)
+		}
+		if f != nil {
+			out = append(out, f)
+		}
 	}
 	return out, nil
 }
@@ -114,6 +154,11 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 	if a.Trusted() {
 		return caller{Actor: a, admin: true}, nil
 	}
+	if a.ForPlugin() && a.Principal == "" {
+		// A plugin serving no one: its own namespace, and what its
+		// grants give plugin:<id>.
+		return caller{Actor: a}, nil
+	}
 	switch {
 	case strings.HasPrefix(a.Principal, "user:"):
 		u, err := b.d.Platform.Users().Seen(ctx, a.Principal)
@@ -127,6 +172,12 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 	default:
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
+	if a.ForPlugin() {
+		// A plugin acting for a person is never an administrator, even
+		// for one who is: it reaches what the person may, in its own
+		// namespace.
+		return caller{Actor: a}, nil
+	}
 	admin, err := b.d.Platform.Users().IsAdmin(ctx, a.Principal)
 	return caller{Actor: a, admin: admin}, err
 }
@@ -136,6 +187,9 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 func (c caller) namespace() string {
 	if c.admin {
 		return ""
+	}
+	if c.Plugin != "" {
+		return c.Plugin
 	}
 	if id, ok := strings.CutPrefix(c.Principal, "node:"); ok {
 		return id
@@ -167,6 +221,9 @@ func (c caller) person() (string, error) {
 func (b base) level(ctx context.Context, c caller, resource string) (api.Level, error) {
 	if c.admin {
 		return api.LevelManage, nil
+	}
+	if c.Plugin != "" && c.Principal == "" {
+		return b.d.Platform.Access().Level(ctx, "plugin:"+c.Plugin, resource)
 	}
 	return b.d.Platform.Access().Level(ctx, c.Principal, resource)
 }
