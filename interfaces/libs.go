@@ -8,6 +8,7 @@ import . "github.com/aiviarium/rookery/interfaces/idl"
 //	512-543  provisioning: rookery.provisioner, rookery.provisioners, rookery.resources
 //	544-559  invites: rookery.hosts, rookery.mesh
 //	560-575  host types: rookery.hosts, rookery.profiles, rookery.resources
+//	576-607  plugin definitions: rookery.plugins, rookery.plugin
 
 var (
 	provDescription = Named(512)
@@ -30,6 +31,8 @@ var (
 	inviteKind = Named(545)
 
 	hostType = Named(560)
+
+	pluginDefinition = Named(576)
 )
 
 func provisioningLib(b *Builder) {
@@ -141,5 +144,68 @@ func hostTypesLib(b *Builder) {
 			E(560, "managed", "rookeryd and box: sessions, files, units, logs, actions and secrets."),
 			E(561, "node", "Also applying, roll-outs and plugin features, such as engines that host machines."),
 			E(562, "workstation", "The whole profile: accounts, the desktop and what plugins install."))
+	})
+}
+
+// pluginDefinitionLib is what a plugin's plugin.ts evaluates to: the
+// typed contributions Rookery stores at install. The types a plugin brings
+// are Sparrow facet documents (core 6.5) inside it, never a schema of
+// Rookery's own.
+func pluginDefinitionLib(b *Builder) {
+	b.Library(func() {
+		hostTypesLib(b)
+		feature := Named(577)
+		offer := Named(578)
+		collection := Named(579)
+		scope := Named(580)
+		webhook := Named(581)
+		verify := Named(582)
+		b.Struct(576, "PluginDefinition", "What a plugin contributes, as its plugin.ts evaluates in the sandbox.",
+			F("features", List(feature), "The host features it brings."),
+			F("collections", List(collection), "The collections of rows it keeps."),
+			F("webhooks", List(webhook), "The webhooks it takes deliveries on."),
+			O("types", Bytes, "Its own types, such as its collections' rows: a Sparrow facet document holding them."),
+			F("migrates", Bool, "Whether plugin.ts exports migrate, which carries a feature's config values from an earlier version to this one."))
+		b.Struct(577, "FeatureDefinition", "A host feature: what an apply installs and runs on a host that lists it, and the actions it brings.",
+			F("id", String, "Its id within the plugin, such as engine: lowercase letters, digits, - and _."),
+			F("label", String, "Its name for people."),
+			O("description", String, "What it does."),
+			F("hostTypes", List(hostType), "The host types a profile may list it on."),
+			F("requires", List(String), "Features a profile lists before it, as plugin/feature."),
+			F("packages", List(String), "Ubuntu packages the apply installs."),
+			O("tasks", String, "The Ansible tasks the apply runs, a file in the plugin's folder."),
+			O("script", String, "The script its actions run, a file in the plugin's folder, with the action's name as its first argument."),
+			F("units", List(String), "The systemd units it runs."),
+			O("guide", String, "A guide for agents the apply installs, a file or a Jinja template in the plugin's folder."),
+			F("offers", List(offer), "The provisioner types a node offers once the feature is applied."),
+			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."))
+		b.Struct(578, "Offer", "A provisioner type a feature offers.",
+			F("type", String, "Its name within the plugin, such as vm: the provisioner type is plugin/type."),
+			F("label", String, "Its name for people."),
+			O("description", String, "What it makes."))
+		b.Struct(579, "CollectionDefinition", "A collection of rows a plugin keeps.",
+			F("name", String, "Its name within the plugin."),
+			F("row", String, "The struct type in types its rows are values of. Fields' rookery.data.* annotations (search, index, unique) say how they are kept."),
+			F("scope", scope, "Whom its rows belong to."),
+			F("history", Bool, "Whether earlier versions of a row are kept."),
+			F("trash", Bool, "Whether a deleted row goes to the trash first."))
+		b.Enum(580, "CollectionScope", "Whom a collection's rows belong to.",
+			E(576, "space", "A space."),
+			E(577, "user", "The person who wrote them."),
+			E(578, "global", "Everyone, with grants on the rows."))
+		b.Struct(581, "WebhookDefinition", "A webhook: each delivery enqueues a job of the plugin.",
+			F("name", String, "Its name within the plugin; it is served at /hooks/<plugin>/<name>."),
+			F("job", String, "The kind of job each delivery enqueues, <plugin>.<name>."),
+			F("verify", verify, "How a delivery is checked."),
+			O("maxBytes", Uint, "The largest body it takes."))
+		b.Struct(582, "WebhookVerify", "How a webhook checks a delivery.",
+			F("scheme", String, "none, github, stripe, slack, standard or hmac."),
+			O("algorithm", String, "hmac: sha256 (the default), sha1 or sha512."),
+			O("header", String, "The header with the signature or the token."),
+			O("prefix", String, "hmac: text before the signature, such as sha256=."),
+			O("encoding", String, "hmac: hex (the default) or base64."),
+			O("timestampHeader", String, "hmac: a header with a unix timestamp, signed with the body."),
+			O("deliveryHeader", String, "A header with the delivery's id, told to the job."),
+			O("toleranceSecs", Uint, "How old a timestamp may be, in seconds."))
 	})
 }
