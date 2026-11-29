@@ -120,6 +120,11 @@ func (m *Manager) signal() {
 
 // Install installs the plugin in dir, or updates it, and starts it.
 func (m *Manager) Install(ctx context.Context, dir, source string) (Record, error) {
+	return m.InstallAt(ctx, dir, source, "")
+}
+
+// InstallAt is Install that records the source's commit the folder holds.
+func (m *Manager) InstallAt(ctx context.Context, dir, source, commit string) (Record, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return Record{}, err
@@ -150,7 +155,7 @@ func (m *Manager) Install(ctx context.Context, dir, source string) (Record, erro
 			return Record{}, fmt.Errorf("plugin %s: %w", man.ID, err)
 		}
 	}
-	rec := Record{ID: man.ID, Dir: dir, Source: source, Manifest: man.Raw, Enabled: true}
+	rec := Record{ID: man.ID, Dir: dir, Source: source, Commit: commit, Manifest: man.Raw, Enabled: true}
 	if old, err := m.o.Store.Get(ctx, man.ID); err == nil {
 		rec.Enabled = old.Enabled
 	}
