@@ -1,0 +1,734 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// More errors every implementation returns; test with errors.Is.
+var (
+	// ErrConflict means a condition the call named no longer holds: a
+	// lease another holds, a fence or revision that moved on, a claim
+	// that lapsed. The caller reads again and decides.
+	ErrConflict = errors.New("conflict")
+	// ErrPrecondition means the thing is not in the state the call needs,
+	// such as retrying a job that has not ended.
+	ErrPrecondition = errors.New("failed precondition")
+	// ErrDenied means the caller may not do this.
+	ErrDenied = errors.New("permission denied")
+)
+
+// Value is a value whose type is known only at run time, as the
+// interfaces' Value carries it: nil, bool, int64, float64, string,
+// []byte, time.Time, UUID, []any of values, or Values.
+type Value = any
+
+// Values are values by name.
+type Values = map[string]any
+
+// UUID is a UUID value inside a Value, told apart from bytes.
+type UUID [16]byte
+
+// Failure is an error as data: a core status code (core 8) and what went
+// wrong, such as why a job failed.
+type Failure struct {
+	Code    uint64
+	Message string
+	// Reason is a stable dotted code for programs, when there is one.
+	Reason string
+}
+
+// FailureError is an error that carries a failure as it is, such as a
+// job handler's error with its own code and reason.
+type FailureError struct{ Failure Failure }
+
+func (e *FailureError) Error() string { return e.Failure.Message }
+
+// Fail returns an error with a core status code and a reason.
+func Fail(code uint64, reason, message string) error {
+	return &FailureError{Failure{Code: code, Reason: reason, Message: message}}
+}
+
+// Progress says how far some work is.
+type Progress struct {
+	Done  uint64
+	Total uint64 // 0 when not known
+	Note  string
+}
+
+// Actor is who a call acts for.
+type Actor struct {
+	// Principal is user:<sub>, node:<id>, or "local" on the local socket.
+	Principal string
+	// Local is set for the local socket: break-glass, root or the
+	// rookery account, holding every level.
+	Local bool
+}
+
+// System is the actor of Rookery's own work, such as its jobs. It holds
+// every level.
+var System = Actor{Principal: "node:rookery"}
+
+// Trusted reports whether the actor holds every level whatever the
+// grants say: the local socket and Rookery itself.
+func (a Actor) Trusted() bool { return a.Local || a.Principal == System.Principal }
+
+// Facilities are the platform's parts that the domain, plugins and other
+// callers share: jobs and leases, topics, events, notifications, stored
+// values, grants on resources, the audit record, and people and groups.
+type Facilities interface {
+	Jobs() Jobs
+	Leases() Leases
+	Topics() Topics
+	Events() Events
+	Notify() Notify
+	Storage() Storage
+	Access() Access
+	Audit() Audit
+	Users() Users
+}
+
+// ---- jobs
+
+// JobState is where a job is.
+type JobState string
+
+// Job states.
+const (
+	JobQueued    JobState = "queued"
+	JobRunning   JobState = "running"
+	JobSucceeded JobState = "succeeded"
+	JobFailed    JobState = "failed"
+	JobCancelled JobState = "cancelled"
+)
+
+// Done reports whether the state is final.
+func (s JobState) Done() bool { return s == JobSucceeded || s == JobFailed || s == JobCancelled }
+
+// Job is a job's record.
+type Job struct {
+	ID              [16]byte // a UUIDv7
+	Kind            string
+	Subject         string // a resource URI, or ""
+	State           JobState
+	Params          Values
+	Result          Value
+	Failure         *Failure
+	Progress        *Progress
+	Attempt         int // the current or last attempt, from 1; 0 before the first
+	MaxAttempts     int
+	CancelRequested bool
+	LogSize         uint64 // the seq of its last log item
+	CreatedAt       time.Time
+	CreatedBy       string // a principal
+	RunAt           *time.Time
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
+	Parent          *[16]byte
+}
+
+// NewJob is a job to enqueue.
+type NewJob struct {
+	Kind    string
+	Subject string
+	Params  Values
+	// IdempotencyKey, if set, makes enqueueing again with the same kind
+	// and key return the first job.
+	IdempotencyKey string
+	// RunAt delays the job; zero runs it at once.
+	RunAt time.Time
+	// MaxAttempts is how many attempts it gets: 0 takes the handler's,
+	// or 1 when no handler in this process runs the kind.
+	MaxAttempts int
+	CreatedBy   string
+	Parent      *[16]byte
+}
+
+// JobQuery selects jobs, newest first. Zero fields select everything.
+type JobQuery struct {
+	Kinds     []string
+	Subject   string
+	States    []JobState
+	CreatedBy string
+	Parent    *[16]byte
+	Limit     int    // 0 is the implementation's default (50); at most 500
+	After     string // from JobPage.Next
+}
+
+// JobPage is a page of jobs.
+type JobPage struct {
+	Jobs []Job
+	Next string // "" on the last page
+}
+
+// Log levels.
+const (
+	LogDebug = "debug"
+	LogInfo  = "info"
+	LogWarn  = "warn"
+	LogError = "error"
+)
+
+// LogLine is a line a job writes.
+type LogLine struct {
+	Level  string // debug, info, warn or error
+	Text   string
+	Fields Values
+}
+
+// LogItem is a line of a job's log, as kept.
+type LogItem struct {
+	Seq     uint64 // from 1
+	At      time.Time
+	Attempt int
+	LogLine
+}
+
+// JobHandler runs the jobs of one kind inside this process.
+type JobHandler interface {
+	// Run runs one attempt. Its result is the job's result; an error
+	// fails the attempt, and it runs again after a wait while attempts
+	// are left. An error that wraps a *Failure keeps its code. ctx ends
+	// when the job is cancelled or this process stops leading.
+	Run(ctx context.Context, run JobRun) (Value, error)
+}
+
+// JobHandlerFunc is a JobHandler.
+type JobHandlerFunc func(ctx context.Context, run JobRun) (Value, error)
+
+// Run implements JobHandler.
+func (f JobHandlerFunc) Run(ctx context.Context, run JobRun) (Value, error) { return f(ctx, run) }
+
+// HandlerOptions say how the jobs of a kind run.
+type HandlerOptions struct {
+	// MaxAttempts is how many attempts a job gets (default 3).
+	MaxAttempts int
+	// Once marks work that is not safe to repeat, such as an apply: its
+	// jobs get one attempt, and one that a stopped server left running
+	// fails as interrupted for a person to retry.
+	Once bool
+}
+
+// JobRun is one attempt of a job, as its handler sees it.
+type JobRun interface {
+	Job() Job
+	// Log writes lines to the job's log.
+	Log(ctx context.Context, lines ...LogLine) error
+	// Progress says how far the job is.
+	Progress(ctx context.Context, p Progress) error
+}
+
+// TakeRequest asks for a job, as an outside worker.
+type TakeRequest struct {
+	Kinds  []string
+	Worker string // the worker's name, for the record
+	Lease  time.Duration
+	Wait   time.Duration // wait this long for a job when none is queued
+}
+
+// Claimed is a job a worker took.
+type Claimed struct {
+	Job        Job
+	Fence      uint64 // every report names it
+	LeaseUntil time.Time
+}
+
+// JobReport is what a worker says about a job it holds.
+type JobReport struct {
+	ID       [16]byte
+	Fence    uint64
+	Log      []LogLine
+	Progress *Progress
+	// Done ends the attempt: with Failure set it failed, else it
+	// succeeded with Result. Without Done the lease is renewed.
+	Done    bool
+	Result  Value
+	Failure *Failure
+	Lease   time.Duration // the renewal; 0 keeps the length it was taken with
+}
+
+// Reported is what a worker learns from a report.
+type Reported struct {
+	LeaseUntil      time.Time
+	CancelRequested bool
+}
+
+// Jobs are jobs, the handlers in this process that run them, and the
+// outside workers that take them.
+type Jobs interface {
+	Enqueue(ctx context.Context, j NewJob) (Job, error)
+	Get(ctx context.Context, id [16]byte) (Job, error)
+	List(ctx context.Context, q JobQuery) (JobPage, error)
+	// Cancel ends a queued job at once and asks a running one to stop.
+	Cancel(ctx context.Context, id [16]byte) (Job, error)
+	// Retry enqueues a failed or cancelled job again with the same
+	// parameters, as a new job whose parent is the old one; ErrPrecondition
+	// for a job that has not ended so.
+	Retry(ctx context.Context, id [16]byte, by string) (Job, error)
+	// Log returns log items after a seq, at most limit (0: 1000).
+	Log(ctx context.Context, id [16]byte, after uint64, limit int) ([]LogItem, error)
+	// Changed receives a value, coalesced, after the job changes: its
+	// state, its log or its progress, until ctx ends.
+	Changed(ctx context.Context, id [16]byte) <-chan struct{}
+
+	// Handle registers the handler of a kind in this process, replacing
+	// one before. Work runs it.
+	Handle(kind string, h JobHandler, o HandlerOptions)
+	// Handles reports whether a handler in this process runs a kind.
+	Handles(kind string) bool
+	// Work claims and runs the jobs of the registered kinds until ctx
+	// ends. Only the leader works: it first ends what a stopped leader
+	// left running.
+	Work(ctx context.Context) error
+
+	// Take and Report are for workers outside this process, which run
+	// kinds no handler here runs.
+	Take(ctx context.Context, r TakeRequest) (*Claimed, error)
+	Report(ctx context.Context, r JobReport) (Reported, error)
+}
+
+// ---- leases
+
+// FencedLease is a held lease. The fence goes up each time it changes
+// hands.
+type FencedLease struct {
+	Name      string
+	Holder    string
+	Fence     uint64
+	ExpiresAt time.Time
+}
+
+// Leases are fenced locks for one worker at a time.
+type Leases interface {
+	// Acquire takes a lease that is free, lapsed or the holder's already
+	// (which keeps its fence); ErrConflict while another holds it.
+	Acquire(ctx context.Context, name, holder string, ttl time.Duration) (FencedLease, error)
+	// Renew extends a lease the holder has at that fence; ErrConflict
+	// once it lapsed or changed hands.
+	Renew(ctx context.Context, name, holder string, fence uint64, ttl time.Duration) (FencedLease, error)
+	// Release gives a lease up; releasing one not held is no error.
+	Release(ctx context.Context, name, holder string, fence uint64) error
+	// Inspect returns the lease, or nil when it is free.
+	Inspect(ctx context.Context, name string) (*FencedLease, error)
+}
+
+// ---- topics
+
+// TopicMessage is a message delivered to a subscription.
+type TopicMessage struct {
+	Seq         uint64
+	PublishedAt time.Time
+	PublishedBy string
+	Attempt     int // how often it was delivered, from 1
+	Payload     Value
+}
+
+// SubscriptionInfo is a subscription of a topic.
+type SubscriptionInfo struct {
+	Name        string
+	Acked       uint64
+	Lag         uint64
+	DeadLetters uint64
+}
+
+// TopicInfo is a topic and its subscriptions.
+type TopicInfo struct {
+	Topic         string
+	Head          uint64
+	Subscriptions []SubscriptionInfo
+}
+
+// DeadLetter is a message a subscription gave up on.
+type DeadLetter struct {
+	Subscription string
+	Seq          uint64
+	Payload      Value
+	Failure      Failure
+	Attempts     int
+	At           time.Time
+}
+
+// DeadLetterQuery selects dead letters.
+type DeadLetterQuery struct {
+	Topic        string
+	Subscription string // "" for every subscription
+	After        uint64
+	Limit        int
+}
+
+// MaxDeliveries is how often a message is delivered to a subscription
+// before it becomes a dead letter.
+const MaxDeliveries = 10
+
+// Topics are durable topics. Each subscription gets the messages after
+// its cursor in order, one at a time: an ack moves the cursor on, a nack
+// delivers the message again later, and after MaxDeliveries it becomes a
+// dead letter and the cursor moves past it.
+type Topics interface {
+	// Publish appends messages in order and answers the seqs of the
+	// first and the last.
+	Publish(ctx context.Context, topic, by string, payloads []Value) (first, last uint64, err error)
+	// Subscribe makes a subscription unless it exists: at the topic's
+	// first kept message with fromStart, else after its newest.
+	Subscribe(ctx context.Context, topic, subscription string, fromStart bool) error
+	// Next is the message a subscription gets now, or nil; with a
+	// message waiting for a retry, retryAt says when.
+	Next(ctx context.Context, topic, subscription string) (msg *TopicMessage, retryAt time.Time, err error)
+	// Ack is done with the message Next gave; ErrNotFound for another.
+	Ack(ctx context.Context, topic, subscription string, seq uint64) error
+	// Nack delivers it again after retryAfter (0: a wait that doubles
+	// per delivery), or makes it a dead letter; dead says which.
+	Nack(ctx context.Context, topic, subscription string, seq uint64, why Failure, retryAfter time.Duration) (dead bool, err error)
+	Inspect(ctx context.Context, topic string) (TopicInfo, error)
+	DeadLetters(ctx context.Context, q DeadLetterQuery) ([]DeadLetter, error)
+	// Retry delivers a dead letter to its subscription again, before
+	// newer messages.
+	Retry(ctx context.Context, topic, subscription string, seq uint64) error
+	// Discard throws a dead letter away; one not there is no error.
+	Discard(ctx context.Context, topic, subscription string, seq uint64) error
+	// Changed receives a value, coalesced, after something changes on a
+	// topic, until ctx ends.
+	Changed(ctx context.Context, topic string) <-chan struct{}
+}
+
+// ---- events
+
+// Audience is who may receive an event. Zero is everyone.
+type Audience struct {
+	Principals []string // only these, when set
+	Space      string   // only those who may view this space (space://<hex>), when set
+}
+
+// Event is an event, delivered at most once.
+type Event struct {
+	Name     string
+	At       time.Time
+	Source   string // the principal that sent it
+	Payload  Value
+	Audience Audience
+}
+
+// Events are delivered at most once to whoever listens now, in this
+// process. Nothing is kept: use Topics when delivery matters.
+type Events interface {
+	// Publish sends an event and answers how many subscribers it reached
+	// and how many were too far behind to take it.
+	Publish(ctx context.Context, e Event) (delivered, dropped int)
+	// Subscribe returns events whose names match (a name, or a prefix
+	// ending in *) and whose audience includes the actor, until ctx ends.
+	Subscribe(ctx context.Context, who Actor, names []string) <-chan Event
+}
+
+// ---- notify
+
+// NotifyAction is an answer a notification offers.
+type NotifyAction struct {
+	ID    string
+	Label string
+}
+
+// Notification is a notification in a person's inbox.
+type Notification struct {
+	ID        [16]byte
+	To        string // the person's principal
+	Kind      string
+	Title     string
+	Body      string
+	Link      string
+	Data      Values
+	Actions   []NotifyAction
+	From      string
+	CreatedAt time.Time
+	ReadAt    *time.Time
+	Answer    string
+}
+
+// NotifyQuery selects a person's notifications, newest first.
+type NotifyQuery struct {
+	UnreadOnly bool
+	Limit      int
+	After      string
+}
+
+// NotificationPage is a page of notifications.
+type NotificationPage struct {
+	Notifications []Notification
+	Unread        uint64
+	Next          string
+}
+
+// NotifyPreference is how a person takes a kind of notification.
+type NotifyPreference struct {
+	Kind   string
+	Muted  bool
+	Native bool
+}
+
+// Notify is an inbox per person, by principal.
+type Notify interface {
+	// Send puts a notification in a person's inbox; nil when they muted
+	// its kind. ErrNotFound for a person Rookery does not know.
+	Send(ctx context.Context, n Notification) (*Notification, error)
+	List(ctx context.Context, person string, q NotifyQuery) (NotificationPage, error)
+	// MarkRead marks some notifications read, or all with no ids, and
+	// answers how many changed.
+	MarkRead(ctx context.Context, person string, ids [][16]byte) (int, error)
+	// Answer gives one of a notification's answers, once: ErrInvalid for
+	// one it does not offer, ErrPrecondition once answered.
+	Answer(ctx context.Context, person string, id [16]byte, action string) (Notification, error)
+	SetPreference(ctx context.Context, person string, p NotifyPreference) error
+	Preferences(ctx context.Context, person string) ([]NotifyPreference, error)
+	// Watch returns the person's new notifications as they come, until
+	// ctx ends.
+	Watch(ctx context.Context, person string) <-chan Notification
+}
+
+// ---- storage
+
+// StorageScope is whose a stored value is.
+type StorageScope string
+
+// Storage scopes.
+const (
+	StorageGlobal StorageScope = "global"
+	StorageSpace  StorageScope = "space"
+	StorageUser   StorageScope = "user"
+)
+
+// StorageKey names a stored value.
+type StorageKey struct {
+	Namespace string
+	Scope     StorageScope
+	Owner     string // the space's id in hex for space, the person's principal for user; "" for global
+	Key       string
+}
+
+// Entry is a stored value.
+type Entry struct {
+	Key       string
+	Value     Value
+	Revision  uint64
+	UpdatedAt time.Time
+}
+
+// StorageList selects stored values by prefix, in key order.
+type StorageList struct {
+	Namespace string
+	Scope     StorageScope
+	Owner     string
+	Prefix    string
+	After     string
+	Limit     int // 0: 100, at most 1000
+}
+
+// Storage is values by key with revisions.
+type Storage interface {
+	// Get returns the entry, or nil.
+	Get(ctx context.Context, k StorageKey) (*Entry, error)
+	// Set stores a value and answers its new revision. With ifRevision,
+	// only while the key is at that revision (0: not there); else
+	// ErrConflict.
+	Set(ctx context.Context, k StorageKey, v Value, ifRevision *uint64) (uint64, error)
+	// Delete removes a value and answers whether there was one;
+	// ErrConflict when ifRevision does not hold.
+	Delete(ctx context.Context, k StorageKey, ifRevision *uint64) (bool, error)
+	List(ctx context.Context, l StorageList) (entries []Entry, next string, err error)
+}
+
+// ---- access
+
+// Level is a level on a resource. Each includes the ones before it.
+type Level int
+
+// Levels.
+const (
+	LevelNone Level = iota
+	LevelView
+	LevelUse
+	LevelManage
+)
+
+// ParseLevel reads view, use or manage.
+func ParseLevel(s string) (Level, bool) {
+	switch s {
+	case "view":
+		return LevelView, true
+	case "use":
+		return LevelUse, true
+	case "manage":
+		return LevelManage, true
+	}
+	return LevelNone, false
+}
+
+func (l Level) String() string {
+	switch l {
+	case LevelView:
+		return "view"
+	case LevelUse:
+		return "use"
+	case LevelManage:
+		return "manage"
+	}
+	return "none"
+}
+
+// ResourceGrant is a level a principal holds on a resource.
+type ResourceGrant struct {
+	Resource  string
+	Principal string // user:…, group:…, node:… or * for everyone signed in
+	Level     Level
+	CreatedAt time.Time
+	CreatedBy string
+}
+
+// ResourceGrants are who holds what on a resource.
+type ResourceGrants struct {
+	Owner     string
+	Grants    []ResourceGrant
+	Inherited []ResourceGrant // from the resources it is in
+}
+
+// Access is grants on resources, with owners and inheritance. A
+// principal's level on a resource is the highest of the grants to it, to
+// its groups and to * on the resource or one it is in, and manage for
+// the owner of either; administrators hold manage everywhere.
+type Access interface {
+	// Grant gives a principal a level on a resource, replacing the one it
+	// held there.
+	Grant(ctx context.Context, g ResourceGrant) (ResourceGrant, error)
+	// Revoke takes a grant away; ErrNotFound when there was none.
+	Revoke(ctx context.Context, resource, principal string) error
+	Grants(ctx context.Context, resource string) (ResourceGrants, error)
+	// Level is the level a principal holds on a resource.
+	Level(ctx context.Context, principal, resource string) (Level, error)
+	// Filter returns those of resources the principal holds at least
+	// level on, in their order.
+	Filter(ctx context.Context, principal string, resources []string, level Level) ([]string, error)
+	// SetOwner makes a principal the owner of a resource ("" clears it).
+	SetOwner(ctx context.Context, resource, principal string) error
+	// SetParent puts a resource in another, whose grants it inherits
+	// ("" takes it out).
+	SetParent(ctx context.Context, resource, parent string) error
+	// Forget removes a resource's grants, owner and parent, as when it is
+	// removed.
+	Forget(ctx context.Context, resource string) error
+}
+
+// ---- audit
+
+// AuditEntry is one thing done.
+type AuditEntry struct {
+	Seq     uint64
+	At      time.Time
+	Actor   string
+	Via     string // the node it came through, when not the actor
+	Action  string
+	Subject string
+	Details Values
+	Outcome *Failure // nil: it succeeded
+}
+
+// AuditQuery selects entries, newest first.
+type AuditQuery struct {
+	Actor      string
+	Actions    []string // names, or prefixes ending in *
+	Subject    string
+	Since      time.Time
+	Until      time.Time
+	FailedOnly bool
+	Limit      int
+	After      string
+}
+
+// AuditPage is a page of entries.
+type AuditPage struct {
+	Entries []AuditEntry
+	Next    string
+}
+
+// Audit is the record of what was done. Entries are never changed.
+type Audit interface {
+	Record(ctx context.Context, e AuditEntry) (uint64, error)
+	List(ctx context.Context, q AuditQuery) (AuditPage, error)
+	// Since returns entries after a seq, oldest first, at most limit.
+	Since(ctx context.Context, after uint64, actions []string, limit int) ([]AuditEntry, error)
+	// Head is the seq of the newest entry.
+	Head(ctx context.Context) (uint64, error)
+	// Changed receives a value, coalesced, after an entry is recorded.
+	Changed(ctx context.Context) <-chan struct{}
+}
+
+// ---- users
+
+// User is a person, or a service account, as Rookery knows them.
+type User struct {
+	ID         [16]byte
+	Principal  string
+	Name       string
+	Email      string
+	Disabled   bool
+	Groups     [][16]byte
+	CreatedAt  time.Time
+	LastSeenAt *time.Time
+}
+
+// Group is a group of people that grants can name.
+type Group struct {
+	ID          [16]byte
+	Principal   string // group:<name>
+	Name        string
+	Description string
+	Builtin     bool
+	Members     int
+}
+
+// AdminsGroup is the built-in group whose members hold manage on the
+// installation.
+const AdminsGroup = "admins"
+
+// UserQuery selects people, by name.
+type UserQuery struct {
+	IncludeDisabled bool
+	Limit           int
+	After           string
+}
+
+// UserPage is a page of people.
+type UserPage struct {
+	Users []User
+	Next  string
+}
+
+// Users are the people who call Rookery, and its groups.
+type Users interface {
+	// Seen records a call from a person: it makes their row on the first
+	// one and keeps when they were last seen. While admins has no member,
+	// the first person seen joins it.
+	Seen(ctx context.Context, principal string) (User, error)
+	Get(ctx context.Context, id [16]byte) (User, error)
+	GetByPrincipal(ctx context.Context, principal string) (User, error)
+	List(ctx context.Context, q UserQuery) (UserPage, error)
+	// Search finds people by words in their name or email address.
+	Search(ctx context.Context, text string, limit int) ([]User, error)
+	// SetDisabled stops a person, or lets them in again; ErrPrecondition
+	// for the last administrator who is not disabled.
+	SetDisabled(ctx context.Context, id [16]byte, disabled bool) (User, error)
+	// IsAdmin reports whether a principal is a member of admins.
+	IsAdmin(ctx context.Context, principal string) (bool, error)
+	// PrincipalsOf is the principals a principal acts as: itself, its
+	// groups and *.
+	PrincipalsOf(ctx context.Context, principal string) ([]string, error)
+
+	Groups(ctx context.Context) ([]Group, error)
+	CreateGroup(ctx context.Context, name, description string) (Group, error)
+	// DeleteGroup removes a group and the grants that name it;
+	// ErrPrecondition for a built-in group.
+	DeleteGroup(ctx context.Context, id [16]byte) error
+	AddMember(ctx context.Context, group, user [16]byte) error
+	// RemoveMember takes a person out of a group; ErrPrecondition for the
+	// last administrator.
+	RemoveMember(ctx context.Context, group, user [16]byte) error
+	Members(ctx context.Context, group [16]byte) ([]User, error)
+}
