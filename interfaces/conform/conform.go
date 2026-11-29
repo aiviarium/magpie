@@ -6,9 +6,12 @@ package conform
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"weak"
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/idl"
@@ -61,7 +64,9 @@ func Implements(f *schema.Facet, d *interfaces.Def) error {
 }
 
 // AssertImplements fails the test unless a facet implements an interface.
-// The facet is a *schema.Facet, a schema.Facet or a *node.Facet.
+// The facet is a *schema.Facet, a schema.Facet or a *node.Facet. A
+// *node.Facet that Bind built must also have a handler for every method
+// the interface declares.
 func AssertImplements(t testing.TB, facet any, d *interfaces.Def) {
 	t.Helper()
 	var f *schema.Facet
@@ -72,6 +77,9 @@ func AssertImplements(t testing.TB, facet any, d *interfaces.Def) {
 		f = &v
 	case *node.Facet:
 		f = &v.Def
+		if m := Unbound(v); len(m) > 0 {
+			t.Fatalf("conform: facet %q declares methods of %s that have no handler: %s", v.Def.Name, d.ID(), strings.Join(m, ", "))
+		}
 	default:
 		t.Fatalf("conform: %T is not a facet", facet)
 		return
@@ -81,9 +89,24 @@ func AssertImplements(t testing.TB, facet any, d *interfaces.Def) {
 	}
 }
 
+// unbound holds, for each facet Bind built with methods left without a
+// handler, those methods. Its keys are weak, so a facet that is dropped
+// takes its entry with it.
+var unbound sync.Map // weak.Pointer[node.Facet] -> []string
+
+// Unbound returns the methods of a facet that Bind left without a
+// handler, which answer unimplemented, as "Service.method".
+func Unbound(f *node.Facet) []string {
+	if v, ok := unbound.Load(weak.Make(f)); ok {
+		return append([]string(nil), v.([]string)...)
+	}
+	return nil
+}
+
 // Bind builds a node facet that implements an interface, with handlers by
 // method name, "Service.method". Methods without a handler answer
-// unimplemented. A name the interface does not have is an error.
+// unimplemented, and AssertImplements reports them. A name the interface
+// does not have is an error.
 //
 // Sparrow's node.FacetBuilder assigns type IDs itself and cannot start from
 // an interface, so Bind registers the handlers by method ID on a stand-in
@@ -124,6 +147,11 @@ func Bind(d *interfaces.Def, name string, handlers map[string]session.Handler) (
 		return nil, err
 	}
 	nf.Def = *def
+	if m := Missing(d, handlers); len(m) > 0 {
+		key := weak.Make(nf)
+		unbound.Store(key, m)
+		runtime.AddCleanup(nf, func(k weak.Pointer[node.Facet]) { unbound.Delete(k) }, key)
+	}
 	return nf, nil
 }
 

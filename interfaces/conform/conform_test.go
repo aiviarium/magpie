@@ -2,6 +2,7 @@ package conform_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -52,15 +53,51 @@ func TestImplementsRejects(t *testing.T) {
 
 func TestBind(t *testing.T) {
 	h := session.HandlerFunc(func(ctx context.Context, c *session.ServerCall) (any, error) { return nil, nil })
-	nf, err := conform.Bind(interfaces.Jobs, "", map[string]session.Handler{"Jobs.get": h, "Leases.inspect": h})
+	all := map[string]session.Handler{}
+	for _, m := range conform.Missing(interfaces.Jobs, nil) {
+		all[m] = h
+	}
+	nf, err := conform.Bind(interfaces.Jobs, "", all)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conform.AssertImplements(t, nf, interfaces.Jobs)
+	if m := conform.Unbound(nf); len(m) != 0 {
+		t.Fatalf("unbound: %v", m)
+	}
 	if _, err := conform.Bind(interfaces.Jobs, "", map[string]session.Handler{"Jobs.nope": h}); err == nil || !strings.Contains(err.Error(), "Jobs.nope") {
 		t.Fatalf("unknown method: %v", err)
 	}
 	if m := conform.Missing(interfaces.Jobs, map[string]session.Handler{"Jobs.get": h}); len(m) != 12 || m[0] != "Jobs.list" {
 		t.Fatalf("missing: %v", m)
+	}
+}
+
+// fatals records what a check would fail a test with.
+type fatals struct {
+	testing.TB
+	msgs []string
+}
+
+func (f *fatals) Helper()           {}
+func (f *fatals) Fatal(args ...any) { f.msgs = append(f.msgs, fmt.Sprint(args...)) }
+func (f *fatals) Fatalf(format string, args ...any) {
+	f.msgs = append(f.msgs, fmt.Sprintf(format, args...))
+}
+
+// A facet that leaves a declared method without a handler does not pass.
+func TestAssertImplementsWantsEveryHandler(t *testing.T) {
+	h := session.HandlerFunc(func(ctx context.Context, c *session.ServerCall) (any, error) { return nil, nil })
+	nf, err := conform.Bind(interfaces.Jobs, "", map[string]session.Handler{"Jobs.get": h, "Leases.inspect": h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := conform.Unbound(nf); len(m) != 11 || m[0] != "Jobs.list" {
+		t.Fatalf("unbound: %v", m)
+	}
+	f := &fatals{TB: t}
+	conform.AssertImplements(f, nf, interfaces.Jobs)
+	if len(f.msgs) != 1 || !strings.Contains(f.msgs[0], "Jobs.list") {
+		t.Fatalf("the check said %q", f.msgs)
 	}
 }
