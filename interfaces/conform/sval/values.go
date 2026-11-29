@@ -1,4 +1,8 @@
-package exthost
+package sval
+
+// The core type Value (a union) and ValueMap, to and from plain Go
+// values: nil, bool, int64, float64, string, []byte, time.Time,
+// value.UUID, []any and map[string]any.
 
 import (
 	"fmt"
@@ -6,15 +10,14 @@ import (
 
 	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/schema"
+	"github.com/aiviarium/sparrow/go/session"
+	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
-
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
-// ValueOut is an api.Value as the Value union of a facet that defines it,
-// such as rookery.ext or a plugin's facet.
-func ValueOut(t *sval.Types, v api.Value) value.Union {
+// ValueOut is v as the Value union of a facet that defines it. A kind it
+// does not know goes out as its text.
+func ValueOut(t *Types, v any) value.Union {
 	u := func(variant string, x any) value.Union { return t.MustUnion("Value", variant, x) }
 	switch x := v.(type) {
 	case nil:
@@ -42,8 +45,8 @@ func ValueOut(t *sval.Types, v api.Value) value.Union {
 		return u("bytes", x)
 	case time.Time:
 		return u("time", x)
-	case api.UUID:
-		return u("uuid", value.UUID(x))
+	case value.UUID:
+		return u("uuid", x)
 	case [16]byte:
 		return u("uuid", value.UUID(x))
 	case []any:
@@ -58,8 +61,8 @@ func ValueOut(t *sval.Types, v api.Value) value.Union {
 	return u("text", fmt.Sprint(v))
 }
 
-// ValuesOut is a ValueMap.
-func ValuesOut(t *sval.Types, vs api.Values) map[string]any {
+// ValuesOut is vs as a ValueMap.
+func ValuesOut(t *Types, vs map[string]any) map[string]any {
 	m := make(map[string]any, len(vs))
 	for k, e := range vs {
 		m[k] = ValueOut(t, e)
@@ -68,7 +71,7 @@ func ValuesOut(t *sval.Types, vs api.Values) map[string]any {
 }
 
 // ValueIn reads a Value union.
-func ValueIn(t *sval.Types, v any) (api.Value, error) {
+func ValueIn(t *Types, v any) (any, error) {
 	name, x := t.Variant("Value", v)
 	switch name {
 	case "null":
@@ -84,7 +87,7 @@ func ValueIn(t *sval.Types, v any) (api.Value, error) {
 		return tm.Time().UTC(), nil
 	case "uuid":
 		id, _ := x.(value.UUID)
-		return api.UUID(id), nil
+		return id, nil
 	case "list":
 		l, _ := x.([]any)
 		out := make([]any, len(l))
@@ -98,19 +101,19 @@ func ValueIn(t *sval.Types, v any) (api.Value, error) {
 	case "map":
 		return ValuesIn(t, x)
 	}
-	return nil, fmt.Errorf("a value of a kind this side does not know")
+	return nil, session.Errorf(status.InvalidArgument, "a value of a kind this side does not know")
 }
 
 // ValuesIn reads a ValueMap.
-func ValuesIn(t *sval.Types, v any) (api.Values, error) {
-	out := api.Values{}
+func ValuesIn(t *Types, v any) (map[string]any, error) {
+	out := map[string]any{}
 	var err error
 	switch m := v.(type) {
 	case cbor.Map:
 		for _, p := range m {
 			k, ok := p.Key.(string)
 			if !ok {
-				return nil, fmt.Errorf("a value map's keys are strings")
+				return nil, session.Errorf(status.InvalidArgument, "a value map's keys are strings")
 			}
 			if out[k], err = ValueIn(t, p.Value); err != nil {
 				return nil, err
@@ -126,15 +129,14 @@ func ValuesIn(t *sval.Types, v any) (api.Values, error) {
 	return out, nil
 }
 
-// Codec converts api.Values to and from the Value union of one facet,
-// for callers outside the platform.
-type Codec struct{ t *sval.Types }
+// Codec converts values to and from the Value union of one facet.
+type Codec struct{ t *Types }
 
-// NewCodec indexes f, which defines Value (type 79) and ValueMap.
-func NewCodec(f *schema.Facet) *Codec { return &Codec{t: sval.New(f)} }
+// NewCodec indexes f, which defines Value and ValueMap.
+func NewCodec(f *schema.Facet) *Codec { return &Codec{t: New(f)} }
 
 // Out is ValueOut.
-func (c *Codec) Out(v api.Value) value.Union { return ValueOut(c.t, v) }
+func (c *Codec) Out(v any) value.Union { return ValueOut(c.t, v) }
 
 // In is ValueIn.
-func (c *Codec) In(v any) (api.Value, error) { return ValueIn(c.t, v) }
+func (c *Codec) In(v any) (any, error) { return ValueIn(c.t, v) }

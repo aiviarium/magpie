@@ -15,10 +15,10 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/store"

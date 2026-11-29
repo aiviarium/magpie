@@ -9,9 +9,9 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.entities: entities of the schemes a caller declares (its

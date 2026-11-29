@@ -18,9 +18,9 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/exthost"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 func repo(t *testing.T) string {
@@ -143,7 +143,7 @@ func call(ctx context.Context, s *session.Session, facet, method string, in map[
 		return nil, err
 	}
 	t := sval.New(f)
-	cc, err := s.Call(ctx, f.ID, m.ID, exthost.ValueOut(t, in), &session.CallOptions{Metadata: md})
+	cc, err := s.Call(ctx, f.ID, m.ID, sval.ValueOut(t, in), &session.CallOptions{Metadata: md})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func call(ctx context.Context, s *session.Session, facet, method string, in map[
 	if err != nil {
 		return nil, err
 	}
-	return exthost.ValueIn(t, out)
+	return sval.ValueIn(t, out)
 }
 
 func activate(ctx context.Context, t *testing.T, h *exthost.Host, s *session.Session, plugin string, manifest map[string]any) []string {
@@ -236,12 +236,12 @@ func TestHostRelaysAndResolvesTokens(t *testing.T) {
 	ty := sval.New(f)
 	m, _ := node.MethodByName(f, "job")
 	res, err := s.Unary(ctx, f.ID, m.ID, ty.MustStruct("JobCall", map[string]any{"plugin": "echo", "kind": "echo.build",
-		"id": "j1", "attempt": uint64(1), "maxAttempts": uint64(3), "params": exthost.ValueOut(ty, map[string]any{"n": 21}),
+		"id": "j1", "attempt": uint64(1), "maxAttempts": uint64(3), "params": sval.ValueOut(ty, map[string]any{"n": 21}),
 		"token": jt}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, _ := exthost.ValueIn(ty, res)
+	v, _ := sval.ValueIn(ty, res)
 	if v.(api.Values)["built"] != int64(42) {
 		t.Fatalf("job: %v", v)
 	}

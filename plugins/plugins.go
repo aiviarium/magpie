@@ -18,9 +18,9 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/exthost"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // Installing is a plugin a part installs into.
@@ -519,7 +519,7 @@ func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (ap
 	defer revoke()
 	t := sval.New(f)
 	fields := map[string]any{"plugin": plugin, "kind": j.Kind, "id": uuidString(j.ID), "attempt": uint64(max(j.Attempt, 1)),
-		"maxAttempts": uint64(max(j.MaxAttempts, 1)), "params": exthost.ValueOut(t, j.Params), "token": token}
+		"maxAttempts": uint64(max(j.MaxAttempts, 1)), "params": sval.ValueOut(t, j.Params), "token": token}
 	if j.Subject != "" {
 		fields["subject"] = j.Subject
 	}
@@ -531,7 +531,7 @@ func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (ap
 	if err != nil {
 		return nil, jobFailure(err)
 	}
-	return exthost.ValueIn(t, out)
+	return sval.ValueIn(t, out)
 }
 
 // jobFailure keeps the code of an error the host half answered with.

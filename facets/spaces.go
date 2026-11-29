@@ -8,8 +8,8 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/data"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.spaces: the spaces rows and documents live in (platform/data).

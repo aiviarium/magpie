@@ -12,10 +12,10 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/internal/codes"
-	"github.com/aiviarium/rookery/platform/internal/sval"
 )
 
 // rookery.data: the collections plugins declare (platform/data), read and
