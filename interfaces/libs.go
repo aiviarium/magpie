@@ -65,7 +65,7 @@ func hostTypesLib(b *Builder) {
 	b.Library(func() {
 		b.Enum(560, "HostType", "What Rookery does with a host. Readers handle values they don't know.",
 			E(560, "managed", "rookeryd and box: sessions, files, units, logs, actions and secrets."),
-			E(561, "node", "Also applying, roll-outs and plugin features, such as engines that host machines."),
+			E(561, "nest", "Also applying, roll-outs and plugin features, such as engines that host machines."),
 			E(562, "workstation", "The whole profile: accounts, the desktop and what plugins install."))
 	})
 }
@@ -109,7 +109,7 @@ func pluginDefinitionLib(b *Builder) {
 			O("script", String, "The script its actions run, a file in the plugin's folder, with the action's name as its first argument."),
 			F("units", List(String), "The systemd units it runs."),
 			O("guide", String, "A guide for agents the apply installs, a file or a Jinja template in the plugin's folder."),
-			F("offers", List(offer), "The provisioner types a node offers once the feature is applied."),
+			F("offers", List(offer), "The provisioner types a nest offers once the feature is applied."),
 			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."))
 		b.Struct(578, "Offer", "A provisioner type a feature offers.",
 			F("type", String, "Its name within the plugin, such as vm: the provisioner type is plugin/type."),

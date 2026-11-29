@@ -38,7 +38,7 @@ func writePlugin(t *testing.T, definition string) string {
 const engine = `import { action, definePlugin, feature, t, ui } from "@rookery/sdk"
 export default definePlugin({
   features: [feature("engine", {
-    label: "Engine", hostTypes: ["node"], tasks: "tasks/engine.yml",
+    label: "Engine", hostTypes: ["nest"], tasks: "tasks/engine.yml",
     config: t.struct({ sysbox: ui(t.bool, { label: "Sysbox", default: false }) }),
     offers: [{ type: "box", label: "Box" }],
     actions: { status: action({ label: "Status", account: "root", extends: ["status"] }) },
@@ -55,7 +55,7 @@ func TestSandboxEvaluatesADefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, ok := d.Feature("engine")
-	if !ok || f.Label != "Engine" || len(f.HostTypes) != 1 || f.HostTypes[0] != "node" || f.Offers[0].Type != "box" || !d.Migrates {
+	if !ok || f.Label != "Engine" || len(f.HostTypes) != 1 || f.HostTypes[0] != "nest" || f.Offers[0].Type != "box" || !d.Migrates {
 		t.Fatalf("%+v", d)
 	}
 	cfg := plugindef.ConfigType(f.Facet)

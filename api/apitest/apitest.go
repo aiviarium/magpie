@@ -58,7 +58,7 @@ func hosts(t *testing.T, p api.Platform) {
 	for i, n := range []string{"delta", "alpha", "charlie", "bravo", "echo"} {
 		typ := api.HostManaged
 		if i%2 == 1 {
-			typ = api.HostNode
+			typ = api.HostNest
 		}
 		hh, err := h.Create(c, api.Host{Name: n, Type: typ, Labels: map[string]string{"n": fmt.Sprint(i % 2)}})
 		must(t, err)
@@ -89,7 +89,7 @@ func hosts(t *testing.T, p api.Platform) {
 	if fmt.Sprint(names) != "[alpha bravo charlie delta echo]" {
 		t.Fatalf("pages by name: %v", names)
 	}
-	pg, err := h.List(c, api.HostQuery{Types: []api.HostType{api.HostNode}})
+	pg, err := h.List(c, api.HostQuery{Types: []api.HostType{api.HostNest}})
 	must(t, err)
 	if len(pg.Hosts) != 2 || pg.Hosts[0].Name != "alpha" {
 		t.Fatalf("by type: %+v", pg.Hosts)

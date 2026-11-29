@@ -103,7 +103,7 @@ func (x hosts) GetByName(ctx context.Context, name string) (api.Host, error) {
 
 func (x hosts) Create(ctx context.Context, h api.Host) (api.Host, error) {
 	if h.Name == "" || !h.Type.Valid() {
-		return h, fmt.Errorf("a host needs a name and a type of managed, node or workstation: %w", api.ErrInvalid)
+		return h, fmt.Errorf("a host needs a name and a type of managed, nest or workstation: %w", api.ErrInvalid)
 	}
 	if h.ID == ([16]byte{}) {
 		h.ID = NewUUIDv7()

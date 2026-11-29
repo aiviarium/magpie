@@ -4,7 +4,7 @@
 CREATE TABLE rookery.hosts (
     id               uuid PRIMARY KEY,
     name             text NOT NULL UNIQUE CHECK (name <> ''),
-    type             text NOT NULL CHECK (type IN ('managed', 'node', 'workstation')),
+    type             text NOT NULL CHECK (type IN ('managed', 'nest', 'workstation')),
     labels           jsonb NOT NULL DEFAULT '{}',
     profile_revision bigint NOT NULL DEFAULT 0,
     created_at       timestamptz NOT NULL DEFAULT now(),

@@ -74,14 +74,14 @@ type HostType string
 // Host types.
 const (
 	HostManaged     HostType = "managed"
-	HostNode        HostType = "node"
+	HostNest        HostType = "nest"
 	HostWorkstation HostType = "workstation"
 )
 
 // Valid reports whether t is a known type.
 func (t HostType) Valid() bool {
 	switch t {
-	case HostManaged, HostNode, HostWorkstation:
+	case HostManaged, HostNest, HostWorkstation:
 		return true
 	}
 	return false
