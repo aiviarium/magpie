@@ -27,7 +27,6 @@ import (
 //	state(doc) -> bytes                  the live state
 //	restore(Restore) -> uint             makes a state the content again, as an edit
 //	close(doc) -> unit                   drops the live replica, as when the document is deleted
-//	flush(doc) -> unit                   writes the indexes and compacts now
 const ReplicaName = "rookery.ext.documents"
 
 // ErrNoReplica means the extension host is not there to serve documents.
@@ -232,16 +231,6 @@ func (d *Documents) CloseReplica(ctx context.Context, id [16]byte) error {
 		return err
 	}
 	_, err = r.unary(ctx, "close", ids.Hex(id))
-	return err
-}
-
-// Flush writes a live document's indexes and compacts it now.
-func (d *Documents) Flush(ctx context.Context, id [16]byte) error {
-	r, err := d.replica(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = r.unary(ctx, "flush", ids.Hex(id))
 	return err
 }
 

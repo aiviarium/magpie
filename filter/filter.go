@@ -154,17 +154,6 @@ func Parse(fields Fields, where any) (*Filter, error) {
 	return &Filter{root: n}, nil
 }
 
-// ParseJSON is Parse of a where in JSON text.
-func ParseJSON(fields Fields, where []byte) (*Filter, error) {
-	var v any
-	d := json.NewDecoder(strings.NewReader(string(where)))
-	d.UseNumber()
-	if err := d.Decode(&v); err != nil {
-		return nil, invalid("where is not JSON: %v", err)
-	}
-	return Parse(fields, v)
-}
-
 func parseNode(fields Fields, v any, depth int, count *int) (Node, error) {
 	if depth > MaxDepth {
 		return Node{}, invalid("where is nested too deeply")

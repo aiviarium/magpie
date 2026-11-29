@@ -504,14 +504,3 @@ func safeRun(ctx context.Context, h api.JobHandler, r api.JobRun) (v api.Value, 
 	}()
 	return h.Run(ctx, r)
 }
-
-func validLevel(l string) bool {
-	switch l {
-	case api.LogDebug, api.LogInfo, api.LogWarn, api.LogError:
-		return true
-	}
-	return false
-}
-
-// ValidLevel reports whether a log level is known.
-func ValidLevel(l string) bool { return validLevel(l) }

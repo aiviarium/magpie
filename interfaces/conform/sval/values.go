@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/aiviarium/sparrow/go/cbor"
-	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
@@ -128,15 +127,3 @@ func ValuesIn(t *Types, v any) (map[string]any, error) {
 	}
 	return out, nil
 }
-
-// Codec converts values to and from the Value union of one facet.
-type Codec struct{ t *Types }
-
-// NewCodec indexes f, which defines Value and ValueMap.
-func NewCodec(f *schema.Facet) *Codec { return &Codec{t: New(f)} }
-
-// Out is ValueOut.
-func (c *Codec) Out(v any) value.Union { return ValueOut(c.t, v) }
-
-// In is ValueIn.
-func (c *Codec) In(v any) (any, error) { return ValueIn(c.t, v) }

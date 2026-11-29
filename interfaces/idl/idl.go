@@ -92,17 +92,6 @@ func O(name string, t Ref, doc string) Field {
 // V is a union variant.
 func V(name string, t Ref, doc string) Field { return Field{name: name, typ: t, doc: doc} }
 
-// Removed is a tombstone that keeps a removed optional field's or a
-// variant's tag (core 6.7). It keeps its last type.
-func Removed(name string, t Ref) Field {
-	return Field{name: name, typ: t, flags: schema.FieldOptional | schema.FieldRemoved}
-}
-
-// RemovedVariant is a tombstone of a union variant.
-func RemovedVariant(name string, t Ref) Field {
-	return Field{name: name, typ: t, flags: schema.FieldRemoved}
-}
-
 // Value is one value of an enum, with its sigil.
 type Value struct {
 	Sigil uint64
@@ -136,9 +125,6 @@ type method struct {
 func Idempotent() MethodOption {
 	return func(m *method) { m.m.Flags |= schema.MethodIdempotent }
 }
-
-// Shared sets the hint flag 0x4: small calls that may run on the shared lane.
-func Shared() MethodOption { return func(m *method) { m.m.Flags |= schema.MethodShared } }
 
 // Notification sets the flag 0x2: the caller expects no answer, and the
 // output is unit.
@@ -410,15 +396,6 @@ func (b *Builder) Build() (*schema.Interface, error) {
 		return nil, fmt.Errorf("%s: %w", b.name, err)
 	}
 	return c, nil
-}
-
-// MustBuild is Build that panics, for static definitions.
-func (b *Builder) MustBuild() *schema.Interface {
-	i, err := b.Build()
-	if err != nil {
-		panic(err)
-	}
-	return i
 }
 
 func sortedKeys[V any](m map[uint64]V) []uint64 {

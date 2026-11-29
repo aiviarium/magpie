@@ -672,24 +672,6 @@ func (s *SQL) SyncViews(ctx context.Context, plugin string) error {
 	return tx.Commit(ctx)
 }
 
-// DropViews drops a plugin's views, in the caller's transaction, before a
-// change to its tables that the views would block (dropping or retyping
-// a column). SyncViews makes them again.
-func DropViews(ctx context.Context, tx pgx.Tx, n Names) error {
-	_, err := tx.Exec(ctx, "DO $d$ DECLARE v record; BEGIN FOR v IN SELECT c.relname FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace "+
-		"WHERE ns.nspname = "+mustLiteral(n.ViewSchema)+" AND c.relkind = 'v' LOOP EXECUTE format('DROP VIEW IF EXISTS %I.%I', "+
-		mustLiteral(n.ViewSchema)+", v.relname); END LOOP; END $d$")
-	return err
-}
-
-func mustLiteral(s string) string {
-	l, err := quoteLiteral(s)
-	if err != nil {
-		panic(err)
-	}
-	return l
-}
-
 // viewsOf derives the views from the collection tables in p_<plugin>, as
 // the catalog has them: each table with a deleted_at column gets a live
 // view (<name>, without trashed rows) and <name>__all (with them and
@@ -931,4 +913,12 @@ func normalize(g grant) grant {
 		}
 	}
 	return g
+}
+
+func mustLiteral(s string) string {
+	l, err := quoteLiteral(s)
+	if err != nil {
+		panic(err)
+	}
+	return l
 }
