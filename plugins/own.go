@@ -34,7 +34,7 @@ func (s *Signer) SignOwn(m OwnModule) (*Module, error) {
 		"id":      cbor.AppendText(nil, m.ID),
 		"version": cbor.AppendText(nil, m.Version),
 		"hash":    cbor.AppendBytes(nil, hash),
-		"url":     cbor.AppendText(nil, "module.js"),
+		"url":     cbor.AppendText(nil, web.FileName(hash, "js")),
 		"deps":    cbor.AppendArrayHead(nil, 0),
 		"hostApi": cbor.AppendText(nil, m.HostAPI),
 		"load":    cbor.AppendText(nil, load),
