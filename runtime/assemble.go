@@ -15,6 +15,7 @@ import (
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
+	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/hooks"
 	"github.com/aiviarium/rookery/platform/plugins"
@@ -141,10 +142,18 @@ func (p *Parts) Deps(d facets.Deps) facets.Deps {
 }
 
 // Install are the parts a plugin's install goes through, in order: its
-// collections and migrations, its Postgres role, then its webhooks.
+// collections (after its migrateData on an upgrade), its Postgres role,
+// its webhooks, settings and types of connection, then its schedules.
 // Uninstall runs them backwards.
 func (p *Parts) Install() []plugins.Part {
-	return []plugins.Part{DataPart{p.Data}, SQLPart{p.SQL}, HooksPart{p.Hooks}}
+	return []plugins.Part{DataPart{p.Data}, SQLPart{p.SQL}, HooksPart{p.Hooks}, SettingsPart{p.Settings},
+		ConnectionsPart{p.Connections}, SchedulesPart{p.Schedules}}
+}
+
+// Alter makes a step of a plugin's migrateData on its collections
+// (ExtHost.alter).
+func (p *Parts) Alter(ctx context.Context, plugin string, a exthost.Alter) error {
+	return p.Data.Alter(ctx, plugin, data.Step{Op: a.Op, Collection: a.Collection, From: a.From, To: a.To, Field: a.Field})
 }
 
 // Leader is the parts' background work, run only on the leader.

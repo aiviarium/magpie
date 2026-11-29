@@ -28,8 +28,42 @@ type Definition struct {
 	// Types is the facet document of the plugin's own types, or nil.
 	Types    *schema.Facet
 	Migrates bool
+	// Settings names the struct of Types whose fields are the plugin's
+	// settings, or is "".
+	Settings    string
+	Connections []ConnectionTypeDef
+	Schedules   []ScheduleDef
+	SpaceKinds  []SpaceKindDef
+	// MigratesData is whether plugin.ts exports migrateData.
+	MigratesData bool
 
 	Encoded []byte
+}
+
+// ConnectionTypeDef is a type of connection of a definition; Config
+// names a struct of Definition.Types.
+type ConnectionTypeDef struct {
+	Name, Label, Config string
+	Scopes              []string
+	Testable            bool
+}
+
+// ScheduleDef is a schedule of a definition.
+type ScheduleDef struct {
+	Name, Job, Cron, Timezone, Missed string
+	EverySecs                         uint64
+	Params                            api.Values
+	Enabled                           *bool
+}
+
+// SpaceKindDef is a kind of space of a definition.
+type SpaceKindDef struct {
+	ID, Label, Description string
+}
+
+// EntityDef makes a collection's rows entities.
+type EntityDef struct {
+	Scheme, Title, Subtitle, Icon, Parent string
 }
 
 // Feature is a host feature of a definition.
@@ -60,6 +94,7 @@ type Offer struct {
 type CollectionDef struct {
 	Name, Row, Scope string
 	History, Trash   bool
+	Entity           *EntityDef
 }
 
 // WebhookDef is a webhook of a definition.
@@ -140,6 +175,8 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 	}
 	d := &Definition{}
 	d.Migrates, _ = m["migrates"].(bool)
+	d.MigratesData, _ = m["migratesData"].(bool)
+	d.Settings = sval.String(m, "settings")
 	if b, ok := m["types"].([]byte); ok && len(b) > 0 {
 		f, err := schema.DecodeFacet(b)
 		if err != nil {
@@ -192,7 +229,48 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 		col := CollectionDef{Name: sval.String(cm, "name"), Row: sval.String(cm, "row"), Scope: t.EnumName(cm["scope"])}
 		col.History, _ = cm["history"].(bool)
 		col.Trash, _ = cm["trash"].(bool)
+		if cm["entity"] != nil {
+			em, err := t.Fields("EntityDefinition", cm["entity"])
+			if err != nil {
+				return nil, err
+			}
+			col.Entity = &EntityDef{Scheme: sval.String(em, "scheme"), Title: sval.String(em, "title"), Subtitle: sval.String(em, "subtitle"),
+				Icon: sval.String(em, "icon"), Parent: sval.String(em, "parent")}
+		}
 		d.Collections = append(d.Collections, col)
+	}
+	for _, x := range sval.List(m, "connections") {
+		cm, err := t.Fields("ConnectionTypeDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		c := ConnectionTypeDef{Name: sval.String(cm, "name"), Label: sval.String(cm, "label"), Config: sval.String(cm, "config"),
+			Scopes: strs(sval.List(cm, "scopes"))}
+		c.Testable, _ = cm["testable"].(bool)
+		d.Connections = append(d.Connections, c)
+	}
+	for _, x := range sval.List(m, "schedules") {
+		sm, err := t.Fields("ScheduleDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		params, err := sval.ValuesIn(t, sm["params"])
+		if err != nil {
+			return nil, fmt.Errorf("schedule %s: %v", sval.String(sm, "name"), err)
+		}
+		sd := ScheduleDef{Name: sval.String(sm, "name"), Job: sval.String(sm, "job"), Cron: sval.String(sm, "cron"),
+			Timezone: sval.String(sm, "timezone"), Missed: sval.String(sm, "missed"), EverySecs: sval.Uint(sm, "everySecs"), Params: params}
+		if b, ok := sm["enabled"].(bool); ok {
+			sd.Enabled = &b
+		}
+		d.Schedules = append(d.Schedules, sd)
+	}
+	for _, x := range sval.List(m, "spaceKinds") {
+		km, err := t.Fields("SpaceKindDefinition", x)
+		if err != nil {
+			return nil, err
+		}
+		d.SpaceKinds = append(d.SpaceKinds, SpaceKindDef{ID: sval.String(km, "id"), Label: sval.String(km, "label"), Description: sval.String(km, "description")})
 	}
 	for _, x := range sval.List(m, "webhooks") {
 		wm, err := t.Fields("WebhookDefinition", x)
@@ -358,8 +436,47 @@ func (d *Definition) Encode() ([]byte, error) {
 	}
 	cols := []any{}
 	for _, col := range d.Collections {
-		cols = append(cols, t.MustStruct("CollectionDefinition", map[string]any{"name": col.Name, "row": col.Row,
-			"scope": t.Enum("CollectionScope." + col.Scope), "history": col.History, "trash": col.Trash}))
+		cm := map[string]any{"name": col.Name, "row": col.Row,
+			"scope": t.Enum("CollectionScope." + col.Scope), "history": col.History, "trash": col.Trash}
+		if e := col.Entity; e != nil {
+			em := map[string]any{"scheme": e.Scheme, "title": e.Title}
+			for k, v := range map[string]string{"subtitle": e.Subtitle, "icon": e.Icon, "parent": e.Parent} {
+				if v != "" {
+					em[k] = v
+				}
+			}
+			cm["entity"] = t.MustStruct("EntityDefinition", em)
+		}
+		cols = append(cols, t.MustStruct("CollectionDefinition", cm))
+	}
+	conns := []any{}
+	for _, c := range d.Connections {
+		conns = append(conns, t.MustStruct("ConnectionTypeDefinition", map[string]any{"name": c.Name, "label": c.Label, "config": c.Config,
+			"scopes": anys(c.Scopes), "testable": c.Testable}))
+	}
+	scheds := []any{}
+	for _, x := range d.Schedules {
+		sm := map[string]any{"name": x.Name, "job": x.Job, "params": sval.ValuesOut(t, x.Params)}
+		for k, v := range map[string]string{"cron": x.Cron, "timezone": x.Timezone, "missed": x.Missed} {
+			if v != "" {
+				sm[k] = v
+			}
+		}
+		if x.EverySecs > 0 {
+			sm["everySecs"] = x.EverySecs
+		}
+		if x.Enabled != nil {
+			sm["enabled"] = *x.Enabled
+		}
+		scheds = append(scheds, t.MustStruct("ScheduleDefinition", sm))
+	}
+	kinds := []any{}
+	for _, k := range d.SpaceKinds {
+		km := map[string]any{"id": k.ID, "label": k.Label}
+		if k.Description != "" {
+			km["description"] = k.Description
+		}
+		kinds = append(kinds, t.MustStruct("SpaceKindDefinition", km))
 	}
 	hooks := []any{}
 	for _, w := range d.Webhooks {
@@ -380,7 +497,11 @@ func (d *Definition) Encode() ([]byte, error) {
 		}
 		hooks = append(hooks, t.MustStruct("WebhookDefinition", wm))
 	}
-	m := map[string]any{"features": features, "collections": cols, "webhooks": hooks, "migrates": d.Migrates}
+	m := map[string]any{"features": features, "collections": cols, "webhooks": hooks, "migrates": d.Migrates,
+		"connections": conns, "schedules": scheds, "spaceKinds": kinds, "migratesData": d.MigratesData}
+	if d.Settings != "" {
+		m["settings"] = d.Settings
+	}
 	if d.Types != nil {
 		b, err := d.Types.Encode()
 		if err != nil {

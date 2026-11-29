@@ -190,24 +190,6 @@ func (d *Data) byScheme(scheme string) *Collection {
 
 // ---- installing a plugin's data
 
-// Migration is one numbered migration of a plugin, a file of its
-// migrations/ folder such as 0002.json.
-type Migration struct {
-	Version int64
-	File    string
-	// Body is the file: {"steps": [...], "onInstall": bool}.
-	Body []byte
-}
-
-// InstallOptions are what Install takes besides the manifest.
-type InstallOptions struct {
-	// Migrations are the plugin's migrations, in any order.
-	Migrations []Migration
-	// Transform runs a transform step's TypeScript (migrations/<step>.ts)
-	// in the extension host. Nil refuses migrations with one.
-	Transform func(ctx context.Context, plugin, step string) error
-}
-
 // Declarations are what a plugin keeps in the platform's data: its
 // collections and the kinds of space it brings.
 type Declarations struct {
@@ -247,12 +229,12 @@ func lockPlugin(ctx context.Context, tx pgx.Tx, plugin string) error {
 	return err
 }
 
-// Install applies a plugin's data: its manifest migrations that have not
-// run, then its declared collections, which may only grow (new
-// collections, fields, indexes, enum values); any other change needs a
-// migration, and Install says which. It also records the kinds of space
-// the plugin contributes. Running it again changes nothing.
-func (d *Data) Install(ctx context.Context, plugin string, decl Declarations, o InstallOptions) error {
+// Install applies a plugin's declared collections, which may only grow
+// (new collections, fields, indexes, enum values); any other change needs
+// a step (Alter) in the plugin's migrateData first, and Install says
+// which. It also records the kinds of space the plugin contributes.
+// Running it again changes nothing.
+func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) error {
 	if err := ValidPlugin(plugin); err != nil {
 		return err
 	}
@@ -263,19 +245,11 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations, o 
 	if err := checkCollections(defs); err != nil {
 		return err
 	}
-	migs, err := parseMigrations(o.Migrations)
-	if err != nil {
-		return err
-	}
 	var known int
 	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM rookery.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
 		return err
 	}
-	post, err := d.migrate(ctx, plugin, migs, o.Transform)
-	if err != nil {
-		return err
-	}
-	err = dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockPlugin(ctx, tx, plugin); err != nil {
 			return err
 		}
@@ -322,11 +296,6 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations, o 
 			}
 		}
 	}
-	for _, name := range post {
-		if err := o.Transform(ctx, plugin, name); err != nil {
-			return fmt.Errorf("the transform step %s of %s: %w", name, plugin, err)
-		}
-	}
 	return nil
 }
 
@@ -367,7 +336,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 			found = found || n.Name == s.Name
 		}
 		if !found {
-			diffs = append(diffs, Difference{s.Name, "", "was removed; drop it with a migration"})
+			diffs = append(diffs, Difference{s.Name, "", "was removed; drop it with a dropCollection step in migrateData"})
 		}
 	}
 	type step struct {
@@ -396,7 +365,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 		for i, x := range diffs {
 			msgs[i] = x.String()
 		}
-		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways that need a migration: %s",
+		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways that need steps in migrateData: %s",
 			plugin, strings.Join(msgs, "; "))}
 	}
 	if stored != nil && sameDefs(stored, defs) {
@@ -441,7 +410,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 	return saveStored(ctx, tx, plugin, defs)
 }
 
-// SchemaError lists the changes Install cannot make without a migration.
+// SchemaError lists the changes Install cannot make without steps (Alter).
 type SchemaError struct {
 	Differences []Difference
 	msg         string
@@ -526,7 +495,6 @@ func (d *Data) Uninstall(ctx context.Context, plugin string, purge bool) error {
 		for _, q := range []string{
 			"DROP SCHEMA IF EXISTS " + quote(Schema(plugin)) + " CASCADE",
 			"DELETE FROM rookery.plugin_schemas WHERE plugin = $1",
-			"DELETE FROM rookery.plugin_migrations WHERE plugin = $1",
 			"DELETE FROM rookery.sequences WHERE plugin = $1",
 			"DELETE FROM rookery.history WHERE plugin = $1",
 			"DELETE FROM rookery.changes WHERE plugin = $1",

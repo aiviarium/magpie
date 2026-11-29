@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/sparrow/go/node"
-	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/transport/mem"
 	"github.com/aiviarium/sparrow/go/value"
@@ -75,14 +74,7 @@ func newSqlentEnv(t *testing.T) (*env, *store.Store, *rawsql.SQL) {
 		t.Fatal(err)
 	}
 	d := facets.Deps{Platform: st, Entities: en, Schedules: sc, SQL: sq,
-		Caller: func(_ context.Context, call *session.ServerCall) api.Actor {
-			pr, _ := call.Principal()
-			if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
-				id, person, _ := strings.Cut(rest, "@")
-				return api.Actor{Plugin: id, Principal: person}
-			}
-			return api.Actor{Principal: pr}
-		}}
+		Caller: testCaller}
 	fs, err := facets.Build(d)
 	if err != nil {
 		t.Fatal(err)

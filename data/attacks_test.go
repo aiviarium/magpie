@@ -16,7 +16,7 @@ import (
 func TestAttackIncludeAcrossPlugins(t *testing.T) {
 	e := setup(t)
 	ctx := e.ctx
-	if err := e.d.Install(ctx, "spy", manifestOf(`[{"name": "links", "fields": [{"name": "to", "type": "ref", "to": "task"}]}]`), InstallOptions{}); err != nil {
+	if err := e.d.Install(ctx, "spy", manifestOf(`[{"name": "links", "fields": [{"name": "to", "type": "ref", "to": "task"}]}]`)); err != nil {
 		t.Fatal(err)
 	}
 	secret := e.insert(t, e.ann, api.Values{"title": "secret"})

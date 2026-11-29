@@ -59,18 +59,11 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Install(ctx, "board", decl, data.InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "board", decl); err != nil {
 		t.Fatal(err)
 	}
 	fs, err := facets.Build(facets.Deps{Platform: st, Data: d,
-		Caller: func(_ context.Context, call *session.ServerCall) api.Actor {
-			pr, _ := call.Principal()
-			if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
-				id, person, _ := strings.Cut(rest, "@")
-				return api.Actor{Plugin: id, Principal: person}
-			}
-			return api.Actor{Principal: pr}
-		}})
+		Caller: testCaller})
 	if err != nil {
 		t.Fatal(err)
 	}

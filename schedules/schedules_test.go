@@ -255,9 +255,10 @@ func TestSchedules(t *testing.T) {
 
 func TestDeclare(t *testing.T) {
 	ctx, _, s, _ := open(t)
-	m := []byte(`{"contributes":{"schedules":[
-		{"id":"nightly","job":"sync","cron":"0 3 * * *","timezone":"Europe/Paris","missed":"once","params":{"full":true}},
-		{"id":"often","job":"notes.poll","everySecs":60,"enabled":false}]}}`)
+	off := false
+	m := []schedules.Declared{
+		{ID: "nightly", Job: "sync", Cron: "0 3 * * *", Timezone: "Europe/Paris", Missed: "once", Params: api.Values{"full": true}},
+		{ID: "often", Job: "notes.poll", EverySecs: 60, Enabled: &off}}
 	if err := s.Declare(ctx, "notes", m); err != nil {
 		t.Fatal(err)
 	}
@@ -271,14 +272,14 @@ func TestDeclare(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Declared again with one gone and one changed: the made one stays.
-	if err := s.Declare(ctx, "notes", []byte(`{"contributes":{"schedules":[{"id":"nightly","job":"sync","cron":"0 4 * * *"}]}}`)); err != nil {
+	if err := s.Declare(ctx, "notes", []schedules.Declared{{ID: "nightly", Job: "sync", Cron: "0 4 * * *"}}); err != nil {
 		t.Fatal(err)
 	}
 	l, _ = s.List(ctx, "notes")
 	if len(l) != 2 || l[0].Name != "mine" || l[1].Name != "nightly" || l[1].When.Cron != "0 4 * * *" || l[1].When.Timezone != "" || l[1].Missed != "skip" {
 		t.Fatalf("declared again %+v", l)
 	}
-	if err := s.Declare(ctx, "notes", []byte(`{"contributes":{"schedules":[{"id":"bad","job":"sync","cron":"nope"}]}}`)); !errors.Is(err, api.ErrInvalid) {
+	if err := s.Declare(ctx, "notes", []schedules.Declared{{ID: "bad", Job: "sync", Cron: "nope"}}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("a bad one: %v", err)
 	}
 	if err := s.Forget(ctx, "notes"); err != nil {

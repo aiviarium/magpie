@@ -43,9 +43,11 @@ type Options struct {
 	Store plugins.Store
 	// SealKey seals the web keys. Nil serves no client halves.
 	SealKey *seal.Key
-	// Parts install a plugin's data, SQL and webhooks (DataPart, SQLPart,
-	// HooksPart).
+	// Parts install what a plugin's definition declares (Parts.Install).
 	Parts []plugins.Part
+	// Alter changes a plugin's collection during its migrateData
+	// (Parts.Alter); nil refuses.
+	Alter func(ctx context.Context, plugin string, a exthost.Alter) error
 	// Bun runs the extension host and builds client halves; "" finds it
 	// (exthost.FindBun).
 	Bun string
@@ -123,7 +125,8 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 				mgr.Unhandle(plugin, kind)
 			}
 		},
-		Log: o.Log.With("part", "exthost"),
+		OnAlter: o.Alter,
+		Log:     o.Log.With("part", "exthost"),
 	})
 	if o.SealKey != nil {
 		s, err := plugins.NewSigner(ctx, o.Store, o.SealKey)

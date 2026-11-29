@@ -224,7 +224,7 @@ func activate(ctx context.Context, t *testing.T, h *exthost.Host, s *session.Ses
 	manifest["id"], manifest["name"], manifest["version"] = plugin, plugin, "1.0.0"
 	manifest["entry"] = map[string]any{"definition": "plugin.ts", "server": "host.ts"}
 	mj, _ := json.Marshal(manifest)
-	token, _ := h.Tokens().Issue(exthost.Grant{Plugin: plugin})
+	token, _ := h.Tokens().Issue(exthost.Grant{Plugin: plugin, Permissions: []string{"jobs", "storage"}})
 	in := ty.MustStruct("Activate", map[string]any{"plugin": plugin,
 		"dir": filepath.Join(repo(t), "host", "test", "fixtures", plugin), "manifest": string(mj), "token": token})
 	out, err := s.Unary(ctx, f.ID, m.ID, in, nil)
@@ -264,7 +264,7 @@ func TestHostRelaysAndResolvesTokens(t *testing.T) {
 	}
 	eventually(t, "rookery.p.echo", func() bool { return s.PeerFacet("rookery.p.echo") != nil })
 
-	inv, revoke := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Principal: "user:ada"})
+	inv, revoke := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Permissions: []string{"jobs", "storage"}, Principal: "user:ada"})
 	defer revoke()
 	md := wire.Metadata{}
 	exthost.SetText(md, exthost.TokenKey, inv)
@@ -285,7 +285,7 @@ func TestHostRelaysAndResolvesTokens(t *testing.T) {
 	st.mu.Lock()
 	actors := append([]api.Actor(nil), st.actors...)
 	st.mu.Unlock()
-	if len(actors) != 2 || !reflect.DeepEqual(actors[0], api.Actor{Plugin: "echo"}) {
+	if len(actors) != 2 || !reflect.DeepEqual(actors[0], api.Actor{Plugin: "echo", Permissions: []string{"jobs", "storage"}}) {
 		t.Fatalf("storage actors %v", actors)
 	}
 	st.mu.Lock()
@@ -296,7 +296,7 @@ func TestHostRelaysAndResolvesTokens(t *testing.T) {
 
 	// A job's progress and log go to its run, by the job's token.
 	run := &progress{}
-	jt, _ := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Job: run})
+	jt, _ := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Permissions: []string{"jobs", "storage"}, Job: run})
 	f := s.PeerFacet(exthost.ExtFacet)
 	ty := sval.New(f)
 	m, _ := node.MethodByName(f, "job")
@@ -360,7 +360,7 @@ func TestBundleRuns(t *testing.T) {
 	// A plugin's server half runs on the bundle's own SDK.
 	activate(wctx, t, h, s, "echo", map[string]any{})
 	eventually(t, "rookery.p.echo", func() bool { return s.PeerFacet("rookery.p.echo") != nil })
-	inv, revoke := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Principal: "user:ada"})
+	inv, revoke := h.Tokens().Issue(exthost.Grant{Plugin: "echo", Permissions: []string{"jobs", "storage"}, Principal: "user:ada"})
 	defer revoke()
 	md := wire.Metadata{}
 	exthost.SetText(md, exthost.TokenKey, inv)

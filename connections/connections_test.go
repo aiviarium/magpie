@@ -12,20 +12,38 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aiviarium/sparrow/go/cbor"
+	"github.com/aiviarium/sparrow/go/schema"
+
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
-const manifest = `{"contributes": {"connectionTypes": [{
-	"id": "github.app", "title": "GitHub app", "scopes": ["global", "user"], "test": true,
-	"fields": {"type": "object", "required": ["owner", "token"], "properties": {
-		"owner": {"type": "string", "minLength": 1},
-		"apiUrl": {"type": "string", "format": "uri"},
-		"token": {"type": "string", "title": "Access token"},
-		"webhookSecret": {"type": "string"}}},
-	"secret": ["token", "webhookSecret"]}]}}`
+// githubApp is a plugin's type of connection, as its definition's types
+// give it: owner and apiUrl are config, token and webhookSecret secrets.
+func githubApp(t *testing.T, plugin string) connections.Type {
+	t.Helper()
+	str := schema.Named(schema.TypeString)
+	secret := func(f schema.Field) schema.Field {
+		f.Annotations["rookery.ui.secret"] = cbor.AppendBool(nil, true)
+		return f
+	}
+	opt := func(f schema.Field) schema.Field { f.Flags |= schema.FieldOptional; return f }
+	f := plugindef.FeatureFacet(plugin, "1.0.0",
+		plugindef.ConfigField("owner", str, "Owner", nil),
+		opt(plugindef.ConfigField("apiUrl", str, "API URL", nil)),
+		secret(plugindef.ConfigField("token", str, "Access token", nil)),
+		opt(secret(plugindef.ConfigField("webhookSecret", str, "Webhook secret", nil))))
+	f.Types[0].Name = "App"
+	ty, err := connections.TypeOf(plugin, f, "app", "GitHub app", "App", []string{"global", "user"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ty
+}
 
 func open(t *testing.T, o connections.Options) (*connections.Connections, *pgxpool.Pool, context.Context) {
 	t.Helper()
@@ -45,37 +63,38 @@ func open(t *testing.T, o connections.Options) (*connections.Connections, *pgxpo
 	return c, pool, ctx
 }
 
-func TestParseTypes(t *testing.T) {
-	ts, err := connections.ParseTypes("github", []byte(manifest))
-	if err != nil || len(ts) != 1 {
-		t.Fatalf("%v %v", ts, err)
-	}
-	ty := ts[0]
+func TestTypeOf(t *testing.T) {
+	ty := githubApp(t, "github")
 	if len(ty.Secrets) != 2 || ty.Secrets[0].Name != "token" || !ty.Secrets[0].Required || ty.Secrets[0].Label != "Access token" ||
-		ty.Secrets[1].Required || !ty.Testable || ty.Plugin != "github" {
+		ty.Secrets[1].Required || !ty.Testable || ty.Plugin != "github" || ty.ID != "github.app" {
 		t.Fatalf("%+v", ty)
 	}
-	props := ty.Config["properties"].(map[string]any)
-	if _, ok := props["token"]; ok || ty.Config["additionalProperties"] != false {
-		t.Fatalf("the secrets stayed in the config schema: %v", ty.Config)
+	f, err := ty.ConfigFacet()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, bad := range []string{
-		`{"contributes": {"connectionTypes": [{"id": "other.x", "title": "X", "fields": {"type": "object"}}]}}`,
-		`{"contributes": {"connectionTypes": [{"id": "github.x", "title": "X", "fields": {"type": "string"}}]}}`,
-		`{"contributes": {"connectionTypes": [{"id": "github.x", "title": "X", "fields": {"type": "object"}, "secret": ["nope"]}]}}`,
-	} {
-		if _, err := connections.ParseTypes("github", []byte(bad)); !errors.Is(err, api.ErrInvalid) {
-			t.Errorf("%s: %v", bad, err)
+	cfg := plugindef.TypeNamed(f, "Config")
+	if cfg == nil || len(cfg.Fields) != 2 {
+		t.Fatalf("the secrets stayed in the config: %+v", cfg)
+	}
+	str := schema.Named(schema.TypeString)
+	types := plugindef.FeatureFacet("github", "1.0.0", plugindef.ConfigField("x", str, "X", nil))
+	for _, bad := range []struct{ name, label, config string }{{"", "X", "Config"}, {"x", "", "Config"}, {"x", "X", "Nope"}} {
+		if _, err := connections.TypeOf("github", types, bad.name, bad.label, bad.config, nil, false); !errors.Is(err, api.ErrInvalid) {
+			t.Errorf("%+v: %v", bad, err)
 		}
+	}
+	if _, err := connections.TypeOf("github", types, "x", "X", "Config", []string{"planet"}, false); !errors.Is(err, api.ErrInvalid) {
+		t.Errorf("a bad scope: %v", err)
 	}
 }
 
 func TestConnections(t *testing.T) {
 	c, pool, ctx := open(t, connections.Options{})
-	if err := c.Declare(ctx, "github", []byte(manifest)); err != nil {
+	if err := c.Declare(ctx, "github", []connections.Type{githubApp(t, "github")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Declare(ctx, "gitlab", []byte(strings.ReplaceAll(manifest, "github.app", "github.app"))); !errors.Is(err, api.ErrInvalid) {
+	if err := c.Declare(ctx, "gitlab", []connections.Type{githubApp(t, "github")}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("another plugin's type: %v", err)
 	}
 	ts, err := c.Types(ctx)
@@ -88,7 +107,8 @@ func TestConnections(t *testing.T) {
 		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a"}},
 		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a", "token": "t"}, Secrets: map[string][]byte{"token": []byte("t")}},
 		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a", "extra": int64(1)}, Secrets: map[string][]byte{"token": []byte("t")}},
-		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a", "apiUrl": "not a url"}, Secrets: map[string][]byte{"token": []byte("t")}},
+		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a", "apiUrl": int64(3)}, Secrets: map[string][]byte{"token": []byte("t")}},
+		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{}, Secrets: map[string][]byte{"token": []byte("t")}},
 		{Type: "github.app", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"owner": "a"}, Secrets: map[string][]byte{"token": []byte("t"), "other": []byte("o")}},
 		{Type: "http", Name: "x", Scope: connections.ScopeGlobal, Config: api.Values{"url": "ftp://x"}},
 		{Type: "http", Name: " ", Scope: connections.ScopeGlobal, Config: api.Values{"url": "https://x"}},

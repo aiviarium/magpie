@@ -1,7 +1,6 @@
 package data
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,10 +50,10 @@ func TestDefinitionsAreValidated(t *testing.T) {
 func TestSchemaChanges(t *testing.T) {
 	ctx, st, d := openData(t)
 	v1 := `[{"name": "items", "fields": [{"name": "title", "type": "text"}, {"name": "state", "type": "enum", "values": ["a", "b"]}]}]`
-	if err := d.Install(ctx, "shop", manifestOf(v1), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "shop", manifestOf(v1)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Install(ctx, "shop", manifestOf(v1), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "shop", manifestOf(v1)); err != nil {
 		t.Fatalf("installing again: %v", err)
 	}
 	space := [16]byte{1}
@@ -70,7 +69,7 @@ func TestSchemaChanges(t *testing.T) {
 	v2 := `[{"name": "items", "indexes": [["title"]], "fields": [{"name": "title", "type": "text", "search": true},
 		{"name": "state", "type": "enum", "values": ["a", "b", "c"]}, {"name": "price", "type": "number"}]},
 		{"name": "orders", "fields": [{"name": "item", "type": "ref"}]}]`
-	if err := d.Install(ctx, "shop", manifestOf(v2), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "shop", manifestOf(v2)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.Get(ctx, api.System, ref, [][16]byte{r.ID}, false)
@@ -88,7 +87,7 @@ func TestSchemaChanges(t *testing.T) {
 		{`[{"name": "items", "scope": "user", "fields": [{"name": "title", "type": "text"}, {"name": "state", "type": "enum", "values": ["a", "b", "c"]}, {"name": "price", "type": "number"}]}, {"name": "orders", "fields": [{"name": "item", "type": "ref"}]}]`, "scope changed"},
 		{`[{"name": "items", "fields": [{"name": "title", "type": "text"}, {"name": "state", "type": "enum", "values": ["a", "b", "c"]}, {"name": "price", "type": "number"}]}]`, "orders"},
 	} {
-		err := d.Install(ctx, "shop", manifestOf(c.manifest), InstallOptions{})
+		err := d.Install(ctx, "shop", manifestOf(c.manifest))
 		var se *SchemaError
 		if !errors.As(err, &se) || !errors.Is(err, api.ErrPrecondition) || !strings.Contains(err.Error(), c.names) {
 			t.Errorf("%s: %v", c.names, err)
@@ -96,13 +95,13 @@ func TestSchemaChanges(t *testing.T) {
 	}
 	// Schemes are unique across plugins.
 	ent := `[{"name": "things", "entity": {"scheme": "thing", "title": "t"}, "fields": [{"name": "t", "type": "text"}]}]`
-	if err := d.Install(ctx, "one", manifestOf(ent), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "one", manifestOf(ent)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Install(ctx, "two", manifestOf(ent), InstallOptions{}); !errors.Is(err, api.ErrExists) {
+	if err := d.Install(ctx, "two", manifestOf(ent)); !errors.Is(err, api.ErrExists) {
 		t.Fatalf("a second plugin takes a scheme: %v", err)
 	}
-	if err := d.Install(ctx, Rookery, manifestOf(v1), InstallOptions{}); !errors.Is(err, api.ErrInvalid) {
+	if err := d.Install(ctx, Rookery, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("installing as rookery: %v", err)
 	}
 
@@ -117,7 +116,7 @@ func TestSchemaChanges(t *testing.T) {
 	if err := st.Pool().QueryRow(ctx, "SELECT count(*) FROM p_shop.items").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("the data after uninstalling: %d %v", n, err)
 	}
-	if err := d.Install(ctx, "shop", manifestOf(v2), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "shop", manifestOf(v2)); err != nil {
 		t.Fatalf("installing again over kept data: %v", err)
 	}
 	if err := d.Uninstall(ctx, "shop", true); err != nil {
@@ -128,25 +127,18 @@ func TestSchemaChanges(t *testing.T) {
 	}
 }
 
-func TestMigrations(t *testing.T) {
+func TestAlter(t *testing.T) {
 	ctx, st, d := openData(t)
 	space := [16]byte{1}
 	if _, err := st.Pool().Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
 		t.Fatal(err)
 	}
-	v1 := `[{"name": "items", "history": true, "trash": true, "fields": [{"name": "title", "type": "text"}, {"name": "old", "type": "text"}, {"name": "n", "type": "text"}]}]`
-	var ran []string
-	opts := func(ms ...Migration) InstallOptions {
-		return InstallOptions{Migrations: ms, Transform: func(_ context.Context, plugin, step string) error {
-			ran = append(ran, plugin+"/"+step)
-			return nil
-		}}
-	}
-	if err := d.Install(ctx, "shop", manifestOf(v1), opts()); err != nil {
+	v1 := `[{"name": "items", "history": true, "trash": true, "fields": [{"name": "title", "type": "text"}, {"name": "old", "type": "text"}, {"name": "n", "type": "integer"}]}]`
+	if err := d.Install(ctx, "shop", manifestOf(v1)); err != nil {
 		t.Fatal(err)
 	}
 	ref := Ref{"shop", "items"}
-	r, err := d.Insert(ctx, api.System, Insert{Collection: ref, Space: &space, Values: api.Values{"title": "t", "old": "o", "n": "42"}}, "")
+	r, err := d.Insert(ctx, api.System, Insert{Collection: ref, Space: &space, Values: api.Values{"title": "t", "old": "o", "n": int64(42)}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,24 +152,29 @@ func TestMigrations(t *testing.T) {
 	if _, err := d.Delete(ctx, api.System, Delete{Collection: ref, ID: r2.ID}); err != nil {
 		t.Fatal(err)
 	}
-	m1 := Migration{File: "0001.json", Body: []byte(`{"version": 1, "steps": [
-		{"op": "renameField", "collection": "items", "from": "title", "to": "name"},
-		{"op": "transform", "name": "fill"},
-		{"op": "dropField", "collection": "items", "field": "old"},
-		{"op": "changeType", "collection": "items", "field": {"name": "n", "type": "integer"}},
-		{"op": "purgeTrash", "collection": "items"},
-		{"op": "renameCollection", "from": "items", "to": "goods"}]}`)}
 	v2 := `[{"name": "goods", "history": true, "fields": [{"name": "name", "type": "text"}, {"name": "n", "type": "integer"}]}]`
-	if err := d.Install(ctx, "shop", manifestOf(v2), opts(m1)); err != nil {
-		t.Fatal(err)
+	// The new definition alone needs steps first.
+	var se *SchemaError
+	if err := d.Install(ctx, "shop", manifestOf(v2)); !errors.As(err, &se) {
+		t.Fatalf("without the steps: %v", err)
 	}
-	if fmt.Sprint(ran) != "[shop/fill]" {
-		t.Fatalf("transforms %v", ran)
+	for _, s := range []Step{
+		{Op: "renameField", Collection: "items", From: "title", To: "name"},
+		{Op: "dropField", Collection: "items", Field: "old"},
+		{Op: "purgeTrash", Collection: "items"},
+		{Op: "renameCollection", Collection: "items", To: "goods"},
+	} {
+		if err := d.Alter(ctx, "shop", s); err != nil {
+			t.Fatalf("%+v: %v", s, err)
+		}
+	}
+	if err := d.Install(ctx, "shop", manifestOf(v2)); err != nil {
+		t.Fatal(err)
 	}
 	goods := Ref{"shop", "goods"}
 	got, err := d.Get(ctx, api.System, goods, [][16]byte{r.ID, r2.ID}, true)
 	if err != nil || len(got) != 1 || got[0].Values["name"] != "t" || got[0].Values["n"] != int64(42) {
-		t.Fatalf("after the migration: %+v %v", got, err)
+		t.Fatalf("after the steps: %+v %v", got, err)
 	}
 	if _, ok := got[0].Values["old"]; ok {
 		t.Fatal("a dropped field is still there")
@@ -185,39 +182,11 @@ func TestMigrations(t *testing.T) {
 	if h, _, err := d.History(ctx, api.System, goods, r.ID, 0, ""); err != nil || len(h) != 3 {
 		t.Fatalf("history follows a renamed collection: %d %v", len(h), err)
 	}
-	// It ran once: installing again runs nothing.
-	ran = nil
-	if err := d.Install(ctx, "shop", manifestOf(v2), opts(m1)); err != nil || len(ran) != 0 {
-		t.Fatalf("again: %v %v", ran, err)
-	}
-	// A failing step leaves the migration to run again.
-	m2 := Migration{File: "0002.json", Body: []byte(`{"version": 2, "steps": [{"op": "renameField", "collection": "goods", "from": "nosuch", "to": "x"}]}`)}
-	if err := d.Install(ctx, "shop", manifestOf(v2), opts(m1, m2)); !errors.Is(err, api.ErrInvalid) {
-		t.Fatalf("a bad step: %v", err)
-	}
-	var n int
-	if err := st.Pool().QueryRow(ctx, "SELECT count(*) FROM rookery.plugin_migrations WHERE plugin = 'shop' AND version = 2").Scan(&n); err != nil || n != 0 {
-		t.Fatalf("a failed migration was recorded: %d %v", n, err)
-	}
-	// Bad migration files are refused before anything runs.
-	for _, body := range []string{`{"version": 3, "steps": [{"op": "nosuch"}]}`, `{"steps": []}`, `{"version": 3, "extra": 1, "steps": []}`} {
-		if err := d.Install(ctx, "shop", manifestOf(v2), opts(Migration{File: "x.json", Body: []byte(body)})); !errors.Is(err, api.ErrInvalid) {
-			t.Errorf("%s: %v", body, err)
+	for _, s := range []Step{{Op: "nosuch", Collection: "goods"}, {Op: "renameField", Collection: "goods", From: "nosuch", To: "x"},
+		{Op: "dropField", Collection: "nosuch", Field: "n"}} {
+		if err := d.Alter(ctx, "shop", s); !errors.Is(err, api.ErrInvalid) {
+			t.Errorf("%+v: %v", s, err)
 		}
-	}
-
-	// A first install records the migrations without running them, but
-	// runs the transforms marked onInstall.
-	ran = nil
-	seed := Migration{File: "0001.json", Body: []byte(`{"version": 1, "onInstall": true, "steps": [{"op": "renameField", "collection": "x", "from": "a", "to": "b"}, {"op": "transform", "name": "seed"}]}`)}
-	if err := d.Install(ctx, "fresh", manifestOf(`[{"name": "x", "fields": [{"name": "b", "type": "text"}]}]`), opts(seed)); err != nil {
-		t.Fatal(err)
-	}
-	if fmt.Sprint(ran) != "[fresh/seed]" {
-		t.Fatalf("onInstall transforms %v", ran)
-	}
-	if err := d.Install(ctx, "fresh2", manifestOf(`[{"name": "x", "fields": []}]`), InstallOptions{Migrations: []Migration{seed}}); !errors.Is(err, api.ErrPrecondition) {
-		t.Fatalf("a transform with nothing to run it: %v", err)
 	}
 }
 
@@ -230,7 +199,7 @@ func TestConcurrentInstalls(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			p := fmt.Sprintf("p%d", i%3)
-			errs[i] = d.Install(ctx, p, manifestOf(`[{"name": "a", "fields": [{"name": "t", "type": "text"}]}]`), InstallOptions{})
+			errs[i] = d.Install(ctx, p, manifestOf(`[{"name": "a", "fields": [{"name": "t", "type": "text"}]}]`))
 		}()
 	}
 	wg.Wait()

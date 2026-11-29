@@ -15,12 +15,16 @@ import (
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
-const manifest = `{"id": "notes", "contributes": {"settings": [
-	{"key": "notes.fontSize", "title": "Font size", "type": "integer", "default": 14, "minimum": 8, "maximum": 40},
-	{"key": "notes.theme", "title": "Theme", "type": "enum", "enum": ["light", "dark"], "scopes": ["user"]},
-	{"key": "notes.apiToken", "title": "API token", "type": "secret", "scopes": ["global"]},
-	{"key": "notes.wrap", "title": "Wrap lines", "type": "boolean"}
-]}}`
+func f64(v float64) *float64 { return &v }
+
+func declared() []settings.Declaration {
+	return []settings.Declaration{
+		{Key: "notes.fontSize", Title: "Font size", Type: "integer", Default: int64(14), Minimum: f64(8), Maximum: f64(40)},
+		{Key: "notes.theme", Title: "Theme", Type: "enum", Enum: []string{"light", "dark"}, Scopes: []settings.Scope{"user"}},
+		{Key: "notes.apiToken", Title: "API token", Type: "secret", Scopes: []settings.Scope{"global"}},
+		{Key: "notes.wrap", Title: "Wrap lines", Type: "boolean"},
+	}
+}
 
 func open(t *testing.T) (*settings.Settings, *pgxpool.Pool, context.Context) {
 	t.Helper()
@@ -43,25 +47,22 @@ func open(t *testing.T) (*settings.Settings, *pgxpool.Pool, context.Context) {
 	return s, pool, ctx
 }
 
-func TestParse(t *testing.T) {
-	ds, err := settings.Parse("notes", []byte(manifest))
-	if err != nil || len(ds) != 4 {
-		t.Fatalf("%v %v", ds, err)
-	}
-	if ds[0].Default != int64(14) {
-		t.Fatalf("the default is %#v", ds[0].Default)
-	}
-	for _, bad := range []string{
-		`{"contributes": {"settings": [{"key": "other.x", "title": "X", "type": "string"}]}}`,
-		`{"contributes": {"settings": [{"key": "notes.x", "title": "X", "type": "colour"}]}}`,
-		`{"contributes": {"settings": [{"key": "notes.x", "title": "X", "type": "enum"}]}}`,
-		`{"contributes": {"settings": [{"key": "notes.x", "title": "X", "type": "integer", "default": "big"}]}}`,
-		`{"contributes": {"settings": [{"key": "notes.x", "title": "X", "type": "string", "scopes": ["planet"]}]}}`,
-		`{"contributes": {"settings": [{"key": "notes.x", "title": "X", "type": "string"}, {"key": "notes.x", "title": "X", "type": "string"}]}}`,
+func TestDeclareChecks(t *testing.T) {
+	s, _, ctx := open(t)
+	for _, bad := range []settings.Declaration{
+		{Key: "other.x", Title: "X", Type: "string"},
+		{Key: "notes.x", Title: "X", Type: "colour"},
+		{Key: "notes.x", Title: "X", Type: "enum"},
+		{Key: "notes.x", Title: "X", Type: "integer", Default: "big"},
+		{Key: "notes.x", Title: "X", Type: "string", Scopes: []settings.Scope{"planet"}},
 	} {
-		if _, err := settings.Parse("notes", []byte(bad)); !errors.Is(err, api.ErrInvalid) {
-			t.Errorf("%s: %v", bad, err)
+		if err := s.Declare(ctx, "notes", []settings.Declaration{bad}); !errors.Is(err, api.ErrInvalid) {
+			t.Errorf("%+v: %v", bad, err)
 		}
+	}
+	twice := []settings.Declaration{{Key: "notes.x", Title: "X", Type: "string"}, {Key: "notes.x", Title: "X", Type: "string"}}
+	if err := s.Declare(ctx, "notes", twice); !errors.Is(err, api.ErrInvalid) {
+		t.Errorf("twice: %v", err)
 	}
 }
 
@@ -70,7 +71,7 @@ func TestResolve(t *testing.T) {
 	if _, err := s.Get(ctx, "notes", "notes.fontSize", settings.Target{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("an undeclared namespace: %v", err)
 	}
-	if err := s.Declare(ctx, "notes", []byte(manifest)); err != nil {
+	if err := s.Declare(ctx, "notes", declared()); err != nil {
 		t.Fatal(err)
 	}
 	space := [16]byte{1}
@@ -173,7 +174,7 @@ func TestResolve(t *testing.T) {
 	if _, err := s.Get(ctx, "notes", "notes.fontSize", ada); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("after forgetting: %v", err)
 	}
-	if err := s.Declare(ctx, "notes", []byte(manifest)); err != nil {
+	if err := s.Declare(ctx, "notes", declared()); err != nil {
 		t.Fatal(err)
 	}
 	if r := get(ada); r.Value != int64(15) {

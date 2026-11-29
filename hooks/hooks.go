@@ -1,6 +1,6 @@
-// Package hooks serves the webhooks plugins declare, under
-// contributes.webhooks: POST /hooks/<plugin>/<name> on a listener of its
-// own, off unless an address is given. It is the one port Rookery opens
+// Package hooks serves the webhooks plugins declare in their definitions:
+// POST /hooks/<plugin>/<name> on a listener of its own, off unless an
+// address is given. It is the one port Rookery opens
 // to anyone, so bodies are bounded, every read and write has a timeout,
 // and answers say no more than the status needs.
 //

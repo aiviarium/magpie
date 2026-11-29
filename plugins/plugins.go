@@ -34,10 +34,11 @@ type Installing struct {
 	Manifest   *plugindef.Manifest
 	Definition *plugindef.Definition
 	Dir        string
-	Migrations []Migration
-	// Transform runs a migration's transform step (migrations/<step>.ts)
-	// in the extension host.
-	Transform func(ctx context.Context, migration, step string) error
+	// From is the version installed before, "" on a first install.
+	From string
+	// MigrateData runs plugin.ts's migrateData in the extension host; it
+	// is nil unless this is an upgrade and the definition exports it.
+	MigrateData func(ctx context.Context) error
 }
 
 // Part is a piece of the platform a plugin installs into: its data
@@ -151,10 +152,6 @@ func (m *Manager) InstallDir(ctx context.Context, dir, source, commit string) (R
 // client half, and its record with the definition it was accepted with.
 func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	man, dir := in.Manifest, in.Dir
-	migrations, err := ReadMigrations(dir)
-	if err != nil {
-		return Record{}, err
-	}
 	if man.Entry.Client != "" {
 		mod, err := m.buildClient(ctx, man, dir)
 		if err != nil {
@@ -164,10 +161,16 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 		m.modules[man.ID] = mod
 		m.mu.Unlock()
 	}
-	inst := Installing{Plugin: man.ID, Manifest: man, Definition: in.Definition, Dir: dir, Migrations: migrations,
-		Transform: func(ctx context.Context, migration, step string) error {
-			return m.transform(ctx, man.ID, dir, migration, step)
-		}}
+	inst := Installing{Plugin: man.ID, Manifest: man, Definition: in.Definition, Dir: dir}
+	old, oldErr := m.o.Store.Get(ctx, man.ID)
+	if oldErr == nil {
+		inst.From = old.Version
+	}
+	if in.Definition.MigratesData && inst.From != "" && inst.From != man.Version {
+		inst.MigrateData = func(ctx context.Context) error {
+			return m.migrateData(ctx, man, dir, inst.From)
+		}
+	}
 	for _, p := range m.o.Parts {
 		if err := p.Install(ctx, inst); err != nil {
 			return Record{}, fmt.Errorf("plugin %s: %w", man.ID, err)
@@ -175,7 +178,7 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	}
 	rec := Record{ID: man.ID, Dir: dir, Source: in.Source, Commit: in.Commit, Version: man.Version, Manifest: man.Raw,
 		Definition: in.Definition.Encoded, Enabled: true}
-	if old, err := m.o.Store.Get(ctx, man.ID); err == nil {
+	if oldErr == nil {
 		rec.Enabled = old.Enabled
 	}
 	if err := m.o.Store.Put(ctx, rec); err != nil {
@@ -267,6 +270,16 @@ func (m *Manager) Active() []string {
 	return out
 }
 
+// permissions are those a running plugin's manifest asks for.
+func (m *Manager) permissions(id string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.active[id]; r != nil {
+		return r.manifest.Permissions
+	}
+	return nil
+}
+
 // FacetsOf is the facets a running plugin's host half publishes.
 func (m *Manager) FacetsOf(id string) []string {
 	m.mu.Lock()
@@ -356,7 +369,7 @@ func (m *Manager) activate(ctx context.Context, s *session.Session, rec Record) 
 	}
 	r := &running{rec: rec, manifest: man}
 	if man.Entry.Server != "" {
-		token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: rec.ID})
+		token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: rec.ID, Permissions: man.Permissions})
 		facets, err := m.callActivate(ctx, s, rec, token)
 		if err != nil {
 			revoke()
@@ -476,8 +489,9 @@ func (m *Manager) Exited(plugin, message string) {
 	})
 }
 
-// transform runs a migration's transform step in the extension host.
-func (m *Manager) transform(ctx context.Context, plugin, dir, migration, step string) error {
+// migrateData runs plugin.ts's migrateData in the extension host, with
+// a token that may alter the plugin's collections (ExtHost.alter).
+func (m *Manager) migrateData(ctx context.Context, man *plugindef.Manifest, dir, from string) error {
 	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	s, err := m.o.Host.Session(wctx)
 	cancel()
@@ -488,24 +502,29 @@ func (m *Manager) transform(ctx context.Context, plugin, dir, migration, step st
 	if err != nil {
 		return err
 	}
-	meth, err := node.MethodByName(f, "transform")
+	meth, err := node.MethodByName(f, "migrateData")
 	if err != nil {
 		return err
 	}
-	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin})
+	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: man.ID, Permissions: man.Permissions, Migrating: true})
 	defer revoke()
 	t := sval.New(f)
-	in, err := t.Struct("Transform", map[string]any{"plugin": plugin, "dir": dir, "name": step, "migration": migration, "token": token})
+	in, err := t.Struct("MigrateData", map[string]any{"plugin": man.ID, "dir": dir, "entry": man.Entry.Definition, "from": from, "token": token})
 	if err != nil {
 		return err
 	}
-	_, err = s.Unary(ctx, f.ID, meth.ID, in, nil)
-	return err
+	mctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if _, err = s.Unary(mctx, f.ID, meth.ID, in, nil); err != nil {
+		return fmt.Errorf("migrateData from %s: %w", from, err)
+	}
+	return nil
 }
 
 // Handle registers a job kind a plugin's server half runs
 // (ExtHost.handle): from now until the plugin stops, the platform's jobs
-// of the kind run in its host half.
+// of the kind run in its host half. ExtHost.handle checks the permission
+// jobs.
 func (m *Manager) Handle(plugin string, k exthost.JobKind) error {
 	if m.o.Platform == nil {
 		return fmt.Errorf("no platform to run jobs on: %w", api.ErrPrecondition)
@@ -606,7 +625,7 @@ func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (ap
 		return nil, err
 	}
 	j := run.Job()
-	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin, Job: run})
+	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin, Permissions: m.permissions(plugin), Job: run})
 	defer revoke()
 	t := sval.New(f)
 	fields := map[string]any{"plugin": plugin, "kind": j.Kind, "id": value.UUID(j.ID), "attempt": uint64(max(j.Attempt, 1)),

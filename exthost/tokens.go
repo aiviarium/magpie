@@ -3,22 +3,31 @@ package exthost
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"slices"
 	"sync"
 
 	"github.com/aiviarium/rookery/platform/api"
 )
 
-// Grant is what a token stands for: the plugin, the person it serves
-// ("" for none), and, for a job's attempt, the run its progress and log
-// go to.
+// Grant is what a token stands for: the plugin and the permissions its
+// manifest asks for, the person it serves ("" for none), for a job's
+// attempt the run its progress and log go to, and whether it is an
+// upgrade's migrateData, which may alter the plugin's collections.
 type Grant struct {
-	Plugin    string
-	Principal string
-	Job       api.JobRun
+	Plugin      string
+	Permissions []string
+	Principal   string
+	Job         api.JobRun
+	Migrating   bool
 }
 
 // Actor is the grant as the actor of the platform's facets.
-func (g Grant) Actor() api.Actor { return api.Actor{Plugin: g.Plugin, Principal: g.Principal} }
+func (g Grant) Actor() api.Actor {
+	return api.Actor{Plugin: g.Plugin, Principal: g.Principal, Permissions: g.Permissions}
+}
+
+// Allows reports whether the plugin's manifest asks for a permission.
+func (g Grant) Allows(p string) bool { return slices.Contains(g.Permissions, p) }
 
 // Tokens are the tokens Rookery gives the extension host: one per active
 // plugin, and one per call it relays to a plugin or job it runs. A token
