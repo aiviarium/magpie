@@ -3,7 +3,7 @@
 // are compacted into, its saved versions), the permissions, and the link
 // to the live replica.
 //
-// The live replica is Yjs in the extension host (plan section 5, spike 7),
+// The live replica is Yjs in the extension host (plan section 5),
 // as the built-in host half in host/src/documents. It loads a document
 // from rookery.doctable, which Go serves it on the extension host's pipe
 // session (TableFacet), and writes every update back through it. Go asks
@@ -17,7 +17,7 @@
 // deletes it.
 //
 // When is an edit saved? A live client's update is sent to the others
-// first and written behind them, in order (spike 7, finding 5): a crash of
+// first and written behind them, in order: a crash of
 // the extension host loses only what no client still holds, since every
 // client's next sync step 2 brings it back. A server-side edit (Edit,
 // Restore) answers only once its update is written.
@@ -47,15 +47,6 @@ const Scheme = "document"
 
 // URI is a document's resource and entity URI.
 func URI(id [16]byte) string { return Scheme + "://" + ids.Hex(id) }
-
-// ParseURI reads a document's URI.
-func ParseURI(uri string) ([16]byte, bool) {
-	rest, ok := strings.CutPrefix(uri, Scheme+"://")
-	if !ok {
-		return [16]byte{}, false
-	}
-	return ids.Parse(rest)
-}
 
 // Link reaches the extension host's current session; exthost.Link
 // implements it.
@@ -160,9 +151,6 @@ func checkURI(what, uri string) error {
 	}
 	return nil
 }
-
-// SpaceURI is a space's resource.
-func SpaceURI(id [16]byte) string { return "space://" + ids.Hex(id) }
 
 // Create makes a document, owned by n.CreatedBy and inheriting the
 // parent's grants. The caller has checked the creator may.
