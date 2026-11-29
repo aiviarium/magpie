@@ -336,7 +336,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 			found = found || n.Name == s.Name
 		}
 		if !found {
-			diffs = append(diffs, Difference{s.Name, "", "was removed; drop it with a dropField step in migrateData"})
+			diffs = append(diffs, Difference{s.Name, "", "was removed; drop it with a dropCollection step in migrateData"})
 		}
 	}
 	type step struct {
