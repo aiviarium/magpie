@@ -40,6 +40,9 @@ type Platform interface {
 	// Changes is told of every change to the desired state of the hub's
 	// document: hosts, hub links and grants, by this process or another.
 	Changes() Changes
+	// Facilities are jobs, leases, topics, events, notifications,
+	// storage, access grants, the audit log and people.
+	Facilities
 	Close()
 }
 
@@ -120,6 +123,10 @@ type Hosts interface {
 	// Create adds a host. A zero ID or CreatedAt is filled in.
 	Create(ctx context.Context, h Host) (Host, error)
 	Remove(ctx context.Context, id [16]byte) error
+	// Seen records when hosts were last connected. A time only moves a
+	// host's LastSeenAt forward; unknown hosts are skipped. It returns
+	// how many hosts changed.
+	Seen(ctx context.Context, seen map[[16]byte]time.Time) (int, error)
 }
 
 // Secrets are values sealed at rest under a key Rookery holds outside the

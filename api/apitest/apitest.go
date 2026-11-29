@@ -116,6 +116,25 @@ func hosts(t *testing.T, p api.Platform) {
 	if got.ID != made[4].ID {
 		t.Fatalf("by name: %+v", got)
 	}
+	if got.LastSeenAt != nil {
+		t.Fatalf("a new host was seen: %v", got.LastSeenAt)
+	}
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	n, err := h.Seen(c, map[[16]byte]time.Time{made[0].ID: at, made[1].ID: at.Add(-time.Hour), {1}: at})
+	must(t, err)
+	if n != 2 {
+		t.Fatalf("seen changed %d hosts, want 2", n)
+	}
+	n, err = h.Seen(c, map[[16]byte]time.Time{made[0].ID: at.Add(-time.Minute), made[1].ID: at})
+	must(t, err)
+	if n != 1 {
+		t.Fatalf("an earlier time moved a host back: %d changed", n)
+	}
+	got, err = h.Get(c, made[0].ID)
+	must(t, err)
+	if got.LastSeenAt == nil || !got.LastSeenAt.Equal(at) {
+		t.Fatalf("last seen %v, want %v", got.LastSeenAt, at)
+	}
 	must(t, h.Remove(c, made[4].ID))
 	if _, err := h.Get(c, made[4].ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("a removed host: %v", err)

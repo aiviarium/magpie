@@ -131,6 +131,31 @@ func (x hosts) Remove(ctx context.Context, id [16]byte) error {
 	return err
 }
 
+func (x hosts) Seen(ctx context.Context, seen map[[16]byte]time.Time) (int, error) {
+	if len(seen) == 0 {
+		return 0, nil
+	}
+	idl := make([][16]byte, 0, len(seen))
+	ats := make([]time.Time, 0, len(seen))
+	for id, at := range seen {
+		idl = append(idl, id)
+		ats = append(ats, at)
+	}
+	// Look first: the hosts trigger tells the hub controller of every
+	// statement, so a time that changes nothing writes nothing.
+	var due bool
+	if err := x.s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rookery.hosts h JOIN unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
+		ON h.id = t.id WHERE h.last_seen_at IS NULL OR h.last_seen_at < t.at)`, idl, ats).Scan(&due); err != nil || !due {
+		return 0, err
+	}
+	t, err := x.s.pool.Exec(ctx, `UPDATE rookery.hosts h SET last_seen_at = t.at FROM unnest($1::uuid[], $2::timestamptz[]) AS t(id, at)
+		WHERE h.id = t.id AND (h.last_seen_at IS NULL OR h.last_seen_at < t.at)`, idl, ats)
+	if err != nil {
+		return 0, err
+	}
+	return int(t.RowsAffected()), nil
+}
+
 // NewUUIDv7 returns a UUIDv7 (RFC 9562): the time in milliseconds, then
 // random bits.
 func NewUUIDv7() [16]byte {
