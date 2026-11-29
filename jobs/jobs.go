@@ -27,6 +27,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/internal/codes"
+	"github.com/aiviarium/rookery/platform/internal/names"
 )
 
 // Queue is what a store keeps for jobs. Every method that names a fence
@@ -120,7 +121,7 @@ func CheckKind(kind string) error {
 			return fmt.Errorf("job kind %q has an empty part: %w", kind, api.ErrInvalid)
 		}
 		for _, r := range part {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r >= 'A' && r <= 'Z') {
+			if !names.Rune(r, "-_ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 				return fmt.Errorf("job kind %q: use letters, digits, -, _ and dots: %w", kind, api.ErrInvalid)
 			}
 		}
@@ -179,7 +180,7 @@ func CheckResource(r string) error {
 		return fmt.Errorf("%q is not a resource such as host://<id>: %w", r, api.ErrInvalid)
 	}
 	for _, c := range scheme {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+		if !names.Rune(c, "-.") {
 			return fmt.Errorf("%q is not a resource such as host://<id>: %w", r, api.ErrInvalid)
 		}
 	}

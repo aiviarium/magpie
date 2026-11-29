@@ -15,6 +15,7 @@ import (
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/rookery/platform/internal/names"
 	"github.com/aiviarium/rookery/platform/internal/signal"
 	"github.com/aiviarium/rookery/platform/jobs"
 )
@@ -691,9 +692,6 @@ func (x storage) List(ctx context.Context, l api.StorageList) ([]api.Entry, stri
 
 type access struct{ s *Store }
 
-// maxDepth bounds how far grants are inherited.
-const maxDepth = 16
-
 func checkPrincipal(p string) error {
 	if p == "*" {
 		return nil
@@ -779,7 +777,7 @@ func (x access) principals(ctx context.Context, principal string) (ps []string, 
 	if principal == api.System.Principal {
 		return nil, true, nil
 	}
-	ps, err = users{x.s}.PrincipalsOf(ctx, principal)
+	ps, err = users(x).PrincipalsOf(ctx, principal)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1205,20 +1203,8 @@ func (x users) Groups(ctx context.Context) ([]api.Group, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (api.Group, error) { return scanGroup(r) })
 }
 
-func checkGroupName(name string) error {
-	if name == "" || len(name) > 63 {
-		return fmt.Errorf("a group's name is 1 to 63 characters: %w", api.ErrInvalid)
-	}
-	for _, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return fmt.Errorf("group name %q: use lowercase letters, digits, - and _: %w", name, api.ErrInvalid)
-		}
-	}
-	return nil
-}
-
 func (x users) CreateGroup(ctx context.Context, name, description string) (api.Group, error) {
-	if err := checkGroupName(name); err != nil {
+	if err := names.Group(name); err != nil {
 		return api.Group{}, err
 	}
 	g, err := scanGroup(x.s.pool.QueryRow(ctx, `INSERT INTO rookery.groups AS g (id, name, description) VALUES ($1, $2, $3)

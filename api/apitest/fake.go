@@ -13,6 +13,7 @@ import (
 	"github.com/aiviarium/rookery/platform/events"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/rookery/platform/internal/names"
 	"github.com/aiviarium/rookery/platform/internal/signal"
 	"github.com/aiviarium/rookery/platform/jobs"
 )
@@ -1204,7 +1205,7 @@ func (x fakeAccess) level(principal, resource string) api.Level {
 	if principal == api.System.Principal {
 		return api.LevelManage
 	}
-	ps := fakeUsers{x.b}.principalsOf(principal)
+	ps := fakeUsers(x).principalsOf(principal)
 	if has(ps, "group:"+api.AdminsGroup) {
 		return api.LevelManage
 	}
@@ -1601,17 +1602,7 @@ func (x fakeUsers) Groups(_ context.Context) ([]api.Group, error) {
 
 // CheckGroupName checks a group's name: lowercase letters, digits, - and
 // _, up to 63.
-func CheckGroupName(name string) error {
-	if name == "" || len(name) > 63 {
-		return fmt.Errorf("a group's name is 1 to 63 characters: %w", api.ErrInvalid)
-	}
-	for _, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return fmt.Errorf("group name %q: use lowercase letters, digits, - and _: %w", name, api.ErrInvalid)
-		}
-	}
-	return nil
-}
+func CheckGroupName(name string) error { return names.Group(name) }
 
 func (x fakeUsers) CreateGroup(_ context.Context, name, description string) (api.Group, error) {
 	if err := CheckGroupName(name); err != nil {
