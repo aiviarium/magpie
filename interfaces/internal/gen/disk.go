@@ -8,7 +8,8 @@ import (
 	"sort"
 )
 
-// Read returns the files in Dirs under root, by path relative to root.
+// Read returns the files in Dirs under root and the TypeScript files, by
+// path relative to root.
 func Read(root string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, dir := range Dirs {
@@ -36,6 +37,16 @@ func Read(root string) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	for _, p := range []string{SDKFile, ConsoleFile} {
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[p] = b
 	}
 	return out, nil
 }
