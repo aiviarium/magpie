@@ -109,6 +109,17 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 				mgr.Exited(plugin, message)
 			}
 		},
+		OnHandle: func(plugin string, k exthost.JobKind) error {
+			if mgr == nil {
+				return errors.New("the plugins are starting")
+			}
+			return mgr.Handle(plugin, k)
+		},
+		OnUnhandle: func(plugin, kind string) {
+			if mgr != nil {
+				mgr.Unhandle(plugin, kind)
+			}
+		},
 		Log: o.Log.With("part", "exthost"),
 	})
 	if o.SealKey != nil {

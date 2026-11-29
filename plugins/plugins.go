@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,12 +14,17 @@ import (
 	"time"
 
 	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
+	"github.com/aiviarium/sparrow/go/value"
 
+	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/internal/sval"
+	"github.com/aiviarium/rookery/platform/jobs"
 )
 
 // Installing is a plugin a part installs into.
@@ -74,9 +78,9 @@ type Manager struct {
 	mu       sync.Mutex
 	active   map[string]*running // by plugin id
 	facets   map[string]*published
-	modules  map[string]*Module // signed client halves, by plugin id
-	handled  map[string]bool    // job kinds registered with api.Jobs
-	session  *session.Session   // the host session the plugins were activated on
+	modules  map[string]*Module         // signed client halves, by plugin id
+	kinds    map[string]map[string]bool // the job kinds each plugin handles, by plugin id
+	session  *session.Session           // the host session the plugins were activated on
 	changed  chan struct{}
 	restarts map[string]int
 
@@ -101,7 +105,7 @@ func New(o Options) *Manager {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Manager{o: o, log: o.Log, active: map[string]*running{}, facets: map[string]*published{},
-		modules: map[string]*Module{}, handled: map[string]bool{}, changed: make(chan struct{}), restarts: map[string]int{}}
+		modules: map[string]*Module{}, kinds: map[string]map[string]bool{}, changed: make(chan struct{}), restarts: map[string]int{}}
 }
 
 // Changed is closed when the facets or ref.web change.
@@ -162,7 +166,6 @@ func (m *Manager) InstallAt(ctx context.Context, dir, source, commit string) (Re
 	if err := m.o.Store.Put(ctx, rec); err != nil {
 		return Record{}, err
 	}
-	m.handleJobs(man)
 	// Run activates every enabled plugin on a new host session; once it
 	// took this one, a plugin installed now starts here.
 	if s := m.o.Host.Current(); s != nil && rec.Enabled && m.onSession(s) {
@@ -180,6 +183,17 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	}
 	if s := m.o.Host.Current(); s != nil {
 		m.deactivate(ctx, s, id)
+	}
+	m.unhandleAll(id)
+	if m.o.Platform != nil {
+		n, err := m.o.Platform.Jobs().FailQueued(ctx, id+".", api.Failure{Code: uint64(status.FailedPrecondition),
+			Message: "plugin " + id + " was uninstalled", Reason: "plugin.uninstalled"})
+		if err != nil {
+			return fmt.Errorf("plugin %s: its waiting jobs: %w", id, err)
+		}
+		if n > 0 {
+			m.log.Info("failed the waiting jobs of an uninstalled plugin", "plugin", id, "jobs", n)
+		}
 	}
 	for i := len(m.o.Parts) - 1; i >= 0; i-- {
 		if err := m.o.Parts[i].Uninstall(ctx, id, purge); err != nil {
@@ -262,7 +276,6 @@ func (m *Manager) Run(ctx context.Context) error {
 			m.log.Warn("an installed plugin's manifest no longer reads", "plugin", r.ID, "err", err)
 			continue
 		}
-		m.handleJobs(man)
 		if man.Client != "" {
 			if mod, err := m.buildClient(ctx, man, r.Dir); err == nil {
 				m.mu.Lock()
@@ -277,14 +290,25 @@ func (m *Manager) Run(ctx context.Context) error {
 		changed := m.o.Host.Changed()
 		s := m.o.Host.Current()
 		m.mu.Lock()
-		fresh := s != nil && s != m.session
-		if fresh {
+		other := s != m.session
+		var stale []string
+		if other {
 			m.session = s
 			m.active = map[string]*running{}
+			for p := range m.kinds {
+				stale = append(stale, p)
+			}
 		}
 		m.mu.Unlock()
-		if fresh {
-			m.activateAll(ctx, s)
+		if other {
+			// The plugins of the session that ended run nothing now; their
+			// jobs wait until they register their kinds again.
+			for _, p := range stale {
+				m.unhandleAll(p)
+			}
+			if s != nil {
+				m.activateAll(ctx, s)
+			}
 		}
 		m.refresh(s)
 		select {
@@ -321,6 +345,7 @@ func (m *Manager) activate(ctx context.Context, s *session.Session, rec Record) 
 		facets, err := m.callActivate(ctx, s, rec, token)
 		if err != nil {
 			revoke()
+			m.unhandleAll(rec.ID)
 			m.fail(ctx, rec.ID, err)
 			return
 		}
@@ -343,9 +368,9 @@ func (m *Manager) fail(ctx context.Context, id string, err error) {
 }
 
 func (m *Manager) callActivate(ctx context.Context, s *session.Session, rec Record, token string) ([]string, error) {
-	f := s.PeerFacet(exthost.ExtFacet)
-	if f == nil {
-		return nil, session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	f, err := extFacet(s)
+	if err != nil {
+		return nil, err
 	}
 	meth, err := node.MethodByName(f, "activate")
 	if err != nil {
@@ -399,6 +424,7 @@ func (m *Manager) deactivate(ctx context.Context, s *session.Session, id string)
 		r.revoke()
 	}
 	m.o.Host.Tokens().RevokePlugin(id)
+	m.unhandleAll(id)
 	m.refresh(s)
 }
 
@@ -412,6 +438,7 @@ func (m *Manager) Exited(plugin, message string) {
 	n := m.restarts[plugin]
 	s := m.session
 	m.mu.Unlock()
+	m.unhandleAll(plugin)
 	m.signal()
 	if r == nil || s == nil {
 		return
@@ -442,9 +469,9 @@ func (m *Manager) transform(ctx context.Context, plugin, dir, migration, step st
 	if err != nil {
 		return err
 	}
-	f := s.PeerFacet(exthost.ExtFacet)
-	if f == nil {
-		return session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	f, err := extFacet(s)
+	if err != nil {
+		return err
 	}
 	meth, err := node.MethodByName(f, "transform")
 	if err != nil {
@@ -461,35 +488,84 @@ func (m *Manager) transform(ctx context.Context, plugin, dir, migration, step st
 	return err
 }
 
-// handleJobs registers the host jobs of a plugin with the platform's
-// jobs, once per kind.
-func (m *Manager) handleJobs(man *Manifest) {
+// Handle registers a job kind a plugin's server half runs
+// (ExtHost.handle): from now until the plugin stops, the platform's jobs
+// of the kind run in its host half.
+func (m *Manager) Handle(plugin string, k exthost.JobKind) error {
+	if m.o.Platform == nil {
+		return fmt.Errorf("no platform to run jobs on: %w", api.ErrPrecondition)
+	}
+	if err := jobs.CheckKind(k.Kind); err != nil {
+		return err
+	}
+	maxAttempts := k.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 3
+	}
+	timeout := k.Timeout
+	if timeout <= 0 {
+		timeout = time.Hour
+	}
+	m.mu.Lock()
+	if m.kinds[plugin] == nil {
+		m.kinds[plugin] = map[string]bool{}
+	}
+	m.kinds[plugin][k.Kind] = true
+	m.mu.Unlock()
+	m.o.Platform.Jobs().Handle(k.Kind, api.JobHandlerFunc(func(ctx context.Context, run api.JobRun) (api.Value, error) {
+		ctx, cancel := context.WithTimeout(ctx, min(timeout, 24*time.Hour))
+		defer cancel()
+		return m.runJob(ctx, plugin, run)
+	}), api.HandlerOptions{MaxAttempts: maxAttempts})
+	return nil
+}
+
+// Unhandle stops running a job kind of a plugin. Its queued jobs wait.
+func (m *Manager) Unhandle(plugin, kind string) {
+	m.mu.Lock()
+	known := m.kinds[plugin][kind]
+	delete(m.kinds[plugin], kind)
+	m.mu.Unlock()
+	if known && m.o.Platform != nil {
+		m.o.Platform.Jobs().Unhandle(kind)
+	}
+}
+
+// unhandleAll stops running every job kind of a plugin.
+func (m *Manager) unhandleAll(plugin string) {
+	m.mu.Lock()
+	ks := m.kinds[plugin]
+	delete(m.kinds, plugin)
+	m.mu.Unlock()
 	if m.o.Platform == nil {
 		return
 	}
-	for _, j := range man.HostJobs() {
-		m.mu.Lock()
-		done := m.handled[j.ID]
-		m.handled[j.ID] = true
-		m.mu.Unlock()
-		if done {
-			continue
-		}
-		plugin, kind := man.ID, j.ID
-		maxAttempts := j.MaxAttempts
-		if maxAttempts <= 0 {
-			maxAttempts = 3
-		}
-		timeout := time.Duration(j.TimeoutSecs) * time.Second
-		if timeout <= 0 {
-			timeout = time.Hour
-		}
-		m.o.Platform.Jobs().Handle(kind, api.JobHandlerFunc(func(ctx context.Context, run api.JobRun) (api.Value, error) {
-			ctx, cancel := context.WithTimeout(ctx, min(timeout, 24*time.Hour))
-			defer cancel()
-			return m.runJob(ctx, plugin, run)
-		}), api.HandlerOptions{MaxAttempts: maxAttempts})
+	for k := range ks {
+		m.o.Platform.Jobs().Unhandle(k)
 	}
+}
+
+// HandledKinds are the job kinds a plugin handles now, sorted.
+func (m *Manager) HandledKinds(plugin string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.kinds[plugin]))
+	for k := range m.kinds[plugin] {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func extFacet(s *session.Session) (*schema.Facet, error) {
+	f := s.PeerFacet(exthost.ExtFacet)
+	if f == nil {
+		return nil, session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	}
+	if err := conform.Implements(f, interfaces.Ext); err != nil {
+		return nil, session.Errorf(status.Unavailable, "the extension host's %s: %v", exthost.ExtFacet, err)
+	}
+	return f, nil
 }
 
 // runJob runs one attempt of a plugin's job in its host half.
@@ -506,9 +582,9 @@ func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (ap
 	if err != nil {
 		return nil, err
 	}
-	f := s.PeerFacet(exthost.ExtFacet)
-	if f == nil {
-		return nil, session.Errorf(status.Unavailable, "the extension host publishes no %s", exthost.ExtFacet)
+	f, err := extFacet(s)
+	if err != nil {
+		return nil, err
 	}
 	meth, err := node.MethodByName(f, "job")
 	if err != nil {
@@ -518,8 +594,8 @@ func (m *Manager) runJob(ctx context.Context, plugin string, run api.JobRun) (ap
 	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: plugin, Job: run})
 	defer revoke()
 	t := sval.New(f)
-	fields := map[string]any{"plugin": plugin, "kind": j.Kind, "id": uuidString(j.ID), "attempt": uint64(max(j.Attempt, 1)),
-		"maxAttempts": uint64(max(j.MaxAttempts, 1)), "params": exthost.ValueOut(t, j.Params), "token": token}
+	fields := map[string]any{"plugin": plugin, "kind": j.Kind, "id": value.UUID(j.ID), "attempt": uint64(max(j.Attempt, 1)),
+		"maxAttempts": uint64(max(j.MaxAttempts, 1)), "params": exthost.ValuesOut(t, j.Params), "token": token}
 	if j.Subject != "" {
 		fields["subject"] = j.Subject
 	}
@@ -541,11 +617,6 @@ func jobFailure(err error) error {
 		return api.Fail(uint64(se.Code), "", se.Message)
 	}
 	return err
-}
-
-func uuidString(id [16]byte) string {
-	h := hex.EncodeToString(id[:])
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 // EnqueueWebhook enqueues the job a plugin's webhook names, with the

@@ -1,9 +1,10 @@
 // Package plugins installs and runs plugins: it reads a plugin's folder
 // (plugin.json), installs its data, SQL, settings and connection types
 // through the parts that own them, activates its host half in the
-// extension host, publishes the host half's facets on node rookery as
-// rookery.p.<plugin>, runs its jobs, and signs its client half as a web
-// module the hub serves (Web Profile 9.4, 9.5).
+// extension host, publishes the facets the host half builds on node
+// rookery as rookery.p.<plugin>[.<name>], runs the job kinds it registers,
+// and signs its client half as a web module the hub serves (Web Profile
+// 9.4, 9.5).
 package plugins
 
 import (
@@ -28,33 +29,19 @@ type Manifest struct {
 	APIVersion  string `json:"apiVersion"`
 	Description string `json:"description"`
 	// Host and Client are the halves' entries, relative to the folder.
-	Host   string `json:"host"`
-	Client string `json:"client"`
-	// Provides.Services are services the host half implements, each
-	// published as rookery.p.<plugin>.<service>.
-	Provides struct {
-		Services []string `json:"services"`
-	} `json:"provides"`
+	Host        string `json:"host"`
+	Client      string `json:"client"`
 	Contributes struct {
-		Jobs     []JobDecl     `json:"jobs"`
 		Webhooks []WebhookDecl `json:"webhooks"`
 	} `json:"contributes"`
 
 	Raw []byte `json:"-"`
 }
 
-// JobDecl is a job of contributes.jobs. Its id is its kind.
-type JobDecl struct {
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	TimeoutSecs int             `json:"timeoutSecs"`
-	MaxAttempts int             `json:"maxAttempts"`
-	Worker      json.RawMessage `json:"worker"` // set: a service of the plugin pulls it, not the host half
-	Client      bool            `json:"client"`
-}
-
 // WebhookDecl is a webhook of contributes.webhooks: each delivery
-// enqueues Job.
+// enqueues a job of kind Job, which is the plugin's own (<plugin>.<name>,
+// or <name> for short). The plugin's server half registers the kinds it
+// runs (ExtHost.handle); until it does, the jobs wait.
 type WebhookDecl struct {
 	ID  string `json:"id"`
 	Job string `json:"job"`
@@ -92,24 +79,9 @@ func ParseManifest(b []byte) (*Manifest, error) {
 			return nil, fmt.Errorf("plugin %s: entry %q is outside its folder: %w", m.ID, e, api.ErrInvalid)
 		}
 	}
-	seen := map[string]bool{}
-	for _, j := range m.Contributes.Jobs {
-		if !strings.HasPrefix(j.ID, m.ID+".") || len(j.ID) == len(m.ID)+1 {
-			return nil, fmt.Errorf("plugin %s: job %q must be named %s.<name>: %w", m.ID, j.ID, m.ID, api.ErrInvalid)
-		}
-		if seen[j.ID] {
-			return nil, fmt.Errorf("plugin %s: job %s is declared twice: %w", m.ID, j.ID, api.ErrInvalid)
-		}
-		seen[j.ID] = true
-	}
 	for _, w := range m.Contributes.Webhooks {
-		if !seen[w.Job] {
-			return nil, fmt.Errorf("plugin %s: webhook %s enqueues %q, which is not one of its jobs: %w", m.ID, w.ID, w.Job, api.ErrInvalid)
-		}
-	}
-	for _, s := range m.Provides.Services {
-		if !pluginID.MatchString(s) {
-			return nil, fmt.Errorf("plugin %s: service name %q: %w", m.ID, s, api.ErrInvalid)
+		if w.Job == "" || strings.Contains(w.Job, ".") && (!strings.HasPrefix(w.Job, m.ID+".") || len(w.Job) == len(m.ID)+1) {
+			return nil, fmt.Errorf("plugin %s: webhook %s enqueues %q, which is not a job kind of its own (%s.<name>): %w", m.ID, w.ID, w.Job, m.ID, api.ErrInvalid)
 		}
 	}
 	return m, nil
@@ -122,17 +94,6 @@ func ReadManifest(dir string) (*Manifest, error) {
 		return nil, fmt.Errorf("plugin folder %s: %w", dir, err)
 	}
 	return ParseManifest(b)
-}
-
-// HostJobs are the jobs the host half runs.
-func (m *Manifest) HostJobs() []JobDecl {
-	var out []JobDecl
-	for _, j := range m.Contributes.Jobs {
-		if len(j.Worker) == 0 || string(j.Worker) == "null" {
-			out = append(out, j)
-		}
-	}
-	return out
 }
 
 // Webhook finds a webhook by its name, the part of its id after the
