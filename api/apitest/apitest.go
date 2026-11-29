@@ -308,10 +308,28 @@ func changes(t *testing.T, open func() api.Platform) {
 		must(t, a.Grants().Put(c, api.Grant{Principal: "user:x", Facet: fmt.Sprintf("f%d", i), Level: "use"}))
 		select {
 		case <-ch:
-			return
+			goto live
 		case <-time.After(200 * time.Millisecond):
 		case <-deadline:
 			t.Fatal("no change notification within 10 s")
 		}
+	}
+live:
+	// A grant on a resource goes into the hub's document too (a host's
+	// grants are its node's policy), so it is a change.
+	for {
+		select {
+		case <-ch:
+			continue
+		case <-time.After(100 * time.Millisecond):
+		}
+		break
+	}
+	_, err := a.Access().Grant(c, api.ResourceGrant{Resource: "host://0123", Principal: "user:x", Level: api.LevelView})
+	must(t, err)
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a resource grant made no change notification within 5 s")
 	}
 }
