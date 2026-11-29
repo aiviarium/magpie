@@ -3,7 +3,7 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.0.0", "host.<id>, published by rookeryd on every managed host",
+	Host = define("rookery.host", "1.1.0", "host.<id>, published by rookeryd on every managed host",
 		"The host controller: status, actions, sessions as byte streams, files, units, logs, processes, secrets and registry logins, applying a bundle, the host's mesh configuration, its services, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
@@ -27,7 +27,7 @@ var (
 		"What provisioners made, such as hosts' machines: plan, create, change, destroy and power as jobs, actions, logs, and byte streams to their endpoints.",
 		resourcesDef)
 	// Mesh is the mesh's certificate authority.
-	Mesh = define("rookery.mesh", "1.0.0", "rookery.mesh on node rookery",
+	Mesh = define("rookery.mesh", "1.1.0", "rookery.mesh on node rookery",
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs and their rotation, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
