@@ -18,6 +18,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/events"
+	"github.com/aiviarium/rookery/platform/internal/signal"
+	"github.com/aiviarium/rookery/platform/jobs"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
@@ -31,7 +34,9 @@ type Options struct {
 	ConnectTimeout time.Duration
 	// LeaderPoll is how often a standby tries the leader lock (default 1 s).
 	LeaderPoll time.Duration
-	Logger     *slog.Logger
+	// Jobs tune the job runner.
+	Jobs   jobs.Options
+	Logger *slog.Logger
 }
 
 // Store is the platform on one Postgres database.
@@ -43,12 +48,21 @@ type Store struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// listening is closed once the listener first LISTENs.
+	listening chan struct{}
 
 	mu   sync.Mutex
 	subs map[chan struct{}]struct{}
+
+	sig  *signal.Broker
+	jobs *jobs.Jobs
+	bus  *events.Bus
 }
 
-var _ api.Platform = (*Store)(nil)
+var (
+	_ api.Platform   = (*Store)(nil)
+	_ api.Facilities = (*Store)(nil)
+)
 
 // Open connects, applies missing migrations and starts listening for
 // changes.
@@ -87,10 +101,22 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 		pool.Close()
 		return nil, err
 	}
-	s := &Store{o: o, pool: pool, log: log, subs: map[chan struct{}]struct{}{}}
+	s := &Store{o: o, pool: pool, log: log, subs: map[chan struct{}]struct{}{}, sig: signal.New(), listening: make(chan struct{})}
+	if o.Jobs.Log == nil {
+		o.Jobs.Log = log
+	}
+	s.jobs = jobs.New(queue{s}, o.Jobs)
+	s.bus = events.New(func() api.Access { return access{s} })
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.listen()
+	// Wait for the listener, so a change made right after Open is heard.
+	select {
+	case <-s.listening:
+	case <-cctx.Done():
+		s.Close()
+		return nil, fmt.Errorf("store: listening for changes: %w", cctx.Err())
+	}
 	return s, nil
 }
 
@@ -124,6 +150,11 @@ func (s *Store) Changes() api.Changes   { return s }
 func isUnique(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+func isForeignKey(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23503"
 }
 
 func isCheck(err error) bool {
@@ -357,9 +388,9 @@ func (s *Store) notify() {
 	}
 }
 
-// listen holds a connection that LISTENs for rookery_changes. After it
-// reconnects, subscribers are told once, since a change may have been
-// missed meanwhile.
+// listen holds a connection that LISTENs for rookery_changes and
+// rookery_signals. After it reconnects, subscribers are told once, since a
+// change may have been missed meanwhile.
 func (s *Store) listen() {
 	defer s.wg.Done()
 	backoff := 200 * time.Millisecond
@@ -389,21 +420,28 @@ func (s *Store) listenOnce(first *bool) error {
 		return err
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(s.ctx, "LISTEN rookery_changes"); err != nil {
+	if _, err := conn.Exec(s.ctx, "LISTEN rookery_changes; LISTEN rookery_signals"); err != nil {
 		conn.Conn().Close(context.Background())
 		return err
 	}
 	if !*first {
 		s.notify()
+		s.sig.NotifyAll()
+	} else {
+		close(s.listening)
 	}
 	*first = false
 	for {
-		_, err := conn.Conn().WaitForNotification(s.ctx)
+		n, err := conn.Conn().WaitForNotification(s.ctx)
 		if err != nil {
 			// The connection's state is unknown now: do not return it to
 			// the pool.
 			conn.Conn().Close(context.Background())
 			return err
+		}
+		if n.Channel == "rookery_signals" {
+			s.sig.Notify(n.Payload)
+			continue
 		}
 		s.notify()
 	}

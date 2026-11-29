@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/apitest"
+	"github.com/aiviarium/rookery/platform/jobs"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/store"
@@ -40,6 +41,23 @@ func TestConformance(t *testing.T) {
 	apitest.Run(t, func(t *testing.T) func() api.Platform {
 		url, key := pgtest.URL(t), newKey(t)
 		return func() api.Platform { return open(t, url, key) }
+	})
+}
+
+func TestFacilities(t *testing.T) {
+	apitest.RunFacilities(t, func(t *testing.T) func() api.Facilities {
+		url, key := pgtest.URL(t), newKey(t)
+		return func() api.Facilities {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			s, err := store.Open(ctx, store.Options{URL: url, Key: key, LeaderPoll: 50 * time.Millisecond,
+				Jobs: jobs.Options{Lease: 300 * time.Millisecond, Backoff: 20 * time.Millisecond}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			return s
+		}
 	})
 }
 
