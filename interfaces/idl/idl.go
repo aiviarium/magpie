@@ -75,11 +75,10 @@ func Named(id uint64) Ref { return schema.Named(id) }
 // Field is a struct field or a union variant. Tags are given in order of
 // declaration, from 0.
 type Field struct {
-	name    string
-	typ     Ref
-	flags   uint64
-	doc     string
-	tagSkip bool
+	name  string
+	typ   Ref
+	flags uint64
+	doc   string
 }
 
 // F is a required field.
