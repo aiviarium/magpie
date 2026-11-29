@@ -156,6 +156,7 @@ var pluginNeeds = map[string]string{
 	"rookery.schedules": "jobs",
 	"rookery.secrets":   "secrets:read",
 	"rookery.users":     "people:view",
+	"rookery.hosts":     "hosts:view",
 }
 
 // pluginFreeMethods are methods (facet/Service.method) every plugin may
@@ -167,6 +168,11 @@ var pluginFreeMethods = map[string]bool{"rookery.users/Users.me": true}
 // events, its audit entries).
 var pluginFree = map[string]bool{"rookery.settings": true, "rookery.connections": true, "rookery.topics": true,
 	"rookery.events": true, "rookery.notify": true, "rookery.audit": true}
+
+// PluginMay checks that a plugin's manifest asks for the permission a
+// method (Service.method) of a facet needs, for facets served outside this
+// package on the extension host's pipe.
+func PluginMay(a api.Actor, facet, method string) error { return pluginMay(a, facet, method) }
 
 // pluginMay checks that a plugin's manifest asks for the permission a
 // method (Service.method) of a facet needs.
