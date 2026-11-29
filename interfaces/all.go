@@ -3,13 +3,17 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.2.0", "host.<id>, published by rookeryd on every managed host",
+	Host = define("rookery.host", "1.3.0", "host.<id>, published by rookeryd on every managed host",
 		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
 	Provisioner = define("rookery.provisioner", "1.0.0", "Rookery's Incus and Docker provisioners, and external nodes ext.<id>",
 		"An engine adapter: describe, check, plan, create, destroy, change, power, status, endpoints, list, logs, exec, first contact through the engine, and actions. Every call carries the settings and secrets of the registered provisioner it is for, so one facet serves them all. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
 		provisionerDef)
+	// Feature is an applied plugin feature on a host.
+	Feature = define("rookery.feature", "1.0.0", "host.<id>.f.<plugin>.<feature>, published by rookeryd for each feature its last apply applied",
+		"An applied plugin feature: its state (the config it was applied with, its units, the plugin's version, the apply). The facet's other methods are the feature's actions, from the plugin's definition: each takes a struct and streams lines, or bytes for a terminal.",
+		featureDef)
 	// Hosts is the hosts Rookery keeps.
 	Hosts = define("rookery.hosts", "1.1.0", "rookery.hosts on node rookery",
 		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",

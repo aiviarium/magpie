@@ -149,39 +149,14 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 	}
 	seen := map[string]bool{}
 	for _, x := range sval.List(m, "features") {
-		fm, err := t.Fields("FeatureDefinition", x)
+		f, err := FeatureIn(t, x)
 		if err != nil {
 			return nil, err
-		}
-		f := Feature{ID: sval.String(fm, "id"), Label: sval.String(fm, "label"), Description: sval.String(fm, "description"),
-			Requires: strs(sval.List(fm, "requires")), Packages: strs(sval.List(fm, "packages")), Tasks: sval.String(fm, "tasks"),
-			Script: sval.String(fm, "script"), Units: strs(sval.List(fm, "units")), Guide: sval.String(fm, "guide")}
-		if !featureID.MatchString(f.ID) {
-			return nil, fmt.Errorf("the feature id %q is not lowercase letters, digits, - and _", f.ID)
 		}
 		if seen[f.ID] {
 			return nil, fmt.Errorf("two features are named %s", f.ID)
 		}
 		seen[f.ID] = true
-		for _, h := range sval.List(fm, "hostTypes") {
-			f.HostTypes = append(f.HostTypes, t.EnumName(h))
-		}
-		for _, o := range sval.List(fm, "offers") {
-			om, err := t.Fields("Offer", o)
-			if err != nil {
-				return nil, err
-			}
-			f.Offers = append(f.Offers, Offer{Type: sval.String(om, "type"), Label: sval.String(om, "label"), Description: sval.String(om, "description")})
-		}
-		b, _ := fm["facet"].([]byte)
-		fac, err := schema.DecodeFacet(b)
-		if err != nil {
-			return nil, fmt.Errorf("feature %s: its facet: %v", f.ID, err)
-		}
-		f.Facet = fac
-		if ConfigType(fac) == nil {
-			return nil, fmt.Errorf("feature %s: its facet has no struct Config", f.ID)
-		}
 		d.Features = append(d.Features, f)
 	}
 	for _, x := range sval.List(m, "collections") {
@@ -209,6 +184,70 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 				DeliveryHeader: sval.String(vm, "deliveryHeader"), ToleranceSecs: sval.Uint(vm, "toleranceSecs")}})
 	}
 	return d, nil
+}
+
+// FeatureIn reads a FeatureDefinition value of a facet that has
+// rookery.plugin@1's library types, such as rookery.host@1's, and checks it.
+func FeatureIn(t *sval.Types, v any) (Feature, error) {
+	fm, err := t.Fields("FeatureDefinition", v)
+	if err != nil {
+		return Feature{}, err
+	}
+	f := Feature{ID: sval.String(fm, "id"), Label: sval.String(fm, "label"), Description: sval.String(fm, "description"),
+		Requires: strs(sval.List(fm, "requires")), Packages: strs(sval.List(fm, "packages")), Tasks: sval.String(fm, "tasks"),
+		Script: sval.String(fm, "script"), Units: strs(sval.List(fm, "units")), Guide: sval.String(fm, "guide")}
+	if !featureID.MatchString(f.ID) {
+		return Feature{}, fmt.Errorf("the feature id %q is not lowercase letters, digits, - and _", f.ID)
+	}
+	for _, h := range sval.List(fm, "hostTypes") {
+		f.HostTypes = append(f.HostTypes, t.EnumName(h))
+	}
+	for _, o := range sval.List(fm, "offers") {
+		om, err := t.Fields("Offer", o)
+		if err != nil {
+			return Feature{}, err
+		}
+		f.Offers = append(f.Offers, Offer{Type: sval.String(om, "type"), Label: sval.String(om, "label"), Description: sval.String(om, "description")})
+	}
+	b, _ := fm["facet"].([]byte)
+	fac, err := schema.DecodeFacet(b)
+	if err != nil {
+		return Feature{}, fmt.Errorf("feature %s: its facet: %v", f.ID, err)
+	}
+	f.Facet = fac
+	if ConfigType(fac) == nil {
+		return Feature{}, fmt.Errorf("feature %s: its facet has no struct Config", f.ID)
+	}
+	return f, nil
+}
+
+// Value is the feature as a FeatureDefinition value of a facet that has
+// rookery.plugin@1's library types.
+func (f Feature) Value(t *sval.Types) (value.Struct, error) {
+	fb, err := f.Facet.Encode()
+	if err != nil {
+		return nil, fmt.Errorf("feature %s: %w", f.ID, err)
+	}
+	types := []any{}
+	for _, h := range f.HostTypes {
+		types = append(types, t.Enum("HostType."+h))
+	}
+	offers := []any{}
+	for _, o := range f.Offers {
+		om := map[string]any{"type": o.Type, "label": o.Label}
+		if o.Description != "" {
+			om["description"] = o.Description
+		}
+		offers = append(offers, t.MustStruct("Offer", om))
+	}
+	fm := map[string]any{"id": f.ID, "label": f.Label, "hostTypes": types, "requires": anys(f.Requires),
+		"packages": anys(f.Packages), "units": anys(f.Units), "offers": offers, "facet": fb}
+	for k, v := range map[string]string{"description": f.Description, "tasks": f.Tasks, "script": f.Script, "guide": f.Guide} {
+		if v != "" {
+			fm[k] = v
+		}
+	}
+	return t.Struct("FeatureDefinition", fm)
 }
 
 // Value is the definition as a value of rookery.plugin's (and
@@ -327,30 +366,7 @@ func (d *Definition) Encode() ([]byte, error) {
 	t, c := SandboxTypes()
 	features := []any{}
 	for _, f := range d.Features {
-		fb, err := f.Facet.Encode()
-		if err != nil {
-			return nil, fmt.Errorf("feature %s: %w", f.ID, err)
-		}
-		types := []any{}
-		for _, h := range f.HostTypes {
-			types = append(types, t.Enum("HostType."+h))
-		}
-		offers := []any{}
-		for _, o := range f.Offers {
-			om := map[string]any{"type": o.Type, "label": o.Label}
-			if o.Description != "" {
-				om["description"] = o.Description
-			}
-			offers = append(offers, t.MustStruct("Offer", om))
-		}
-		fm := map[string]any{"id": f.ID, "label": f.Label, "hostTypes": types, "requires": anys(f.Requires),
-			"packages": anys(f.Packages), "units": anys(f.Units), "offers": offers, "facet": fb}
-		for k, v := range map[string]string{"description": f.Description, "tasks": f.Tasks, "script": f.Script, "guide": f.Guide} {
-			if v != "" {
-				fm[k] = v
-			}
-		}
-		fs, err := t.Struct("FeatureDefinition", fm)
+		fs, err := f.Value(t)
 		if err != nil {
 			return nil, err
 		}
@@ -441,4 +457,24 @@ func DefinitionOf(v any) (*Definition, error) {
 		return nil, err
 	}
 	return DecodeDefinition(b)
+}
+
+// EncodeFeature encodes a feature as rookery.plugin's FeatureDefinition.
+func EncodeFeature(f Feature) ([]byte, error) {
+	t, c := SandboxTypes()
+	v, err := f.Value(t)
+	if err != nil {
+		return nil, err
+	}
+	return c.Encode(TypeOf(t, "FeatureDefinition"), v)
+}
+
+// DecodeFeature reads a feature EncodeFeature encoded.
+func DecodeFeature(b []byte) (Feature, error) {
+	t, c := SandboxTypes()
+	v, err := c.Decode(TypeOf(t, "FeatureDefinition"), b)
+	if err != nil {
+		return Feature{}, err
+	}
+	return FeatureIn(t, v)
 }
