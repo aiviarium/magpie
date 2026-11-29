@@ -92,21 +92,13 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 }
 
 func TestDataFacetsImplement(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	kb := make([]byte, 32)
-	_, _ = rand.Read(kb)
-	key, _ := seal.NewKey(kb)
-	st, err := store.Open(ctx, store.Options{URL: pgtest.URL(t), Key: key})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	// With rawsql, so the Sql service has its handlers too.
+	_, st, sq := newSqlentEnv(t)
 	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, err := facets.Build(facets.Deps{Platform: st, Data: d, Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
+	fs, err := facets.Build(facets.Deps{Platform: st, Data: d, SQL: sq, Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
 	if err != nil {
 		t.Fatal(err)
 	}
