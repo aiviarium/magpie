@@ -31,8 +31,6 @@ import (
 // does what needs Yjs.
 type documentsFacet struct{ base }
 
-func init() { register("rookery.documents", buildDocuments) }
-
 func buildDocuments(d Deps) (*node.Facet, error) {
 	if d.Documents == nil {
 		return nil, nil

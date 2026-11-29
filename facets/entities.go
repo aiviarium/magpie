@@ -21,8 +21,6 @@ import (
 // its own namespace's.
 type entitiesFacet struct{ base }
 
-func init() { register("rookery.entities", buildEntities) }
-
 func buildEntities(d Deps) (*node.Facet, error) {
 	if d.Entities == nil {
 		return nil, nil

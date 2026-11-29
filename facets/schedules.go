@@ -19,8 +19,6 @@ import (
 // kind in rookery's.
 type schedulesFacet struct{ base }
 
-func init() { register("rookery.schedules", buildSchedules) }
-
 func buildSchedules(d Deps) (*node.Facet, error) {
 	if d.Schedules == nil {
 		return nil, nil

@@ -27,8 +27,6 @@ import (
 // declares its type, as the person the call serves may reach it.
 type connectionsFacet struct{ base }
 
-func init() { register("rookery.connections", buildConnections) }
-
 func buildConnections(d Deps) (*node.Facet, error) {
 	if d.Connections == nil {
 		return nil, nil

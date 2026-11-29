@@ -19,8 +19,6 @@ import (
 // administrator.
 type spacesFacet struct{ base }
 
-func init() { register("rookery.spaces", buildSpaces) }
-
 func buildSpaces(d Deps) (*node.Facet, error) {
 	if d.Data == nil {
 		return nil, nil

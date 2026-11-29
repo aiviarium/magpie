@@ -21,8 +21,6 @@ import (
 // serves that person.
 type secretsFacet struct{ base }
 
-func init() { register("rookery.secrets", buildSecrets) }
-
 func buildSecrets(d Deps) (*node.Facet, error) {
 	if d.Secrets == nil {
 		return nil, nil

@@ -28,8 +28,6 @@ import (
 // A plugin's host half reads and writes its own namespace only.
 type settingsFacet struct{ base }
 
-func init() { register("rookery.settings", buildSettings) }
-
 func buildSettings(d Deps) (*node.Facet, error) {
 	if d.Settings == nil {
 		return nil, nil

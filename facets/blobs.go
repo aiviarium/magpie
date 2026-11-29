@@ -22,8 +22,6 @@ import (
 // whomever it served.
 type blobsFacet struct{ base }
 
-func init() { register("rookery.blobs", buildBlobs) }
-
 func buildBlobs(d Deps) (*node.Facet, error) {
 	if d.Blobs == nil {
 		return nil, nil

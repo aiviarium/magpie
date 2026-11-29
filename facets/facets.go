@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
@@ -55,9 +54,8 @@ type Deps struct {
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
 	Log    *slog.Logger
 
-	// The platform's parts beyond the facilities (phase 5b). A facet
-	// whose part is nil is not built, so a server or a test can publish
-	// a subset. Each part's owner adds its field on its own line here.
+	// The platform's parts beyond the facilities. A facet whose part is
+	// nil is not built, so a server or a test can publish a subset.
 	// Data serves rookery.data (Rows, Live) and rookery.spaces.
 	Data *data.Data
 	// Entities, Schedules and SQL serve rookery.entities,
@@ -71,39 +69,40 @@ type Deps struct {
 	Secrets     *secrets.Secrets
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
-	// 5b-documents
 	// Documents serves rookery.documents.
 	Documents *documents.Documents
-	// 5b-plugins
 }
 
 // Names of the facilities' facets Build always makes, in its order.
 var Names = []string{"rookery.access", "rookery.audit", "rookery.events", "rookery.jobs", "rookery.notify",
 	"rookery.storage", "rookery.topics", "rookery.users"}
 
-// part is a facet of a platform part, built when its part is there.
-type part struct {
+// builders make every facet, by name. The facilities' are always made; a
+// part's builder returns nil, nil when its part is not in Deps.
+var builders = []struct {
 	name  string
-	build func(Deps) (*node.Facet, error) // nil, nil when its part is absent
+	build func(Deps) (*node.Facet, error)
+}{
+	{"rookery.access", buildAccess},
+	{"rookery.audit", buildAudit},
+	{"rookery.blobs", buildBlobs},
+	{"rookery.connections", buildConnections},
+	{"rookery.data", buildData},
+	{"rookery.documents", buildDocuments},
+	{"rookery.entities", buildEntities},
+	{"rookery.events", buildEvents},
+	{"rookery.jobs", buildJobs},
+	{"rookery.notify", buildNotify},
+	{"rookery.schedules", buildSchedules},
+	{"rookery.secrets", buildSecrets},
+	{"rookery.settings", buildSettings},
+	{"rookery.spaces", buildSpaces},
+	{"rookery.storage", buildStorage},
+	{"rookery.topics", buildTopics},
+	{"rookery.users", buildUsers},
 }
 
-// parts are registered by the files that define them, from init.
-var parts []part
-
-// register adds a part's facet. build returns nil, nil when the part it
-// needs is not in Deps.
-func register(name string, build func(Deps) (*node.Facet, error)) {
-	for _, p := range parts {
-		if p.name == name {
-			panic("facets: " + name + " is registered twice")
-		}
-	}
-	parts = append(parts, part{name, build})
-	sort.Slice(parts, func(i, j int) bool { return parts[i].name < parts[j].name })
-}
-
-// Build makes the facets. It is called once per published node, and
-// starts nothing.
+// Build makes the facets. It starts nothing.
 func Build(d Deps) ([]*node.Facet, error) {
 	if d.Platform == nil || d.Caller == nil {
 		return nil, errors.New("facets: a platform and a caller are required")
@@ -111,20 +110,11 @@ func Build(d Deps) ([]*node.Facet, error) {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	builders := []func(Deps) (*node.Facet, error){buildAccess, buildAudit, buildEvents, buildJobs, buildNotify,
-		buildStorage, buildTopics, buildUsers}
-	out := make([]*node.Facet, 0, len(builders)+len(parts))
+	out := make([]*node.Facet, 0, len(builders))
 	for _, b := range builders {
-		f, err := b(d)
+		f, err := b.build(d)
 		if err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	for _, p := range parts {
-		f, err := p.build(d)
-		if err != nil {
-			return nil, fmt.Errorf("facet %s: %w", p.name, err)
+			return nil, fmt.Errorf("facet %s: %w", b.name, err)
 		}
 		if f != nil {
 			out = append(out, f)

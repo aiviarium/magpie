@@ -26,8 +26,6 @@ import (
 // is rawsql's (sql.go), merged in when Deps.SQL is set.
 type dataFacet struct{ base }
 
-func init() { register("rookery.data", buildData) }
-
 func buildData(d Deps) (*node.Facet, error) {
 	if d.Data == nil {
 		return nil, nil
