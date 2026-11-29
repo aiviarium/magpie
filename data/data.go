@@ -18,7 +18,7 @@
 //     acting for a person, it holds what the person holds. A collection
 //     with access.admin is for administrators and the plugin alone.
 //
-// The table layout follows rust-final:crates/rookery-store: id uuid, space_id,
+// The table layout: id uuid, space_id,
 // user_id, created_at, updated_at, created_by and updated_by (principals,
 // as text), rev, deleted_at, _search (tsvector), then one column per field
 // named as the field. A log has seq, id, space_id, user_id, created_at,

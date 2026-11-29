@@ -13,8 +13,7 @@ import (
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
-// step is one step of a manifest migration (rust-final:crates/rookery-store
-// collections/migrations.rs).
+// step is one step of a manifest migration.
 type step struct {
 	Op         string    `json:"op"`
 	Collection string    `json:"collection"`

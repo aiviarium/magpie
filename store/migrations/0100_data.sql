@@ -1,4 +1,4 @@
--- The data layer (phase 5b): spaces, the collections plugins declare and
+-- The data layer: spaces, the collections plugins declare and
 -- their migrations, the change feed, history, sequences and idempotency
 -- keys. A plugin's collections are tables in the schema p_<plugin>.
 
