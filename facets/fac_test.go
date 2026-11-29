@@ -296,6 +296,35 @@ func TestSecretsFacet(t *testing.T) {
 	e.must(mo, fs, "Secrets.delete", key("notes", "api2", "user"))
 	_, err = e.call(mo, fs, "Secrets.delete", key("notes", "api", "global"))
 	wantCode(t, "mo deleting a namespace's secret", err, status.PermissionDenied)
+
+	// Rookery's own secrets are not served, to an administrator or anyone.
+	own := api.SecretKey{Namespace: api.RookeryNamespace, Name: "mesh.online-ca-key"}
+	if err := e.p.Secrets().Set(e.ctx, own, []byte("key"), "node:rookery"); err != nil {
+		t.Fatal(err)
+	}
+	for _, as := range []string{ada, "node:rookery"} {
+		for _, scope := range []string{"global", "user"} {
+			k := key(api.RookeryNamespace, own.Name, scope)
+			wantCode(t, as+" setting a rookery secret", set(as, k, "x"), status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.get", k)
+			wantCode(t, as+" reading a rookery secret", err, status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.delete", k)
+			wantCode(t, as+" deleting a rookery secret", err, status.PermissionDenied)
+			_, err = e.call(as, fs, "Secrets.rename", st.MustStruct("RenameSecret", map[string]any{"key": k, "name": "x"}))
+			wantCode(t, as+" renaming a rookery secret", err, status.PermissionDenied)
+		}
+		_, err = e.call(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{"namespace": api.RookeryNamespace}))
+		wantCode(t, as+" listing rookery secrets", err, status.PermissionDenied)
+		all, _ := e.must(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{})).([]any)
+		for _, i := range all {
+			if ns := sval.String(e.fields(fs, "SecretKey", e.fields(fs, "SecretInfo", i)["key"]), "namespace"); ns == api.RookeryNamespace {
+				t.Fatalf("%s lists a rookery secret", as)
+			}
+		}
+	}
+	if v, err := e.p.Secrets().Get(e.ctx, own); err != nil || string(v) != "key" {
+		t.Fatalf("the secret itself: %q %v", v, err)
+	}
 }
 
 func TestConnectionsFacet(t *testing.T) {

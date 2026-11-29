@@ -534,6 +534,11 @@ type Storage interface {
 
 // ---- secrets
 
+// RookeryNamespace holds Rookery's own secrets and stored values. The
+// rookery.secrets facet refuses it to every caller: Rookery's code reaches
+// its secrets through Secrets alone.
+const RookeryNamespace = "rookery"
+
 // MaxSecret is the largest secret.
 const MaxSecret = 64 << 10
 

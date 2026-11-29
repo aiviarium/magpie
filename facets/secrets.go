@@ -31,6 +31,10 @@ func buildSecrets(d Deps) (*node.Facet, error) {
 	})
 }
 
+func rookerySecrets() error {
+	return session.Errorf(status.PermissionDenied, "the secrets of namespace %s are Rookery's own and not served", api.RookeryNamespace)
+}
+
 func secretResource(k api.SecretKey) string { return "secret://" + k.Namespace + "/" + k.Name }
 
 // key reads a SecretKey and checks the caller may use it.
@@ -42,6 +46,9 @@ func (f *secretsFacet) key(c caller, v any) (api.SecretKey, error) {
 	k := api.SecretKey{Namespace: sval.String(in, "namespace"), Name: sval.String(in, "name")}
 	if k.Namespace == "" {
 		return k, invalid("a secret has a namespace")
+	}
+	if k.Namespace == api.RookeryNamespace {
+		return k, rookerySecrets()
 	}
 	if err := c.pluginNamespace(k.Namespace); err != nil {
 		return k, err
@@ -76,6 +83,9 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	q := api.SecretQuery{Namespace: sval.String(in, "namespace")}
+	if q.Namespace == api.RookeryNamespace {
+		return nil, rookerySecrets()
+	}
 	if c.Plugin != "" {
 		q.Namespace = c.Plugin
 	}
@@ -98,8 +108,8 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 	}
 	out := []any{}
 	for _, i := range infos {
-		// Global ones only of namespaces the caller owns.
-		if i.Key.Global() && !c.ownsNamespace(i.Key.Namespace) {
+		// Global ones only of namespaces the caller owns; Rookery's never.
+		if i.Key.Namespace == api.RookeryNamespace || i.Key.Global() && !c.ownsNamespace(i.Key.Namespace) {
 			continue
 		}
 		out = append(out, f.mustStruct("SecretInfo", map[string]any{"key": f.keyOut(i.Key), "updatedAt": i.UpdatedAt, "updatedBy": i.UpdatedBy}))
