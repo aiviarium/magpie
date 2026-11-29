@@ -141,6 +141,50 @@ type caller struct {
 	admin bool
 }
 
+// pluginNeeds is the permission of plugin.json a plugin's host half
+// needs to call a facet, or one of its services (facet/Service). A facet
+// that is not here is refused to plugins, except those of pluginFree.
+var pluginNeeds = map[string]string{
+	"rookery.data":      "data",
+	"rookery.data/Sql":  "sql",
+	"rookery.spaces":    "data",
+	"rookery.entities":  "data",
+	"rookery.documents": "data",
+	"rookery.storage":   "storage",
+	"rookery.blobs":     "storage",
+	"rookery.jobs":      "jobs",
+	"rookery.schedules": "jobs",
+	"rookery.secrets":   "secrets:read",
+}
+
+// pluginFree are the facets every plugin may call: what they hold is the
+// plugin's own (its settings, its types of connection, its topics and
+// events, its audit entries) or the people its calls serve.
+var pluginFree = map[string]bool{"rookery.settings": true, "rookery.connections": true, "rookery.topics": true,
+	"rookery.events": true, "rookery.notify": true, "rookery.audit": true, "rookery.users": true}
+
+// pluginMay checks that a plugin's manifest asks for the permission a
+// method (Service.method) of a facet needs.
+func pluginMay(a api.Actor, facet, method string) error {
+	service, _, _ := strings.Cut(method, ".")
+	need, ok := pluginNeeds[facet+"/"+service]
+	if !ok {
+		need, ok = pluginNeeds[facet]
+	}
+	if !ok {
+		if pluginFree[facet] {
+			return nil
+		}
+		return session.Errorf(status.PermissionDenied, "a plugin does not call %s", facet)
+	}
+	for _, p := range a.Permissions {
+		if p == need {
+			return nil
+		}
+	}
+	return session.Errorf(status.PermissionDenied, "plugin %s calls %s %s, which needs the permission %s in its plugin.json", a.Plugin, facet, method, need)
+}
+
 func (b base) bind(def *interfaces.Def, name string, hs map[string]handler) (*node.Facet, error) {
 	m := make(map[string]session.Handler, len(hs))
 	for n, h := range hs {
@@ -148,6 +192,11 @@ func (b base) bind(def *interfaces.Def, name string, hs map[string]handler) (*no
 			who, err := b.who(ctx, call)
 			if err != nil {
 				return nil, wire(err)
+			}
+			if who.ForPlugin() {
+				if err := pluginMay(who.Actor, name, n); err != nil {
+					return nil, err
+				}
 			}
 			out, err := h(ctx, call, who)
 			return out, wire(err)

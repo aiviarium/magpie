@@ -2,7 +2,7 @@
   "id": "fixture",
   "name": "Fixture",
   "version": "1.2.0",
-  "description": "The plugin the tests of platform/plugins and rookery serve run: both halves, a facet with a method, a stream and an admin method, a job kind, a collection and a webhook.",
+  "description": "The plugin the tests of platform/plugins and rookery serve run: both halves, a facet with a method, a stream and an admin method, a job kind, a collection, a webhook, a setting, a type of connection, a schedule, a kind of space and migrateData.",
   "license": "MIT OR Apache-2.0",
   "requires": { "rookery": "^1.0.0" },
   "entry": { "definition": "plugin.ts", "server": "host.ts", "client": "client.ts" },

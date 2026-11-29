@@ -75,6 +75,8 @@ type Options struct {
 	// one.
 	OnHandle   func(plugin string, k JobKind) error
 	OnUnhandle func(plugin, kind string)
+	// OnAlter changes a collection of a plugin during its migrateData.
+	OnAlter func(ctx context.Context, plugin string, a Alter) error
 	// Backoff is the first wait before a restart (default 500ms), doubled
 	// up to BackoffMax (default 30s); a host that ran a minute starts
 	// over.

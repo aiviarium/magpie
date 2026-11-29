@@ -1,0 +1,3 @@
+// @bun
+import{o,s,f,g,M,Z}from"./main-aws43yaj.js";import{O,F}from"./main-3eay72ts.js";import{re,n}from"./main-43347at0.js";import{ge,me,ye,be,we,ke,xe,ve,Se}from"./main-yb2tdj07.js";var r=Object.defineProperty;var i=(e)=>e;function a(e,t){this[e]=i.bind(null,t)}var y=(e,t)=>{for(var p in t)r(e,p,{get:t[p],enumerable:!0,configurable:!0,set:a.bind(t,p)})};var E={};y(E,{RookeryError:()=>n,action:()=>ye,annotate:()=>Z,collection:()=>ke,connection:()=>xe,data:()=>me,definePlugin:()=>Se,defineServer:()=>l,disposable:()=>F,feature:()=>be,fromValue:()=>f,fromValueMap:()=>g,isHostPlugin:()=>O,isStatus:()=>re,schedule:()=>ve,scopes:()=>we,t:()=>M,toValue:()=>o,toValueMap:()=>s,ui:()=>ge});function l(e){return Object.freeze({__rookery:"host",activate:e})}
+export{E};

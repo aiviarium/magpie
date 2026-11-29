@@ -24,6 +24,12 @@ type JobKind struct {
 	Timeout     time.Duration // 0: the default
 }
 
+// Alter is a change to a plugin's collection an upgrade's migrateData
+// asks for (ExtHost.alter), as data.Step.
+type Alter struct {
+	Op, Collection, From, To, Field string
+}
+
 // hostFacet is rookery.exthost@1: what the host tells Go. Who a call is
 // for is its token: the plugin's, or a job attempt's for jobProgress and
 // jobLog.
@@ -116,6 +122,9 @@ func (h *Host) hostFacet() (*node.Facet, error) {
 			if err := ownKind(g.Plugin, k.Kind); err != nil {
 				return nil, err
 			}
+			if !g.Allows("jobs") {
+				return nil, session.Errorf(status.PermissionDenied, "plugin %s runs jobs, which needs the permission jobs in its plugin.json", g.Plugin)
+			}
 			if h.o.OnHandle == nil {
 				return nil, session.Errorf(status.Unavailable, "this rookery serve runs no plugins' jobs")
 			}
@@ -139,6 +148,28 @@ func (h *Host) hostFacet() (*node.Facet, error) {
 			}
 			if h.o.OnUnhandle != nil {
 				h.o.OnUnhandle(g.Plugin, kind)
+			}
+			return nil, nil
+		}),
+		"ExtHost.alter": session.HandlerFunc(func(ctx context.Context, call *session.ServerCall) (any, error) {
+			m, err := in(call, "AlterCollection")
+			if err != nil {
+				return nil, err
+			}
+			g, err := grant(call)
+			if err != nil {
+				return nil, err
+			}
+			if !g.Migrating {
+				return nil, session.Errorf(status.PermissionDenied, "a plugin alters its collections only in its migrateData, during an upgrade")
+			}
+			if h.o.OnAlter == nil {
+				return nil, session.Errorf(status.Unavailable, "this rookery serve keeps no collections")
+			}
+			a := Alter{Op: sval.String(m, "op"), Collection: sval.String(m, "collection"), From: sval.String(m, "from"),
+				To: sval.String(m, "to"), Field: sval.String(m, "field")}
+			if err := h.o.OnAlter(ctx, g.Plugin, a); err != nil {
+				return nil, session.Errorf(codes.Of(err), "%v", err)
 			}
 			return nil, nil
 		}),

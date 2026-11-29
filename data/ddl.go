@@ -135,7 +135,7 @@ func (c *Collection) createSQL() []string {
 	return out
 }
 
-// alterPlan is what applying a manifest does to one existing collection.
+// alterPlan is what applying a definition does to one existing collection.
 type alterPlan struct {
 	addFields     []FieldDef
 	createIndexes []indexSpec
@@ -145,7 +145,7 @@ type alterPlan struct {
 }
 
 // Difference is a change of a collection's definition that applying a
-// manifest cannot make by itself: it needs a migration.
+// definition cannot make by itself: it needs a step (Alter).
 type Difference struct {
 	Collection  string
 	Field       string
@@ -179,18 +179,18 @@ func diff(old, nw *Collection) (alterPlan, []Difference) {
 		d("", "kind changed; a collection is regular or a log for good")
 	}
 	if o.Trash && !n.Trash {
-		d("", "trash was turned off; empty it with a purgeTrash migration first")
+		d("", "trash was turned off; empty it with a purgeTrash step in migrateData first")
 	}
 	for i := range o.Fields {
 		of := &o.Fields[i]
 		nf := n.Field(of.Name)
 		if nf == nil {
-			d(of.Name, "was removed; drop it with a migration")
+			d(of.Name, "was removed; drop it with a dropField step in migrateData")
 			continue
 		}
 		switch {
 		case of.Type != nf.Type:
-			d(of.Name, fmt.Sprintf("type changed from %s to %s; change it with a migration", of.Type, nf.Type))
+			d(of.Name, fmt.Sprintf("type changed from %s to %s; add a field of the new type and copy the values in migrateData", of.Type, nf.Type))
 		case of.Type == "enum":
 			var removed []string
 			for _, v := range of.enum {

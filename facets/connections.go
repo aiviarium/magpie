@@ -66,7 +66,7 @@ func (f *connectionsFacet) typeOut(t connections.Type) value.Struct {
 		scopes[i] = f.t.Enum("ConnectionScope." + string(s))
 	}
 	return f.mustStruct("ConnectionType", map[string]any{"id": t.ID, "label": t.Label, "plugin": opt(t.Plugin),
-		"config": f.valueOut(map[string]any(t.Config)), "secrets": secrets, "scopes": scopes, "testable": t.Testable})
+		"config": t.Config, "secrets": secrets, "scopes": scopes, "testable": t.Testable})
 }
 
 func (f *connectionsFacet) out(ctx context.Context, c connections.Connection) (value.Struct, error) {

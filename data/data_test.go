@@ -74,7 +74,7 @@ func setup(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	if err := d.Install(ctx, "tasks", mustDecl(tasksManifest), InstallOptions{}); err != nil {
+	if err := d.Install(ctx, "tasks", mustDecl(tasksManifest)); err != nil {
 		t.Fatal(err)
 	}
 	e := &env{ctx: ctx, st: st, d: d,

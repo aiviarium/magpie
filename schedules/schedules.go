@@ -2,7 +2,7 @@
 // in a time zone, or every so many seconds. A schedule belongs to a
 // namespace and starts jobs of that namespace's kinds (notes.sync for
 // the plugin notes) as the principal that made it. Plugins declare
-// schedules in their manifests (Declare); others make them through
+// schedules in their definitions (Declare); others make them through
 // rookery.schedules.
 //
 // Only the leader fires schedules (Run). A firing while the schedule's
@@ -74,7 +74,7 @@ type Schedule struct {
 	Missed    string
 	Job       Job
 	Enabled   bool
-	// Declared is one from a plugin's manifest, which Declare keeps.
+	// Declared is one from a plugin's definition, which Declare keeps.
 	Declared  bool
 	CreatedBy string
 	NextAt    *time.Time
@@ -614,34 +614,16 @@ func (s *Schedules) fireDue(ctx context.Context, id [16]byte, now time.Time) err
 
 // ---- declared schedules
 
-// Declared is a schedule in a plugin's manifest, under
-// contributes.schedules.
+// Declared is a schedule a plugin's definition declares.
 type Declared struct {
-	ID        string     `json:"id"`
-	Job       string     `json:"job"`
-	Title     string     `json:"title"`
-	Cron      string     `json:"cron"`
-	EverySecs uint64     `json:"everySecs"`
-	Timezone  string     `json:"timezone"`
-	Missed    string     `json:"missed"`
-	Params    api.Values `json:"params"`
-	Enabled   *bool      `json:"enabled"`
-}
-
-// DeclaredOf reads the schedules of a manifest.
-func DeclaredOf(manifest []byte) ([]Declared, error) {
-	var m struct {
-		Contributes struct {
-			Schedules []Declared `json:"schedules"`
-		} `json:"contributes"`
-	}
-	if len(manifest) == 0 {
-		return nil, nil
-	}
-	if err := json.Unmarshal(manifest, &m); err != nil {
-		return nil, fmt.Errorf("%w: the manifest: %v", api.ErrInvalid, err)
-	}
-	return m.Contributes.Schedules, nil
+	ID        string
+	Job       string
+	Cron      string
+	EverySecs uint64
+	Timezone  string
+	Missed    string
+	Params    api.Values
+	Enabled   *bool
 }
 
 // kindOf is a plugin's kind of job from a declared job name, with or
@@ -653,15 +635,11 @@ func kindOf(plugin, job string) string {
 	return plugin + "." + strings.TrimPrefix(job, plugin+"/")
 }
 
-// Declare makes the schedules a plugin's manifest declares, updates those
-// it declared before, and removes those it no longer declares. A
+// Declare makes the schedules a plugin's definition declares, updates
+// those it declared before, and removes those it no longer declares. A
 // declared schedule's enabled is left as its owner set it after it was
 // made.
-func (s *Schedules) Declare(ctx context.Context, plugin string, manifest []byte) error {
-	ds, err := DeclaredOf(manifest)
-	if err != nil {
-		return err
-	}
+func (s *Schedules) Declare(ctx context.Context, plugin string, ds []Declared) error {
 	if len(ds) > MaxPerNamespace {
 		return fmt.Errorf("%w: a plugin declares at most %d schedules", api.ErrInvalid, MaxPerNamespace)
 	}

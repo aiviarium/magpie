@@ -76,6 +76,9 @@ type Actor struct {
 	// a job or a schedule. A plugin's own names are its namespace, and
 	// it reaches what the person may reach, as far as its grants allow.
 	Plugin string
+	// Permissions are, for a plugin, those its manifest asks for: they
+	// say which of the platform's facets it may call.
+	Permissions []string
 }
 
 // ForPlugin reports whether a plugin's host half acts.

@@ -15,14 +15,14 @@ import (
 	"strings"
 
 	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/jsonv"
 )
 
 // APIVersion is the version of Rookery's plugin API, which a manifest's
 // requires.rookery is a range of.
 const APIVersion = "1.0.0"
 
-// ManifestSchema is the JSON Schema of plugin.json.
+// ManifestSchema is the JSON Schema of plugin.json, for editors.
+// ParseManifest checks the same rules in Go.
 //
 //go:embed plugin.schema.json
 var ManifestSchema []byte
@@ -85,28 +85,32 @@ func ValidID(id string) error {
 	return nil
 }
 
-// ParseManifest reads and checks plugin.json against its schema.
+// ParseManifest reads and checks plugin.json: no unknown fields, an id,
+// a name, a version, a definition and known permissions.
 func ParseManifest(b []byte) (*Manifest, error) {
-	v, err := jsonv.Unmarshal(b)
-	if err != nil {
-		return nil, fmt.Errorf("plugin.json: %v: %w", err, api.ErrInvalid)
-	}
-	schema, err := jsonv.Unmarshal(ManifestSchema)
-	if err != nil {
-		panic(err)
-	}
-	if p := jsonv.Check(jsonv.Plain(schema), v); p != nil {
-		return nil, fmt.Errorf("plugin.json: %v: %w", p, api.ErrInvalid)
-	}
 	m := &Manifest{}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(m); err != nil {
 		return nil, fmt.Errorf("plugin.json: %v: %w", err, api.ErrInvalid)
 	}
+	if d.More() {
+		return nil, fmt.Errorf("plugin.json: more than one JSON value: %w", api.ErrInvalid)
+	}
 	m.Raw = b
 	if err := ValidID(m.ID); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(m.Name) == "" {
+		return nil, fmt.Errorf("plugin %s: plugin.json has no name: %w", m.ID, api.ErrInvalid)
+	}
+	if m.Entry.Definition == "" {
+		return nil, fmt.Errorf("plugin %s: plugin.json has no entry.definition: %w", m.ID, api.ErrInvalid)
+	}
+	for _, p := range m.Permissions {
+		if _, ok := Permissions[p]; !ok {
+			return nil, fmt.Errorf("plugin %s: %q is not a permission: %w", m.ID, p, api.ErrInvalid)
+		}
 	}
 	if !semverish.MatchString(m.Version) {
 		return nil, fmt.Errorf("plugin %s: version %q is not a semantic version: %w", m.ID, m.Version, api.ErrInvalid)
@@ -178,6 +182,37 @@ func (m *Manifest) CheckDefinition(d *Definition) error {
 	if len(d.Webhooks) > 0 {
 		if err := need("webhooks", "webhooks"); err != nil {
 			return err
+		}
+	}
+	if len(d.Schedules) > 0 {
+		if err := need("jobs", "schedules"); err != nil {
+			return err
+		}
+	}
+	if len(d.SpaceKinds) > 0 {
+		if err := need("data", "kinds of space"); err != nil {
+			return err
+		}
+	}
+	own := func(kind string) bool { return strings.HasPrefix(kind, m.ID+".") && len(kind) > len(m.ID)+1 }
+	for _, x := range d.Schedules {
+		if !own(x.Job) {
+			return fmt.Errorf("plugin %s: schedule %s starts %q, which is not a job kind of its own (%s.<name>): %w", m.ID, x.Name, x.Job, m.ID, api.ErrInvalid)
+		}
+	}
+	for _, c := range d.Collections {
+		if e := c.Entity; e != nil && e.Scheme != m.ID && !own(e.Scheme) {
+			return fmt.Errorf("plugin %s: collection %s's entities have the scheme %q, which is not %s or %s.<name>: %w", m.ID, c.Name, e.Scheme, m.ID, m.ID, api.ErrInvalid)
+		}
+	}
+	if d.Settings != "" {
+		if _, err := Struct(d.Types, d.Settings); err != nil {
+			return fmt.Errorf("plugin %s: its settings: %w", m.ID, err)
+		}
+	}
+	for _, c := range d.Connections {
+		if _, err := Struct(d.Types, c.Config); err != nil {
+			return fmt.Errorf("plugin %s: connection type %s: %w", m.ID, c.Name, err)
 		}
 	}
 	for _, w := range d.Webhooks {

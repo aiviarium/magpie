@@ -29,7 +29,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/jsonv"
+	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
@@ -97,7 +97,7 @@ func (d Declaration) Check(v api.Value) error {
 			return bad("is true or false")
 		}
 	case "number", "integer":
-		f, ok := jsonv.Number(v)
+		f, ok := number(v)
 		if !ok {
 			return bad("is a number")
 		}
@@ -116,7 +116,7 @@ func (d Declaration) Check(v api.Value) error {
 			return bad("is one of %s", strings.Join(d.Enum, ", "))
 		}
 	case "json":
-		if _, err := jsonv.Marshal(v); err != nil {
+		if _, err := dyn.Marshal(v); err != nil {
 			return bad("is a JSON value")
 		}
 	default:
@@ -209,66 +209,40 @@ func validDecl(d Declaration) error {
 	return nil
 }
 
-// manifest is the part of plugin.json this package reads.
-type manifest struct {
-	Contributes struct {
-		Settings []struct {
-			Key         string          `json:"key"`
-			Title       string          `json:"title"`
-			Type        string          `json:"type"`
-			Default     json.RawMessage `json:"default"`
-			Description string          `json:"description"`
-			Enum        []string        `json:"enum"`
-			Scopes      []Scope         `json:"scopes"`
-			Category    string          `json:"category"`
-			Unit        string          `json:"unit"`
-			Minimum     *float64        `json:"minimum"`
-			Maximum     *float64        `json:"maximum"`
-		} `json:"settings"`
-	} `json:"contributes"`
+// number is a numeric value as a float64.
+func number(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case float64:
+		return x, true
+	}
+	return 0, false
 }
 
-// Parse reads the settings a plugin's manifest declares. Each key is
-// <plugin>.<name>; a plugin declares only its own.
-func Parse(plugin string, manifestJSON []byte) ([]Declaration, error) {
-	var m manifest
-	if err := json.Unmarshal(manifestJSON, &m); err != nil {
-		return nil, fmt.Errorf("%w: the manifest of %s: %v", api.ErrInvalid, plugin, err)
-	}
-	out := make([]Declaration, 0, len(m.Contributes.Settings))
+// Declare replaces what a plugin declares with ds, its definition's
+// settings (runtime.SettingsOf). Each key is <plugin>.<name>. Values of
+// settings it no longer declares are kept, so declaring them again
+// brings them back.
+func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration) error {
 	seen := map[string]bool{}
-	for _, s := range m.Contributes.Settings {
-		if !strings.HasPrefix(s.Key, plugin+".") || len(s.Key) == len(plugin)+1 {
-			return nil, fmt.Errorf("%w: setting %q of %s is not named %s.<name>", api.ErrInvalid, s.Key, plugin, plugin)
+	for i := range ds {
+		d := &ds[i]
+		d.Namespace = plugin
+		if !strings.HasPrefix(d.Key, plugin+".") || len(d.Key) == len(plugin)+1 {
+			return fmt.Errorf("%w: setting %q of %s is not named %s.<name>", api.ErrInvalid, d.Key, plugin, plugin)
 		}
-		if seen[s.Key] {
-			return nil, fmt.Errorf("%w: setting %s is declared twice", api.ErrInvalid, s.Key)
+		if seen[d.Key] {
+			return fmt.Errorf("%w: setting %s is declared twice", api.ErrInvalid, d.Key)
 		}
-		seen[s.Key] = true
-		d := Declaration{Namespace: plugin, Key: s.Key, Title: s.Title, Description: s.Description, Type: s.Type,
-			Enum: s.Enum, Scopes: s.Scopes, Category: s.Category, Unit: s.Unit, Minimum: s.Minimum, Maximum: s.Maximum}
-		if len(s.Default) > 0 && string(s.Default) != "null" {
-			v, err := jsonv.Unmarshal(s.Default)
-			if err != nil {
-				return nil, fmt.Errorf("%w: the default of %s: %v", api.ErrInvalid, s.Key, err)
-			}
-			d.Default = v
+		seen[d.Key] = true
+		if err := validDecl(*d); err != nil {
+			return err
 		}
-		if err := validDecl(d); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, nil
-}
-
-// Declare replaces what a plugin declares with what its manifest says.
-// Values of settings it no longer declares are kept, so declaring them
-// again brings them back.
-func (s *Settings) Declare(ctx context.Context, plugin string, manifestJSON []byte) error {
-	ds, err := Parse(plugin, manifestJSON)
-	if err != nil {
-		return err
 	}
 	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
@@ -324,7 +298,7 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 			return nil, fmt.Errorf("settings: a stored declaration of %s: %w", namespace, err)
 		}
 		if d.Default != nil {
-			if v, err := jsonv.Unmarshal(mustJSON(d.Default)); err == nil {
+			if v, err := dyn.Unmarshal(mustJSON(d.Default)); err == nil {
 				d.Default = v
 			}
 		}
@@ -393,7 +367,7 @@ func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.
 	var plain, sealed []byte
 	if d.Secret() {
 		sealed = s.o.Key.Seal([]byte(v.(string)), sealContext(namespace, key, at))
-	} else if plain, err = jsonv.Marshal(v); err != nil {
+	} else if plain, err = dyn.Marshal(v); err != nil {
 		return err
 	}
 	space, principal := at.args()
@@ -471,7 +445,7 @@ func (s *Settings) resolve(d Declaration, r stored, found bool) (Resolved, error
 	if d.Secret() {
 		return out, nil
 	}
-	v, err := jsonv.Unmarshal(r.value)
+	v, err := dyn.Unmarshal(r.value)
 	if err != nil {
 		return out, fmt.Errorf("settings: the value of %s: %w", d.Key, err)
 	}

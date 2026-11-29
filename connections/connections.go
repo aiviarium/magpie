@@ -1,7 +1,7 @@
 // Package connections keeps accounts at outside services. A connection
-// has a type, a plain config the type's schema checks, and named secrets,
+// has a type, a plain config its type's struct checks, and named secrets,
 // sealed together at rest. Rookery declares the types registry and http;
-// plugins declare more in their manifests, as <plugin>.<type>.
+// plugins declare more in their definitions, as <plugin>.<type>.
 //
 // Secrets go in by name and come back out only through Secrets, which the
 // facet calls for the plugin that declares the connection's type
@@ -24,10 +24,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aiviarium/sparrow/go/schema"
+
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
+	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/jsonv"
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
@@ -56,13 +59,23 @@ type Type struct {
 	ID     string `json:"id"`
 	Label  string `json:"label"`
 	Plugin string `json:"plugin,omitempty"` // "" for Rookery's own
-	// Config is the JSON Schema of the plain config, decoded.
-	Config   map[string]any `json:"config"`
-	Secrets  []SecretField  `json:"secrets"`
-	Scopes   []Scope        `json:"scopes,omitempty"` // empty: all
-	Testable bool           `json:"testable"`
+	// Config is the plain config's type: a Sparrow facet document with
+	// the struct Config, whose fields carry rookery.ui.* annotations.
+	Config   []byte        `json:"config"`
+	Secrets  []SecretField `json:"secrets"`
+	Scopes   []Scope       `json:"scopes,omitempty"` // empty: all
+	Testable bool          `json:"testable"`
 	// probe is what a built-in type's test asks for after the url.
 	probe string
+	facet *schema.Facet
+}
+
+// ConfigFacet is the decoded Config facet document.
+func (t Type) ConfigFacet() (*schema.Facet, error) {
+	if t.facet != nil {
+		return t.facet, nil
+	}
+	return schema.DecodeFacet(t.Config)
 }
 
 // Allows reports whether a connection of the type may be made in a scope.
@@ -79,14 +92,84 @@ func (t Type) secret(name string) (SecretField, bool) {
 
 // Builtin are Rookery's own types.
 var Builtin = []Type{
-	{ID: "registry", Label: "Container registry", probe: "/v2/", Testable: true,
-		Config: map[string]any{"type": "object", "required": []any{"url"}, "additionalProperties": false,
-			"properties": map[string]any{"url": map[string]any{"type": "string", "format": "uri"}, "username": map[string]any{"type": "string"}}},
+	builtin(Type{ID: "registry", Label: "Container registry", probe: "/v2/", Testable: true,
 		Secrets: []SecretField{{Name: "password", Label: "Password"}}},
-	{ID: "http", Label: "HTTP service", Testable: true,
-		Config: map[string]any{"type": "object", "required": []any{"url"}, "additionalProperties": false,
-			"properties": map[string]any{"url": map[string]any{"type": "string", "format": "uri"}}},
+		plugindef.ConfigField("url", schema.Named(schema.TypeString), "URL", nil),
+		optional(plugindef.ConfigField("username", schema.Named(schema.TypeString), "Username", nil))),
+	builtin(Type{ID: "http", Label: "HTTP service", Testable: true,
 		Secrets: []SecretField{{Name: "token", Label: "Token"}}},
+		plugindef.ConfigField("url", schema.Named(schema.TypeString), "URL", nil)),
+}
+
+func optional(f schema.Field) schema.Field {
+	f.Flags |= schema.FieldOptional
+	return f
+}
+
+func builtin(t Type, fields ...schema.Field) Type {
+	f := plugindef.FeatureFacet("rookery.connections."+t.ID, "1.0.0", fields...)
+	f.ID = schema.FirstFreeFacetID
+	b, err := f.Encode()
+	if err != nil {
+		panic(err)
+	}
+	t.Config, t.facet = b, f
+	return t
+}
+
+// TypeOf is a type of connection a plugin declares: name, label, scopes,
+// whether its plugin tests it, and the struct of types its config is.
+// The struct's fields marked rookery.ui.secret become its secrets.
+func TypeOf(plugin string, types *schema.Facet, name, label, config string, scopes []string, testable bool) (Type, error) {
+	t := Type{ID: plugin + "." + name, Label: label, Plugin: plugin, Testable: testable}
+	bad := func(f string, a ...any) (Type, error) {
+		return Type{}, fmt.Errorf("%w: connection type %s %s", api.ErrInvalid, t.ID, fmt.Sprintf(f, a...))
+	}
+	if name == "" || strings.ContainsAny(name, "./ ") {
+		return bad("has no plain name")
+	}
+	if label == "" {
+		return bad("has no label")
+	}
+	for _, s := range scopes {
+		if !Scope(s).Valid() {
+			return bad("has an unknown scope %q", s)
+		}
+		t.Scopes = append(t.Scopes, Scope(s))
+	}
+	td, err := plugindef.Struct(types, config)
+	if err != nil {
+		return bad("config: %v", err)
+	}
+	f := types.Clone()
+	var next uint64
+	for i := range f.Types {
+		next = max(next, f.Types[i].ID)
+		if f.Types[i].Name == "Config" {
+			f.Types[i].Name = "Config_"
+		}
+	}
+	cfg := schema.TypeDef{ID: next + 1, Kind: schema.KindStruct, Name: "Config", Annotations: td.Annotations}
+	for _, fd := range td.Fields {
+		if b, _ := plugindef.Annotation(fd.Annotations, "rookery.ui.secret"); b == true {
+			label := plugindef.AnnotationText(fd.Annotations, "rookery.ui.label")
+			if label == "" {
+				label = fd.Name
+			}
+			t.Secrets = append(t.Secrets, SecretField{Name: fd.Name, Label: label, Required: !fd.Optional() && fd.Type.Kind != schema.RefOptional})
+			continue
+		}
+		cfg.Fields = append(cfg.Fields, fd)
+	}
+	f.Types = append(f.Types, cfg)
+	if f.ID == 0 {
+		f.ID = schema.FirstFreeFacetID
+	}
+	if t.Config, err = f.Encode(); err != nil {
+		return bad("config: %v", err)
+	}
+	t.facet = f
+	return t, nil
 }
 
 // Connection is a connection without its secrets.
@@ -187,106 +270,14 @@ func (c *Connections) SetTester(t Tester) { c.o.Tester = t }
 
 // ---- types
 
-type declared struct {
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Fields      json.RawMessage `json:"fields"`
-	Secret      []string        `json:"secret"`
-	Scopes      []Scope         `json:"scopes"`
-	Test        bool            `json:"test"`
-	TestHandler *struct {
-		Service string `json:"service"`
-		Method  string `json:"method"`
-	} `json:"testHandler"`
-}
-
-// ParseTypes reads the connection types a plugin's manifest declares
-// (contributes.connectionTypes). Each is named <plugin>.<type>; the fields
-// a type names as secret leave its config schema and become its secrets.
-func ParseTypes(plugin string, manifestJSON []byte) ([]Type, error) {
-	var m struct {
-		Contributes struct {
-			ConnectionTypes []declared `json:"connectionTypes"`
-		} `json:"contributes"`
-	}
-	if err := json.Unmarshal(manifestJSON, &m); err != nil {
-		return nil, fmt.Errorf("%w: the manifest of %s: %v", api.ErrInvalid, plugin, err)
-	}
-	var out []Type
-	seen := map[string]bool{}
-	for _, d := range m.Contributes.ConnectionTypes {
-		bad := func(f string, a ...any) error {
-			return fmt.Errorf("%w: connection type %q of %s %s", api.ErrInvalid, d.ID, plugin, fmt.Sprintf(f, a...))
+// Declare replaces the types a plugin declares with ts (TypeOf), each
+// <plugin>.<name>. Connections of types it no longer declares stay,
+// unusable until a type of that id is declared again.
+func (c *Connections) Declare(ctx context.Context, plugin string, ts []Type) error {
+	for _, t := range ts {
+		if t.Plugin != plugin || !strings.HasPrefix(t.ID, plugin+".") {
+			return fmt.Errorf("%w: connection type %s is not %s's", api.ErrInvalid, t.ID, plugin)
 		}
-		// A declaration cannot claim another plugin's credentials.
-		if !strings.HasPrefix(d.ID, plugin+".") || len(d.ID) == len(plugin)+1 {
-			return nil, bad("is not named %s.<type>", plugin)
-		}
-		if seen[d.ID] {
-			return nil, bad("is declared twice")
-		}
-		seen[d.ID] = true
-		if d.Title == "" {
-			return nil, bad("has no title")
-		}
-		v, err := jsonv.Unmarshal(d.Fields)
-		if err != nil {
-			return nil, bad("has fields that are not JSON")
-		}
-		schema, ok := v.(map[string]any)
-		if !ok || schema["type"] != "object" {
-			return nil, bad("has fields that are not the JSON Schema of an object")
-		}
-		props, _ := schema["properties"].(map[string]any)
-		required, _ := schema["required"].([]any)
-		t := Type{ID: d.ID, Label: d.Title, Plugin: plugin, Scopes: d.Scopes, Testable: d.Test || d.TestHandler != nil}
-		for _, s := range t.Scopes {
-			if !s.Valid() {
-				return nil, bad("has an unknown scope %q", s)
-			}
-		}
-		for _, name := range d.Secret {
-			if _, ok := props[name]; !ok {
-				return nil, bad("names a secret %s that is not one of its fields", name)
-			}
-			label := name
-			if p, ok := props[name].(map[string]any); ok {
-				if title, ok := p["title"].(string); ok && title != "" {
-					label = title
-				}
-			}
-			delete(props, name)
-			req := false
-			required = slices.DeleteFunc(required, func(r any) bool {
-				if r == name {
-					req = true
-					return true
-				}
-				return false
-			})
-			t.Secrets = append(t.Secrets, SecretField{Name: name, Required: req, Label: label})
-		}
-		if props != nil {
-			schema["properties"] = props
-		}
-		if required != nil {
-			schema["required"] = required
-		}
-		schema["additionalProperties"] = false
-		t.Config = schema
-		out = append(out, t)
-	}
-	return out, nil
-}
-
-// Declare replaces the types a plugin declares with those of its manifest.
-// Connections of types it no longer declares stay, unusable until a type
-// of that id is declared again.
-func (c *Connections) Declare(ctx context.Context, plugin string, manifestJSON []byte) error {
-	ts, err := ParseTypes(plugin, manifestJSON)
-	if err != nil {
-		return err
 	}
 	return dbtx.Begin(ctx, c.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM rookery.connection_types WHERE plugin = $1", plugin); err != nil {
@@ -350,16 +341,12 @@ func decodeType(raw []byte) (Type, error) {
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return t, fmt.Errorf("connections: a stored type: %w", err)
 	}
-	// Numbers in the schema as the checker reads them.
-	if v, err := jsonv.Unmarshal(mustJSON(t.Config)); err == nil {
-		t.Config, _ = v.(map[string]any)
+	f, err := schema.DecodeFacet(t.Config)
+	if err != nil {
+		return t, fmt.Errorf("connections: a stored type's config: %w", err)
 	}
+	t.facet = f
 	return t, nil
-}
-
-func mustJSON(v any) []byte {
-	b, _ := json.Marshal(v)
-	return b
 }
 
 // Type returns one type.
@@ -401,8 +388,16 @@ func checkConfig(t Type, config api.Values) error {
 			return problem([]string{"config", s.Name}, "%s is a secret of %s: send it in secrets, not in the config", s.Name, t.ID)
 		}
 	}
-	if p := jsonv.Check(t.Config, map[string]any(config)); p != nil {
-		return problem(append([]string{"config"}, p.Path...), "the config does not fit %s: %s", t.ID, p.Error())
+	f, err := t.ConfigFacet()
+	if err != nil {
+		return err
+	}
+	if err := plugindef.CheckStruct(f, "Config", config); err != nil {
+		var ve *plugindef.ValueError
+		if errors.As(err, &ve) {
+			return problem(append([]string{"config"}, ve.Path...), "the config does not fit %s: %s", t.ID, ve.Error())
+		}
+		return err
 	}
 	if t.Plugin == "" {
 		u, _ := config["url"].(string)
@@ -451,7 +446,7 @@ func scan(r pgx.Row) (Connection, error) {
 	if owner != nil {
 		c.Owner = *owner
 	}
-	v, err := jsonv.Unmarshal(config)
+	v, err := dyn.Unmarshal(config)
 	if err != nil {
 		return c, err
 	}
@@ -515,7 +510,7 @@ func (c *Connections) Create(ctx context.Context, n New) (Connection, error) {
 	if err != nil {
 		return Connection{}, err
 	}
-	config, err := jsonv.Marshal(n.Config)
+	config, err := dyn.Marshal(n.Config)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -688,7 +683,7 @@ func (c *Connections) Update(ctx context.Context, id [16]byte, ch Change) (Conne
 				return err
 			}
 		}
-		cj, err := jsonv.Marshal(config)
+		cj, err := dyn.Marshal(config)
 		if err != nil {
 			return err
 		}

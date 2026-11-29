@@ -15,6 +15,7 @@ import (
 
 	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/transport/mem"
@@ -25,6 +26,7 @@ import (
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/apitest"
+	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/blobs"
 	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/facets"
@@ -37,14 +39,42 @@ import (
 // blobs, on Postgres. A principal plugin:<id> is that plugin's host half
 // serving no one, and plugin:<id>@user:<sub> serving that person.
 
-const notesManifest = `{"id": "notes", "contributes": {
-	"settings": [
-		{"key": "notes.fontSize", "title": "Font size", "type": "integer", "default": 14},
-		{"key": "notes.apiToken", "title": "API token", "type": "secret", "scopes": ["global"]}],
-	"connectionTypes": [{"id": "notes.remote", "title": "Remote notes", "test": true,
-		"fields": {"type": "object", "required": ["host", "token"], "properties": {
-			"host": {"type": "string", "minLength": 1}, "token": {"type": "string"}}},
-		"secret": ["token"]}]}}`
+// testCaller reads the actor from the call's principal: plugin:<id>[@<person>]
+// is a plugin's host half with every permission, except the plugin bare,
+// which has none.
+func testCaller(_ context.Context, call *session.ServerCall) api.Actor {
+	pr, _ := call.Principal()
+	if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
+		id, person, _ := strings.Cut(rest, "@")
+		a := api.Actor{Plugin: id, Principal: person}
+		if id != "bare" {
+			for p := range plugindef.Permissions {
+				a.Permissions = append(a.Permissions, p)
+			}
+		}
+		return a
+	}
+	return api.Actor{Principal: pr}
+}
+
+// notesDeclared are the settings and the type of connection the plugin
+// notes declares.
+func notesDeclared(t *testing.T) ([]settings.Declaration, []connections.Type) {
+	t.Helper()
+	ds := []settings.Declaration{
+		{Key: "notes.fontSize", Title: "Font size", Type: "integer", Default: int64(14)},
+		{Key: "notes.apiToken", Title: "API token", Type: "secret", Scopes: []settings.Scope{"global"}},
+	}
+	str := schema.Named(schema.TypeString)
+	token := plugindef.ConfigField("token", str, "Token", nil)
+	token.Annotations["rookery.ui.secret"] = cbor.AppendBool(nil, true)
+	f := plugindef.FeatureFacet("notes", "1.0.0", plugindef.ConfigField("host", str, "Host", nil), token)
+	ty, err := connections.TypeOf("notes", f, "remote", "Remote notes", "Config", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ds, []connections.Type{ty}
+}
 
 const (
 	notes   = "plugin:notes"
@@ -88,22 +118,16 @@ func newFacEnv(t *testing.T) (*env, facDeps) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	d := newFacDeps(t, ctx)
-	if err := d.settings.Declare(ctx, "notes", []byte(notesManifest)); err != nil {
+	ds, ts := notesDeclared(t)
+	if err := d.settings.Declare(ctx, "notes", ds); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.connections.Declare(ctx, "notes", []byte(notesManifest)); err != nil {
+	if err := d.connections.Declare(ctx, "notes", ts); err != nil {
 		t.Fatal(err)
 	}
 	p := apitest.NewFake().Open()
 	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Connections: d.connections, Blobs: d.blobs,
-		Caller: func(_ context.Context, call *session.ServerCall) api.Actor {
-			pr, _ := call.Principal()
-			if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
-				id, person, _ := strings.Cut(rest, "@")
-				return api.Actor{Plugin: id, Principal: person}
-			}
-			return api.Actor{Principal: pr}
-		}})
+		Caller: testCaller})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,6 +270,26 @@ func TestSettingsFacet(t *testing.T) {
 	}
 	_, err = e.call(mo, fs, "Settings.reset", st.MustStruct("ResetSetting", map[string]any{"namespace": "notes", "key": "notes.fontSize", "scope": st.Enum("Scope.global")}))
 	wantCode(t, "mo resetting the global value", err, status.PermissionDenied)
+}
+
+// A plugin calls only the facets its manifest's permissions grant.
+func TestPluginPermissions(t *testing.T) {
+	e, _ := newFacEnv(t)
+	st := e.ty("rookery.secrets")
+	in := st.MustStruct("SetSecret", map[string]any{"key": st.MustStruct("SecretKey", map[string]any{"namespace": "bare", "name": "api",
+		"scope": st.Enum("SecretScope.global")}), "value": []byte("x")})
+	_, err := e.call("plugin:bare", "rookery.secrets", "Secrets.set", in)
+	wantCode(t, "a plugin without secrets:read", err, status.PermissionDenied)
+	if err == nil || !strings.Contains(err.Error(), "secrets:read") {
+		t.Fatalf("the refusal names the permission: %v", err)
+	}
+	if _, err := e.call("plugin:with", "rookery.secrets", "Secrets.set", in); code(err) == status.PermissionDenied && strings.Contains(err.Error(), "plugin.json") {
+		t.Fatalf("a plugin with the permission: %v", err)
+	}
+	// Its types of connection need none.
+	if _, err := e.call("plugin:bare@user:mo", "rookery.connections", "Connections.types", nil); err != nil {
+		t.Fatalf("connections: %v", err)
+	}
 }
 
 func TestSecretsFacet(t *testing.T) {

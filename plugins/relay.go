@@ -186,7 +186,7 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 		fail(session.Errorf(status.Unavailable, "plugin %s is not running", r.plugin))
 		return
 	}
-	token, revoke := r.m.o.Host.Tokens().Issue(exthost.Grant{Plugin: r.plugin, Principal: who.Principal})
+	token, revoke := r.m.o.Host.Tokens().Issue(exthost.Grant{Plugin: r.plugin, Permissions: r.m.permissions(r.plugin), Principal: who.Principal})
 	defer revoke()
 	md := wire.Metadata{}
 	exthost.SetText(md, exthost.TokenKey, token)
