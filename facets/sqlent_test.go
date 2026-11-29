@@ -270,9 +270,7 @@ func TestSqlFacet(t *testing.T) {
 	}
 	stmt := func(sql string, params ...any) value.Struct {
 		ps := make([]any, len(params))
-		for i, p := range params {
-			ps[i] = p
-		}
+		copy(ps, params)
 		return ty.MustStruct("SqlStatement", map[string]any{"sql": sql, "params": ps})
 	}
 	const led = "plugin:ledger"
