@@ -17,8 +17,8 @@ const (
 	TJobId         uint64 = 69
 	TUserId        uint64 = 70
 	TSpaceId       uint64 = 71
-	TResourceId    uint64 = 72
-	TProvisionerId uint64 = 73
+	TMachineId     uint64 = 72
+	// 73 was ProvisionerId.
 	TRecordId      uint64 = 74
 	TBlobId        uint64 = 75
 	TLevel         uint64 = 76
@@ -40,8 +40,7 @@ const (
 	TProtocol      uint64 = 92
 	TArgument      uint64 = 93
 	TArgumentKind  uint64 = 94
-	TActionInfo    uint64 = 95
-	TActionResult  uint64 = 96
+	// 95 was ActionInfo and 96 ActionResult.
 	TProgress      uint64 = 97
 	TPluginId      uint64 = 98
 )
@@ -56,8 +55,7 @@ var (
 	JobId         = Named(TJobId)
 	UserId        = Named(TUserId)
 	SpaceId       = Named(TSpaceId)
-	ResourceId    = Named(TResourceId)
-	ProvisionerId = Named(TProvisionerId)
+	MachineId     = Named(TMachineId)
 	RecordId      = Named(TRecordId)
 	BlobId        = Named(TBlobId)
 	LevelT        = Named(TLevel)
@@ -73,8 +71,6 @@ var (
 	LogItem       = Named(TLogItem)
 	Endpoint      = Named(TEndpoint)
 	Argument      = Named(TArgument)
-	ActionInfo    = Named(TActionInfo)
-	ActionResult  = Named(TActionResult)
 	Progress      = Named(TProgress)
 	PluginId      = Named(TPluginId)
 )
@@ -95,8 +91,7 @@ func core(b *Builder) {
 	b.Alias(TJobId, "JobId", "A job's id, a UUIDv7.", UUID)
 	b.Alias(TUserId, "UserId", "A person's or a service account's id in Rookery, a UUIDv7.", UUID)
 	b.Alias(TSpaceId, "SpaceId", "A space's id, a UUIDv7.", UUID)
-	b.Alias(TResourceId, "ResourceId", "The id of something a provisioner made, a UUIDv7.", UUID)
-	b.Alias(TProvisionerId, "ProvisionerId", "A registered provisioner's id, a UUIDv7.", UUID)
+	b.Alias(TMachineId, "MachineId", "The id of a machine a provisioner made, a UUIDv7.", UUID)
 	b.Alias(TRecordId, "RecordId", "A row's id in a collection, a UUIDv7.", UUID)
 	b.Alias(TBlobId, "BlobId", "A blob's id, a UUIDv7.", UUID)
 	b.Alias(TPluginId, "PluginId", "A plugin's id, such as incus: lowercase letters, digits and -.", String)
@@ -187,7 +182,7 @@ func core(b *Builder) {
 		E(79, "size", "A size with its unit, such as 8GiB."),
 		E(80, "path", "A path on the machine it runs on."),
 		E(81, "list", "A list of text values."))
-	b.Struct(TArgument, "Argument", "One value an action or a provisioner takes.",
+	b.Struct(TArgument, "Argument", "One value a setting or a feature takes.",
 		F("name", String, "Its name, as a key of the arguments."),
 		F("label", String, "Its name for people."),
 		O("description", String, "What it means."),
@@ -195,18 +190,6 @@ func core(b *Builder) {
 		F("required", Bool, "Whether it must be given."),
 		O("default", ValueT, "Its value when it is not given."),
 		O("choices", List(ValueT), "The values it takes, when there is a fixed set."))
-	b.Struct(TActionInfo, "ActionInfo", "Something that can be done to a host, a provisioner or a resource.",
-		F("name", String, "Its name, to run it by."),
-		F("label", String, "Its name for people."),
-		O("description", String, "What it does."),
-		F("arguments", List(Argument), "What it takes."),
-		F("level", LevelT, "The level it needs."),
-		F("changes", Bool, "Whether it changes something. One that does runs as a job."),
-		O("confirm", String, "A question to ask a person before running it."),
-		O("unavailable", Precondition, "Why it cannot run now. Absent when it can."))
-	b.Union(TActionResult, "ActionResult", "What running an action gave.",
-		V("job", JobRef, "The job of an action that changes something."),
-		V("value", ValueT, "The answer of an action that only reads."))
 	b.Struct(TProgress, "Progress", "How far some work is.",
 		F("done", Uint, "Units done."),
 		O("total", Uint, "Units in all, when known."),
