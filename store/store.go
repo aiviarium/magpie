@@ -147,6 +147,13 @@ func (s *Store) Grants() api.Grants     { return grants{s} }
 func (s *Store) Leader() api.Leader     { return &leader{s: s} }
 func (s *Store) Changes() api.Changes   { return s }
 
+// Signal receives a value, coalesced, after a NOTIFY on rookery_signals
+// with key as its payload, and once after the listener reconnects, until
+// ctx ends.
+func (s *Store) Signal(ctx context.Context, key string) <-chan struct{} {
+	return s.sig.Subscribe(ctx, key)
+}
+
 func isUnique(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"

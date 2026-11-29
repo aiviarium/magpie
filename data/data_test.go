@@ -1,0 +1,673 @@
+package data
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/filter"
+	"github.com/aiviarium/rookery/platform/pgtest"
+	"github.com/aiviarium/rookery/platform/seal"
+	"github.com/aiviarium/rookery/platform/store"
+)
+
+const tasksManifest = `{"contributes": {
+  "spaceKinds": [{"id": "board", "title": "Board", "description": "Work in columns"}],
+  "collections": [
+    {"name": "tasks", "history": true, "trash": true,
+     "entity": {"scheme": "task", "title": "title"},
+     "fields": [
+      {"name": "n", "type": "sequence"},
+      {"name": "title", "type": "text", "required": true, "search": true},
+      {"name": "body", "type": "richtext", "search": true},
+      {"name": "status", "type": "enum", "values": ["todo", "doing", "done"], "default": "todo",
+       "transitions": {"todo": ["doing", "done"], "doing": ["done", "todo"]}},
+      {"name": "points", "type": "integer", "min": 0},
+      {"name": "weight", "type": "number"},
+      {"name": "key", "type": "text", "unique": true},
+      {"name": "labels", "type": "refs", "to": "label"},
+      {"name": "parent", "type": "ref", "to": "task"},
+      {"name": "due", "type": "date"},
+      {"name": "at", "type": "datetime"},
+      {"name": "meta", "type": "json"},
+      {"name": "raw", "type": "bytes"}
+     ]},
+    {"name": "notes", "scope": "user", "fields": [{"name": "text", "type": "text"}]},
+    {"name": "docs", "scope": "global", "fields": [{"name": "title", "type": "text"}]},
+    {"name": "events", "kind": "log", "retention": {"days": 30}, "fields": [{"name": "name", "type": "text"}, {"name": "ms", "type": "integer"}]},
+    {"name": "secrets", "scope": "global", "access": {"admin": true}, "fields": [{"name": "v", "type": "text"}]}
+  ]}}`
+
+type env struct {
+	ctx            context.Context
+	st             *store.Store
+	d              *Data
+	root, ann, bob api.Actor
+	tasks, alone   api.Actor // the tasks plugin for ann, and serving no one
+	space          [16]byte  // ann's board
+	tasksRef       Ref
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	kb := make([]byte, 32)
+	_, _ = rand.Read(kb)
+	key, _ := seal.NewKey(kb)
+	st, err := store.Open(ctx, store.Options{URL: pgtest.URL(t), Key: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	d, err := New(Options{Pool: st.Pool(), Platform: st, Signals: st, Poll: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"user:root", "user:ann", "user:bob"} {
+		if _, err := st.Users().Seen(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Install(ctx, "tasks", []byte(tasksManifest), InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e := &env{ctx: ctx, st: st, d: d,
+		root: api.Actor{Principal: "user:root"}, ann: api.Actor{Principal: "user:ann"}, bob: api.Actor{Principal: "user:bob"},
+		tasks: api.Actor{Plugin: "tasks", Principal: "user:ann"}, alone: api.Actor{Plugin: "tasks"},
+		tasksRef: Ref{"tasks", "tasks"}}
+	s, err := d.CreateSpace(ctx, e.ann, "Ann's board", "", "board")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.space = s.ID
+	return e
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func is(t *testing.T, err, want error, what string) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Fatalf("%s: got %v, want %v", what, err, want)
+	}
+}
+
+func (e *env) insert(t *testing.T, a api.Actor, vals api.Values) Row {
+	t.Helper()
+	r, err := e.d.Insert(e.ctx, a, Insert{Collection: e.tasksRef, Space: &e.space, Values: vals}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestWrites(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	r := e.insert(t, e.ann, api.Values{"title": "first", "points": int64(3), "labels": []any{"bug", "label://ui", "bug"},
+		"due": "2026-12-01", "at": "2026-11-29T10:00:00Z", "meta": map[string]any{"a": int64(1)}, "raw": []byte{0, 1},
+		"body": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "text", "text": "hello world"}}}})
+	if r.Rev != 1 || r.Values["n"] != int64(1) || r.Values["status"] != "todo" || r.CreatedBy != "user:ann" || *r.Space != e.space {
+		t.Fatalf("inserted %+v", r)
+	}
+	if l := r.Values["labels"].([]any); len(l) != 2 || l[0] != "label://bug" {
+		t.Fatalf("labels %v", l)
+	}
+	if r.Values["due"] != "2026-12-01" || !r.Values["at"].(time.Time).Equal(time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("times %v %v", r.Values["due"], r.Values["at"])
+	}
+	if m := r.Values["meta"].(map[string]any); m["a"] != int64(1) {
+		t.Fatalf("meta %v", m)
+	}
+	r2 := e.insert(t, e.ann, api.Values{"title": "second"})
+	if r2.Values["n"] != int64(2) {
+		t.Fatalf("sequence %v", r2.Values["n"])
+	}
+
+	_, err := e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{}}, "")
+	is(t, err, api.ErrInvalid, "a required field")
+	_, err = e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x", "nosuch": 1}}, "")
+	is(t, err, api.ErrInvalid, "an unknown field")
+	_, err = e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x", "points": int64(-1)}}, "")
+	is(t, err, api.ErrInvalid, "under min")
+	_, err = e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x", "status": "nope"}}, "")
+	is(t, err, api.ErrInvalid, "no enum value")
+	_, err = e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrInvalid, "no space")
+
+	// Unique.
+	e.insert(t, e.ann, api.Values{"title": "k", "key": "K1"})
+	_, err = e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "k2", "key": "K1"}}, "")
+	is(t, err, api.ErrExists, "a unique field")
+
+	// Update: patch, ops, ifRev, transitions.
+	one := uint64(1)
+	u, err := e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"status": "doing"},
+		Ops: []FieldOp{{Field: "points", Op: "increment", Value: int64(2)}, {Field: "labels", Op: "append", Value: "perf"},
+			{Field: "labels", Op: "removeValue", Value: "bug"}, {Field: "due", Op: "unset"}}, IfRev: &one}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Rev != 2 || u.Values["points"] != int64(5) || u.Values["due"] != nil || u.UpdatedBy != "user:ann" {
+		t.Fatalf("updated %+v", u)
+	}
+	if l := u.Values["labels"].([]any); len(l) != 2 || l[0] != "label://ui" || l[1] != "label://perf" {
+		t.Fatalf("labels %v", l)
+	}
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"title": "x"}, IfRev: &one}, "")
+	is(t, err, api.ErrConflict, "a stale rev")
+	if err == nil || !strings.Contains(err.Error(), "revision 2") {
+		t.Fatalf("the conflict names the current revision: %v", err)
+	}
+	must[Row](t)(e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"status": "done"}}, ""))
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"status": "todo"}}, "")
+	is(t, err, api.ErrInvalid, "out of a terminal state")
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"title": nil}}, "")
+	is(t, err, api.ErrInvalid, "clearing a required field")
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"points": int64(1)},
+		Ops: []FieldOp{{Field: "points", Op: "increment", Value: int64(1)}}}, "")
+	is(t, err, api.ErrInvalid, "a field in patch and ops")
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r2.ID, Ops: []FieldOp{{Field: "points", Op: "increment", Value: int64(1)}}}, "")
+	is(t, err, api.ErrInvalid, "incrementing null")
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"n": int64(9)}}, "")
+	is(t, err, api.ErrInvalid, "writing a sequence")
+
+	// History, newest first.
+	h, _, err := e.d.History(ctx, e.ann, e.tasksRef, r.ID, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 3 || h[0].Rev != 3 || h[2].Rev != 1 || h[0].By != "user:ann" {
+		t.Fatalf("history %+v", h)
+	}
+	if c := h[1].Changes["status"]; c.Before != "todo" || c.After != "doing" {
+		t.Fatalf("status change %+v", c)
+	}
+	if c := h[1].Changes["due"]; !c.HasBefore || c.HasAfter {
+		t.Fatalf("unset due %+v", c)
+	}
+	h1, next, err := e.d.History(ctx, e.ann, e.tasksRef, r.ID, 2, "")
+	if err != nil || len(h1) != 2 || next == "" {
+		t.Fatalf("a page of history: %v %v %q", h1, err, next)
+	}
+	h2, next, _ := e.d.History(ctx, e.ann, e.tasksRef, r.ID, 2, next)
+	if len(h2) != 1 || h2[0].Rev != 1 || next != "" {
+		t.Fatalf("the next page %+v %q", h2, next)
+	}
+
+	// Upsert on a unique field.
+	up := must[Row](t)(e.d.Upsert(ctx, e.ann, Upsert{Collection: e.tasksRef, Space: &e.space, On: []string{"key"}, Values: api.Values{"key": "K1", "title": "kk"}}, ""))
+	if up.Values["title"] != "kk" || up.Rev != 2 {
+		t.Fatalf("upsert updated %+v", up)
+	}
+	nw := must[Row](t)(e.d.Upsert(ctx, e.ann, Upsert{Collection: e.tasksRef, Space: &e.space, On: []string{"key"}, Values: api.Values{"key": "K2", "title": "new"}}, ""))
+	if nw.ID == up.ID || nw.Rev != 1 {
+		t.Fatalf("upsert inserted %+v", nw)
+	}
+	_, err = e.d.Upsert(ctx, e.ann, Upsert{Collection: e.tasksRef, Space: &e.space, On: []string{"title"}, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrInvalid, "upsert on no unique key")
+
+	// Trash, restore, purge.
+	del := must[Row](t)(e.d.Delete(ctx, e.ann, Delete{Collection: e.tasksRef, ID: r2.ID}))
+	if del.DeletedAt == nil {
+		t.Fatal("not in the trash")
+	}
+	if got := must[[]Row](t)(e.d.Get(ctx, e.ann, e.tasksRef, [][16]byte{r2.ID}, false)); len(got) != 0 {
+		t.Fatal("a trashed row is got")
+	}
+	if got := must[[]Row](t)(e.d.Get(ctx, e.ann, e.tasksRef, [][16]byte{r2.ID}, true)); len(got) != 1 {
+		t.Fatal("a trashed row is not got with trashed")
+	}
+	tr := must[Page](t)(e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, Trashed: true}))
+	if len(tr.Rows) != 1 || tr.Rows[0].ID != r2.ID {
+		t.Fatalf("the trash %+v", tr.Rows)
+	}
+	_, err = e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r2.ID, Patch: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrNotFound, "updating a trashed row")
+	res := must[Row](t)(e.d.Restore(ctx, e.ann, Restore{Collection: e.tasksRef, ID: r2.ID}))
+	if res.DeletedAt != nil {
+		t.Fatal("not restored")
+	}
+	must[Row](t)(e.d.Purge(ctx, e.ann, e.tasksRef, r2.ID))
+	_, err = e.d.Restore(ctx, e.ann, Restore{Collection: e.tasksRef, ID: r2.ID})
+	is(t, err, api.ErrNotFound, "restoring a purged row")
+}
+
+func TestAccess(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	r := e.insert(t, e.ann, api.Values{"title": "private"})
+
+	// Bob holds nothing on ann's board.
+	p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: e.tasksRef}))
+	if len(p.Rows) != 0 {
+		t.Fatal("bob reads ann's rows")
+	}
+	if n := must[uint64](t)(e.d.Count(ctx, e.bob, Query{Collection: e.tasksRef})); n != 0 {
+		t.Fatal("bob counts ann's rows")
+	}
+	if got := must[[]Row](t)(e.d.Get(ctx, e.bob, e.tasksRef, [][16]byte{r.ID}, false)); len(got) != 0 {
+		t.Fatal("bob gets ann's row")
+	}
+	_, err := e.d.Insert(ctx, e.bob, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrNotFound, "bob writes in a space he cannot see")
+	_, err = e.d.Update(ctx, e.bob, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrNotFound, "bob updates a row he cannot see")
+	_, _, err = e.d.History(ctx, e.bob, e.tasksRef, r.ID, 0, "")
+	is(t, err, api.ErrNotFound, "bob reads a row's history")
+
+	// With view, bob reads but does not write.
+	must[api.ResourceGrant](t)(e.st.Access().Grant(ctx, api.ResourceGrant{Resource: SpaceURI(e.space), Principal: "user:bob", Level: api.LevelView}))
+	if p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: e.tasksRef})); len(p.Rows) != 1 {
+		t.Fatal("bob with view does not read")
+	}
+	_, err = e.d.Update(ctx, e.bob, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrDenied, "bob with view updates")
+	_, err = e.d.Insert(ctx, e.bob, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrDenied, "bob with view inserts")
+	// With use, he writes but does not purge.
+	must[api.ResourceGrant](t)(e.st.Access().Grant(ctx, api.ResourceGrant{Resource: SpaceURI(e.space), Principal: "user:bob", Level: api.LevelUse}))
+	must[Row](t)(e.d.Update(ctx, e.bob, Update{Collection: e.tasksRef, ID: r.ID, Patch: api.Values{"title": "bob's"}}, ""))
+	_, err = e.d.Delete(ctx, e.bob, Delete{Collection: e.tasksRef, ID: r.ID, Purge: true})
+	is(t, err, api.ErrDenied, "bob with use purges")
+
+	// The root is an administrator.
+	if p := must[Page](t)(e.d.Find(ctx, e.root, Query{Collection: e.tasksRef})); len(p.Rows) != 1 {
+		t.Fatal("the administrator does not read")
+	}
+
+	// User rows are each person's own.
+	notes := Ref{"tasks", "notes"}
+	must[Row](t)(e.d.Insert(ctx, e.ann, Insert{Collection: notes, Values: api.Values{"text": "ann's"}}, ""))
+	must[Row](t)(e.d.Insert(ctx, e.bob, Insert{Collection: notes, Values: api.Values{"text": "bob's"}}, ""))
+	for _, c := range []struct {
+		a    api.Actor
+		want string
+	}{{e.ann, "ann's"}, {e.bob, "bob's"}, {e.tasks, "ann's"}} {
+		p := must[Page](t)(e.d.Find(ctx, c.a, Query{Collection: notes}))
+		if len(p.Rows) != 1 || p.Rows[0].Values["text"] != c.want {
+			t.Fatalf("%v reads notes %+v", c.a, p.Rows)
+		}
+	}
+	_, err = e.d.Insert(ctx, e.alone, Insert{Collection: notes, Values: api.Values{"text": "x"}}, "")
+	is(t, err, api.ErrDenied, "a plugin serving no one writes a user row")
+
+	// Global rows: everyone may use them; the maker owns theirs.
+	docs := Ref{"tasks", "docs"}
+	doc := must[Row](t)(e.d.Insert(ctx, e.ann, Insert{Collection: docs, Values: api.Values{"title": "handbook"}}, ""))
+	if p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: docs})); len(p.Rows) != 1 {
+		t.Fatal("bob does not read a global row")
+	}
+	if lv := must[api.Level](t)(e.st.Access().Level(ctx, "user:ann", RowURI("tasks", "docs", doc.ID))); lv != api.LevelManage {
+		t.Fatalf("ann's level on her global row: %v", lv)
+	}
+	// Once an administrator narrows the container, record grants count.
+	if err := e.st.Access().Revoke(ctx, PluginURI("tasks"), "*"); err != nil {
+		t.Fatal(err)
+	}
+	if p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: docs})); len(p.Rows) != 0 {
+		t.Fatal("bob reads a global row without a grant")
+	}
+	if p := must[Page](t)(e.d.Find(ctx, e.ann, Query{Collection: docs})); len(p.Rows) != 1 {
+		t.Fatal("ann does not read the row she owns")
+	}
+	must[api.ResourceGrant](t)(e.st.Access().Grant(ctx, api.ResourceGrant{Resource: RowURI("tasks", "docs", doc.ID), Principal: "user:bob", Level: api.LevelView}))
+	if p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: docs})); len(p.Rows) != 1 {
+		t.Fatal("bob does not read a global row granted to him")
+	}
+	_, err = e.d.Update(ctx, e.bob, Update{Collection: docs, ID: doc.ID, Patch: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrDenied, "bob with view on a global row")
+
+	// Plugins: their own collections only; serving no one, all of them.
+	if p := must[Page](t)(e.d.Find(ctx, e.alone, Query{Collection: e.tasksRef})); len(p.Rows) != 1 {
+		t.Fatal("the plugin serving no one does not read its rows")
+	}
+	other := api.Actor{Plugin: "other"}
+	_, err = e.d.Find(ctx, other, Query{Collection: e.tasksRef})
+	is(t, err, api.ErrDenied, "another plugin reads tasks")
+	_, err = e.d.Insert(ctx, api.Actor{Plugin: "other", Principal: "user:ann"}, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrDenied, "another plugin writes tasks for ann")
+
+	// Collections for administrators.
+	sec := Ref{"tasks", "secrets"}
+	_, err = e.d.Find(ctx, e.ann, Query{Collection: sec})
+	is(t, err, api.ErrDenied, "ann reads an administrators' collection")
+	must[Row](t)(e.d.Insert(ctx, e.root, Insert{Collection: sec, Values: api.Values{"v": "x"}}, ""))
+	must[Page](t)(e.d.Find(ctx, e.alone, Query{Collection: sec}))
+	_, err = e.d.Find(ctx, e.tasks, Query{Collection: sec})
+	is(t, err, api.ErrDenied, "the plugin for ann reads an administrators' collection")
+
+	// Rookery's own namespace is not written here.
+	_, err = e.d.Insert(ctx, e.root, Insert{Collection: Ref{Rookery, "anything"}, Values: api.Values{}}, "")
+	is(t, err, api.ErrDenied, "writing Rookery's collections")
+
+	// A disabled person reaches nothing.
+	u := must[api.User](t)(e.st.Users().GetByPrincipal(ctx, "user:bob"))
+	must[api.User](t)(e.st.Users().SetDisabled(ctx, u.ID, true))
+	_, err = e.d.Find(ctx, e.bob, Query{Collection: e.tasksRef})
+	is(t, err, api.ErrDenied, "a disabled person")
+}
+
+func TestQueries(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	parent := e.insert(t, e.ann, api.Values{"title": "the parent"})
+	for i, title := range []string{"alpha apples", "beta bananas", "gamma grapes", "delta dates", "epsilon eggs"} {
+		vals := api.Values{"title": title, "points": int64(i), "weight": float64(i) / 2, "parent": "task://" + filter.FormatUUID(parent.ID)}
+		if i%2 == 0 {
+			vals["status"] = "doing"
+		}
+		e.insert(t, e.ann, vals)
+	}
+	q := Query{Collection: e.tasksRef, Where: map[string]any{"points": map[string]any{"gte": int64(2)}},
+		OrderBy: []Order{{Field: "points", Descending: true}}, Limit: 2}
+	p := must[Page](t)(e.d.Find(ctx, e.ann, q))
+	if len(p.Rows) != 2 || p.Rows[0].Values["title"] != "epsilon eggs" || p.Next == "" {
+		t.Fatalf("page 1 %+v", p)
+	}
+	q.After = p.Next
+	p = must[Page](t)(e.d.Find(ctx, e.ann, q))
+	if len(p.Rows) != 1 || p.Rows[0].Values["title"] != "gamma grapes" || p.Next != "" {
+		t.Fatalf("page 2 %+v", p)
+	}
+	p = must[Page](t)(e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, Where: map[string]any{"or": []any{
+		map[string]any{"status": "doing"}, map[string]any{"title": map[string]any{"in": []any{"beta bananas"}}}}}}))
+	if len(p.Rows) != 4 {
+		t.Fatalf("or %d", len(p.Rows))
+	}
+	p = must[Page](t)(e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, Search: "grapes"}))
+	if len(p.Rows) != 1 || p.Rows[0].Values["title"] != "gamma grapes" {
+		t.Fatalf("search %+v", p.Rows)
+	}
+	p = must[Page](t)(e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, Select: []string{"title"}, Include: []string{"parent"}, Limit: 1,
+		OrderBy: []Order{{Field: "n", Descending: true}}}))
+	if len(p.Rows[0].Values) != 1 || len(p.Included) != 1 || p.Included[0].Row.ID != parent.ID {
+		t.Fatalf("select and include %+v", p)
+	}
+	_, err := e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, Where: map[string]any{"nosuch": 1}})
+	is(t, err, api.ErrInvalid, "an unknown field")
+	_, err = e.d.Find(ctx, e.ann, Query{Collection: e.tasksRef, OrderBy: []Order{{Field: "meta"}}})
+	is(t, err, api.ErrInvalid, "ordering by json")
+	_, err = e.d.Find(ctx, e.ann, Query{Collection: Ref{"tasks", "nosuch"}})
+	is(t, err, api.ErrNotFound, "no collection")
+	if n := must[uint64](t)(e.d.Count(ctx, e.ann, Query{Collection: e.tasksRef, Where: map[string]any{"status": "doing"}})); n != 3 {
+		t.Fatalf("count %d", n)
+	}
+	g := must[[]Group](t)(e.d.Aggregate(ctx, e.ann, Aggregate{Collection: e.tasksRef, GroupBy: []string{"status"},
+		Measures: []Measure{{Op: "count", As: "n"}, {Op: "sum", Field: "points", As: "points"}, {Op: "avg", Field: "weight", As: "w"}, {Op: "max", Field: "title", As: "last"}},
+		OrderBy:  []Order{{Field: "n", Descending: true}}}))
+	if len(g) != 2 || g[0].Group["status"] != "doing" || g[0].Values["n"] != int64(3) || g[0].Values["points"] != int64(6) ||
+		g[1].Values["points"] != int64(4) || g[0].Values["last"] != "gamma grapes" {
+		t.Fatalf("aggregate %+v", g)
+	}
+	_, err = e.d.Aggregate(ctx, e.ann, Aggregate{Collection: e.tasksRef, Measures: []Measure{{Op: "sum", Field: "title", As: "x"}}})
+	is(t, err, api.ErrInvalid, "a sum of text")
+	if g := must[[]Group](t)(e.d.Aggregate(ctx, e.bob, Aggregate{Collection: e.tasksRef, Measures: []Measure{{Op: "count", As: "n"}}})); len(g) != 1 || g[0].Values["n"] != int64(0) {
+		t.Fatalf("bob's aggregate %+v", g)
+	}
+	cs := must[[]*Collection](t)(e.d.Collections(ctx, "tasks"))
+	if len(cs) != 5 {
+		t.Fatalf("collections %d", len(cs))
+	}
+}
+
+func TestBatchAndIdempotency(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	ops := []Op{
+		{Insert: &Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "one"}}},
+		{Publish: &Publish{Topic: "tasks.changed", Payload: map[string]any{"x": int64(1)}}},
+		{Enqueue: &Enqueue{Kind: "tasks.index", Params: api.Values{"a": "b"}}},
+	}
+	rs, err := e.d.Batch(ctx, e.tasks, ops, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs[0].Row == nil || rs[1].Published == 0 || rs[2].Job == nil {
+		t.Fatalf("results %+v", rs)
+	}
+	j := must[api.Job](t)(e.st.Jobs().Get(ctx, *rs[2].Job))
+	if j.Kind != "tasks.index" {
+		t.Fatalf("job %+v", j)
+	}
+	// One failing op rolls back every one.
+	before := must[uint64](t)(e.d.Count(ctx, e.ann, Query{Collection: e.tasksRef}))
+	_, err = e.d.Batch(ctx, e.tasks, []Op{
+		{Insert: &Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "two"}}},
+		{Insert: &Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{}}},
+	}, "")
+	var oe *OpError
+	if !errors.As(err, &oe) || oe.Index != 1 || !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("a failing op: %v", err)
+	}
+	if after := must[uint64](t)(e.d.Count(ctx, e.ann, Query{Collection: e.tasksRef})); after != before {
+		t.Fatal("a failed batch wrote")
+	}
+	_, err = e.d.Batch(ctx, e.ann, ops[1:2], "")
+	is(t, err, api.ErrDenied, "a person publishes in a batch")
+
+	// Idempotency keys.
+	in := Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "keyed"}}
+	a := must[Row](t)(e.d.Insert(ctx, e.ann, in, "k1"))
+	b := must[Row](t)(e.d.Insert(ctx, e.ann, in, "k1"))
+	if a.ID != b.ID {
+		t.Fatal("a repeat with the key inserted again")
+	}
+	in.Values = api.Values{"title": "other"}
+	_, err = e.d.Insert(ctx, e.ann, in, "k1")
+	is(t, err, api.ErrInvalid, "another request with the key")
+	c := must[Row](t)(e.d.Insert(ctx, e.bob, Insert{Collection: Ref{"tasks", "notes"}, Values: api.Values{"text": "x"}}, "k1"))
+	if c.ID == a.ID {
+		t.Fatal("keys are not each caller's own")
+	}
+	// Concurrent repeats make one row.
+	var wg sync.WaitGroup
+	ids := make([][16]byte, 8)
+	errs := make([]error, 8)
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "race"}}, "k2")
+			ids[i], errs[i] = r.ID, err
+		}()
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("concurrent keyed inserts: %v %v", errs[i], ids)
+		}
+	}
+	// Import: the rows that fail are reported, the rest commit.
+	ir := must[ImportResult](t)(e.d.Import(ctx, e.ann, Import{Collection: e.tasksRef, Space: &e.space,
+		Rows: []api.Values{{"title": "i1", "key": "I1"}, {"key": "bad"}, {"title": "i3", "key": "I1"}, {"title": "i4"}}}))
+	if ir.Inserted != 2 || len(ir.Failed) != 2 || ir.Failed[0].Index != 1 || !errors.Is(ir.Failed[1].Err, api.ErrExists) {
+		t.Fatalf("import %+v", ir)
+	}
+	ir = must[ImportResult](t)(e.d.Import(ctx, e.ann, Import{Collection: e.tasksRef, Space: &e.space, Upsert: true, On: []string{"key"},
+		Rows: []api.Values{{"title": "i1 again", "key": "I1"}, {"title": "i5", "key": "I5"}}}))
+	if ir.Inserted != 1 || ir.Updated != 1 || len(ir.Failed) != 0 {
+		t.Fatalf("import upsert %+v", ir)
+	}
+	_, err = e.d.Import(ctx, e.bob, Import{Collection: e.tasksRef, Space: &e.space, Rows: []api.Values{{"title": "x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentWrites(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	r := e.insert(t, e.ann, api.Values{"title": "counter", "points": int64(0)})
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: r.ID, Ops: []FieldOp{{Field: "points", Op: "increment", Value: int64(1)}}}, ""); err != nil {
+				t.Error(err)
+			}
+			if _, err := e.d.Upsert(ctx, e.ann, Upsert{Collection: e.tasksRef, Space: &e.space, On: []string{"key"}, Values: api.Values{"key": "once", "title": "u"}}, ""); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got := must[[]Row](t)(e.d.Get(ctx, e.ann, e.tasksRef, [][16]byte{r.ID}, false))
+	if got[0].Values["points"] != int64(10) || got[0].Rev != 11 {
+		t.Fatalf("increments lost: %+v", got[0])
+	}
+	if n := must[uint64](t)(e.d.Count(ctx, e.ann, Query{Collection: e.tasksRef, Where: map[string]any{"key": "once"}})); n != 1 {
+		t.Fatalf("concurrent upserts made %d rows", n)
+	}
+	// The feed's seqs are in commit order with no gaps.
+	var n, max int64
+	if err := e.st.Pool().QueryRow(ctx, "SELECT count(*), max(seq) FROM rookery.changes").Scan(&n, &max); err != nil || n != max {
+		t.Fatalf("feed %d rows up to %d: %v", n, max, err)
+	}
+}
+
+func TestLiveAndFeed(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	a := e.insert(t, e.ann, api.Values{"title": "a", "status": "doing"})
+	events := make(chan LiveEvent, 16)
+	go func() {
+		_ = e.d.Live(ctx, e.ann, Query{Collection: e.tasksRef, Where: map[string]any{"status": "doing"}}, func(ev LiveEvent) error {
+			events <- ev
+			return nil
+		})
+	}()
+	next := func() LiveEvent {
+		t.Helper()
+		select {
+		case ev := <-events:
+			return ev
+		case <-ctx.Done():
+			t.Fatal("no live event")
+		}
+		return LiveEvent{}
+	}
+	if ev := next(); ev.Page == nil || len(ev.Page.Rows) != 1 || ev.Page.Rows[0].ID != a.ID {
+		t.Fatalf("first page %+v", ev)
+	}
+	b := e.insert(t, e.ann, api.Values{"title": "b", "status": "doing"})
+	if ev := next(); ev.Change == nil || ev.Change.Op != "added" || ev.Change.ID != b.ID {
+		t.Fatalf("added %+v", ev)
+	}
+	e.insert(t, e.ann, api.Values{"title": "not matching"})
+	must[Row](t)(e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: a.ID, Patch: api.Values{"title": "a2"}}, ""))
+	if ev := next(); ev.Change == nil || ev.Change.Op != "changed" || ev.Change.Row.Values["title"] != "a2" {
+		t.Fatalf("changed %+v", ev)
+	}
+	must[Row](t)(e.d.Update(ctx, e.ann, Update{Collection: e.tasksRef, ID: b.ID, Patch: api.Values{"status": "done"}}, ""))
+	if ev := next(); ev.Change == nil || ev.Change.Op != "removed" || ev.Change.ID != b.ID {
+		t.Fatalf("removed %+v", ev)
+	}
+
+	// The feed: the plugin's own collections, from a position.
+	err := e.d.Changes(ctx, e.ann, []Ref{e.tasksRef}, nil, func(FeedEvent) error { return nil })
+	is(t, err, api.ErrDenied, "a person follows the feed")
+	zero := uint64(0)
+	var got []FeedEvent
+	fctx, fcancel := context.WithCancel(ctx)
+	err = e.d.Changes(fctx, e.alone, []Ref{e.tasksRef}, &zero, func(ev FeedEvent) error {
+		got = append(got, ev)
+		if len(got) == 5 {
+			fcancel()
+		}
+		return nil
+	})
+	fcancel()
+	if !errors.Is(err, context.Canceled) || len(got) != 5 {
+		t.Fatalf("feed: %v %d", err, len(got))
+	}
+	if got[0].Op != "insert" || got[0].ID != a.ID || got[3].Op != "update" || got[0].By != "user:ann" || got[0].Row == nil {
+		t.Fatalf("feed events %+v", got)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Seq <= got[i-1].Seq {
+			t.Fatal("the feed is out of order")
+		}
+	}
+	// A position the feed no longer reaches is out of range.
+	if _, err := e.st.Pool().Exec(ctx, "UPDATE rookery.change_counter SET trimmed_through = 3"); err != nil {
+		t.Fatal(err)
+	}
+	err = e.d.Changes(ctx, e.alone, []Ref{e.tasksRef}, &zero, func(FeedEvent) error { return nil })
+	var fe *api.FailureError
+	if !errors.As(err, &fe) || fe.Failure.Reason != "data.feed.trimmed" {
+		t.Fatalf("a trimmed feed: %v", err)
+	}
+}
+
+func TestSpaces(t *testing.T) {
+	e := setup(t)
+	ctx := e.ctx
+	ss := must[[]Space](t)(e.d.Spaces(ctx, e.ann))
+	if len(ss) != 2 || !ss[0].Personal || ss[0].Slug != "~ann" || ss[0].Owner != "user:ann" || ss[1].ID != e.space || ss[1].Level != api.LevelManage {
+		t.Fatalf("ann's spaces %+v", ss)
+	}
+	bobs := must[[]Space](t)(e.d.Spaces(ctx, e.bob))
+	if len(bobs) != 1 || !bobs[0].Personal || bobs[0].Owner != "user:bob" {
+		t.Fatalf("bob's spaces %+v", bobs)
+	}
+	// Only the owner reaches a personal space; others find nothing.
+	_, err := e.d.Space(ctx, e.bob, SpaceRef{Slug: "~ann"})
+	is(t, err, api.ErrNotFound, "bob reads ann's personal space")
+	_, err = e.d.Space(ctx, e.bob, SpaceRef{ID: &e.space})
+	is(t, err, api.ErrNotFound, "bob reads ann's board")
+	if s := must[Space](t)(e.d.Space(ctx, e.ann, SpaceRef{Personal: true})); s.ID != ss[0].ID {
+		t.Fatal("the personal ref")
+	}
+	if s := must[Space](t)(e.d.Space(ctx, e.ann, SpaceRef{Slug: "ann-s-board"})); s.ID != e.space {
+		t.Fatalf("by slug %+v", s)
+	}
+	// Personal spaces hold rows like any other.
+	pid := ss[0].ID
+	must[Row](t)(e.d.Insert(ctx, e.ann, Insert{Collection: e.tasksRef, Space: &pid, Values: api.Values{"title": "mine"}}, ""))
+	_, err = e.d.Insert(ctx, e.bob, Insert{Collection: e.tasksRef, Space: &pid, Values: api.Values{"title": "x"}}, "")
+	is(t, err, api.ErrNotFound, "bob writes in ann's personal space")
+
+	_, err = e.d.CreateSpace(ctx, e.bob, "Ann's board", "ann-s-board", "board")
+	is(t, err, api.ErrExists, "a taken slug")
+	s2 := must[Space](t)(e.d.CreateSpace(ctx, e.bob, "Ann's board", "", "board"))
+	if s2.Slug != "ann-s-board-2" || s2.Owner != "user:bob" || s2.Level != api.LevelManage {
+		t.Fatalf("a free slug %+v", s2)
+	}
+	_, err = e.d.CreateSpace(ctx, e.bob, "x", "", "nosuch")
+	is(t, err, api.ErrInvalid, "an unknown kind")
+	_, err = e.d.CreateSpace(ctx, e.bob, "x", "", PersonalKind)
+	is(t, err, api.ErrInvalid, "a second personal space")
+	_, err = e.d.CreateSpace(ctx, e.bob, "x", "Bad Slug", "board")
+	is(t, err, api.ErrInvalid, "a bad slug")
+
+	must[api.ResourceGrant](t)(e.st.Access().Grant(ctx, api.ResourceGrant{Resource: SpaceURI(e.space), Principal: "user:bob", Level: api.LevelUse}))
+	name := "Renamed"
+	_, err = e.d.UpdateSpace(ctx, e.bob, e.space, &name, nil)
+	is(t, err, api.ErrDenied, "bob renames with use")
+	slug := "board"
+	u := must[Space](t)(e.d.UpdateSpace(ctx, e.ann, e.space, &name, &slug))
+	if u.Name != "Renamed" || u.Slug != "board" {
+		t.Fatalf("renamed %+v", u)
+	}
+	ks := must[[]SpaceKind](t)(e.d.SpaceKinds(ctx))
+	if len(ks) != 1 || ks[0].Kind != "board" || ks[0].Plugin != "tasks" || ks[0].Description != "Work in columns" {
+		t.Fatalf("kinds %+v", ks)
+	}
+}
