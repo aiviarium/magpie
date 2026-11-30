@@ -73,8 +73,14 @@ var Types = []string{"string", "number", "integer", "boolean", "enum", "text", "
 
 // Rookery are Rookery's own settings, of namespace rookery.
 var Rookery = []Declaration{
-	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal},
+	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal}, Category: "Server",
 		Description: "What Sparrow calls this hub in place of \"Sparrow\"."},
+	{Namespace: "rookery", Key: "rookery.timezone", Title: "Time zone", Type: "string", Category: "Region",
+		Description: "An IANA time zone, such as Europe/Berlin, for times shown and things scheduled. Empty: the device's."},
+	{Namespace: "rookery", Key: "rookery.locale", Title: "Language and region", Type: "string", Category: "Region",
+		Description: "A language tag, such as en-GB or de-DE, for dates and numbers. Empty: the device's."},
+	{Namespace: "rookery", Key: "rookery.weekStart", Title: "First day of the week", Type: "enum", Category: "Region",
+		Enum: []string{"monday", "sunday", "saturday"}, Default: "monday"},
 }
 
 // NameKey is the setting that names the hub in Sparrow's UI.
