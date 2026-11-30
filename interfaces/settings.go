@@ -6,9 +6,11 @@ import . "github.com/aiviarium/rookery/interfaces/idl"
 // is set at a layer: the namespace's changed default, the installation
 // (global), a machine (host), a space, the caller (user), or the caller in
 // one space (member). A read resolves through the layers from the weakest:
-// default, global, the machine, each space from the outermost to the one
-// named, the caller, the caller in that space. A value covers the ones
-// before it, and a locked one ends the chain. A plugin's settings are the
+// default, the deployment's (the server config's defaults), global, the
+// machine, each space from the outermost to the one named, the caller,
+// the caller in that space. A value covers the ones before it, and a
+// locked one ends the chain. Values the server config fixes come first,
+// locked. A plugin's settings are the
 // fields of the struct its definition names in settings (rookery.plugins
 // PluginDefinition): the field <field> is the key <plugin>.<field>, and
 // its type and rookery.ui.* annotations are its declaration.
@@ -19,7 +21,9 @@ func settingsDef(b *Builder) {
 		E(130, "space", "For a space and the spaces in it, by those who manage it."),
 		E(131, "user", "For the caller alone."),
 		E(132, "host", "For one machine, by an administrator."),
-		E(133, "member", "For the caller alone, in one space."))
+		E(133, "member", "For the caller alone, in one space."),
+		E(134, "deployment", "From the server's config file, just above the declared default. Not set through the API."),
+		E(135, "fixed", "Fixed by the server's config file, over every other layer. Not set through the API."))
 	key := b.Struct(129, "SettingKey", "A setting.",
 		F("namespace", String, "The plugin, or rookery."),
 		F("key", String, "The setting: <plugin>.<field> for a plugin's."),
