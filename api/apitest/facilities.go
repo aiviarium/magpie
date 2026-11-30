@@ -384,7 +384,7 @@ func topics(t *testing.T, f api.Facilities) {
 	if m == nil || m.Seq != last || m.Payload != int64(2) {
 		t.Fatalf("second: %+v", m)
 	}
-	dead, err := tp.Nack(c, "t", "all", last, api.Failure{Code: 14, Message: "busy"}, 50*time.Millisecond)
+	dead, err := tp.Nack(c, "t", "all", last, api.Failure{Code: 14, Message: "busy"}, time.Second) // long enough that the next read comes before it, even on a slow runner
 	must(t, err)
 	if dead {
 		t.Fatal("dead after one nack")
