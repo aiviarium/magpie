@@ -3,6 +3,7 @@ package settings_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -214,7 +215,7 @@ func TestChain(t *testing.T) {
 	for _, a := range chain {
 		got = append(got, string(a.Scope)+" "+a.Subject())
 	}
-	want := []string{"default ", "global ", "host host:h1", "space space:0a000000000000000000000000000000",
+	want := []string{"fixed ", "default ", "deployment ", "global ", "host host:h1", "space space:0a000000000000000000000000000000",
 		"space space:0b000000000000000000000000000000", "space space:0c000000000000000000000000000000", "user user:ada",
 		"member user:ada@space:0c000000000000000000000000000000"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -283,5 +284,75 @@ func TestChain(t *testing.T) {
 	ns, err := s.Namespaces(ctx)
 	if err != nil || len(ns) != 2 || ns[0].Namespace != "rookery" || ns[1].Count != 5 {
 		t.Fatalf("namespaces: %+v %v", ns, err)
+	}
+}
+
+// The server config's defaults sit just above the declared ones, and its
+// fixed values hold over every layer; neither is written to the table, and
+// neither can be set or taken away here.
+func TestServerConfigValues(t *testing.T) {
+	_, pool, ctx := open(t)
+	key, err := seal.ParseKey(seal.Generate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := settings.New(settings.Options{Pool: pool, Key: key,
+		Deployment: map[string]json.RawMessage{"notes.fontSize": json.RawMessage(`16`), "notes.wrap": json.RawMessage(`"not a boolean"`)},
+		Fixed:      map[string]json.RawMessage{"notes.theme": json.RawMessage(`"dark"`), "notes.apiToken": json.RawMessage(`"from-config"`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Declare(ctx, "notes", declared()); err != nil {
+		t.Fatal(err)
+	}
+	space := [16]byte{2}
+	ada := settings.Target{Principal: "user:ada", Space: &space}
+	get := func(k string) settings.Resolved {
+		t.Helper()
+		r, err := s.Get(ctx, "notes", k, ada)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := get("notes.fontSize"); r.Value != int64(16) || r.From != settings.ScopeDeployment {
+		t.Fatalf("the deployment's default: %+v", r)
+	}
+	if err := s.Set(ctx, "notes", "notes.fontSize", settings.At{Scope: settings.ScopeGlobal}, int64(18), false, "user:root"); err != nil {
+		t.Fatal(err)
+	}
+	if r := get("notes.fontSize"); r.Value != int64(18) || r.From != settings.ScopeGlobal {
+		t.Fatalf("the server's value covers the deployment's: %+v", r)
+	}
+	if r := get("notes.wrap"); r.Value != nil || r.From != "" || len(r.Layers) != 5 {
+		t.Fatalf("a config value that does not fit is left out: %+v", r)
+	}
+	if err := s.Set(ctx, "notes", "notes.theme", settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, "light", false, "user:ada"); err != nil {
+		t.Fatal(err)
+	}
+	r := get("notes.theme")
+	if r.Value != "dark" || r.From != settings.ScopeFixed || !r.Locked || r.Layers[0].At.Scope != settings.ScopeFixed || !r.Layers[0].Locked {
+		t.Fatalf("a fixed value holds over the person's: %+v", r)
+	}
+	if v, ok, err := s.SecretValue(ctx, "notes", "notes.apiToken", settings.Target{}); err != nil || !ok || v != "from-config" {
+		t.Fatalf("a fixed secret: %q %v %v", v, ok, err)
+	}
+	if r := get("notes.apiToken"); r.Value != nil || r.Layers[0].Value != nil {
+		t.Fatalf("a secret from the config never comes back: %+v", r)
+	}
+	for _, sc := range []settings.Scope{settings.ScopeDeployment, settings.ScopeFixed} {
+		if err := s.Set(ctx, "notes", "notes.theme", settings.At{Scope: sc}, "light", false, "user:root"); !errors.Is(err, api.ErrInvalid) {
+			t.Errorf("setting at %s: %v", sc, err)
+		}
+		if _, err := s.Reset(ctx, "notes", "notes.theme", settings.At{Scope: sc}); !errors.Is(err, api.ErrInvalid) {
+			t.Errorf("resetting at %s: %v", sc, err)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM rookery.setting_values WHERE scope IN ('deployment', 'fixed')").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("config values in the table: %d %v", n, err)
+	}
+	if _, err := settings.New(settings.Options{Pool: pool, Key: key, Fixed: map[string]json.RawMessage{"nodot": json.RawMessage(`1`)}}); err == nil {
+		t.Fatal("a config key without a namespace")
 	}
 }

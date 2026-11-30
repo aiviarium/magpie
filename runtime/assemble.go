@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,7 +38,10 @@ type PartsOptions struct {
 	DataDir string
 	// HooksAddr is the /hooks listener's address; "" leaves it off.
 	HooksAddr string
-	Log       *slog.Logger
+	// SettingsDefaults and SettingsFixed are the server config's values
+	// of settings (settings.Options Deployment and Fixed).
+	SettingsDefaults, SettingsFixed map[string]json.RawMessage
+	Log                             *slog.Logger
 }
 
 // Parts are the platform's parts beyond the facilities, built
@@ -112,7 +116,8 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: settings.Rookery, Log: log.With("part", "settings")})
+		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: settings.Rookery,
+			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})
 	step("connections", func() (e error) {

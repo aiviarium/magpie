@@ -11,6 +11,11 @@
 // for the platform's own use, such as handing it to the plugin that
 // declares it.
 //
+// The server's config can add two layers no one edits in the app: values
+// of the deployment (Options.Deployment), just above the defaults, and
+// fixed values (Options.Fixed), which hold over every layer. They live in
+// memory and are never written to the table.
+//
 // Who may set what is the facet's to decide (platform/facets). This
 // package keeps the declarations and the values.
 package settings
@@ -48,7 +53,14 @@ const (
 	ScopeSpace   Scope = "space"
 	ScopeUser    Scope = "user"
 	ScopeMember  Scope = "member"
+	// ScopeDeployment and ScopeFixed are the server config's layers, read
+	// only: its defaults, and the values it fixes for everyone.
+	ScopeDeployment Scope = "deployment"
+	ScopeFixed      Scope = "fixed"
 )
+
+// fromConfig reports whether s is one of the server config's layers.
+func (s Scope) fromConfig() bool { return s == ScopeDeployment || s == ScopeFixed }
 
 // Valid reports whether s is a scope.
 func (s Scope) Valid() bool {
@@ -110,7 +122,7 @@ func (d Declaration) Secret() bool { return d.Type == "secret" }
 // Allows reports whether a value may be set at a scope. The default may
 // always be changed.
 func (d Declaration) Allows(s Scope) bool {
-	if s == ScopeDefault {
+	if s == ScopeDefault || s.fromConfig() {
 		return true
 	}
 	if len(d.Scopes) == 0 {
@@ -226,7 +238,12 @@ type Options struct {
 	Key  *seal.Key
 	// Builtin are Rookery's own declarations, of namespace rookery.
 	Builtin []Declaration
-	Log     *slog.Logger
+	// Deployment and Fixed are the server config's values by key, such as
+	// "rookery.timezone", as JSON: its defaults, which every other layer
+	// covers, and the values it fixes, which cover every other layer. A
+	// value that does not fit its declaration is left out, with a warning.
+	Deployment, Fixed map[string]json.RawMessage
+	Log               *slog.Logger
 }
 
 // Settings are the declared settings and their values.
@@ -236,6 +253,9 @@ type Settings struct {
 
 	mu      sync.Mutex
 	builtin map[string]map[string]Declaration
+	// config are the server config's values by scope and key, as JSON.
+	config map[Scope]map[string][]byte
+	warned sync.Map // the config values that did not fit, warned about once
 }
 
 // New makes Settings.
@@ -243,9 +263,24 @@ func New(o Options) (*Settings, error) {
 	if o.Pool == nil || o.Key == nil {
 		return nil, errors.New("settings: a pool and a sealing key are required")
 	}
-	s := &Settings{o: o, log: o.Log, builtin: map[string]map[string]Declaration{}}
+	s := &Settings{o: o, log: o.Log, builtin: map[string]map[string]Declaration{}, config: map[Scope]map[string][]byte{}}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
+	}
+	for sc, vs := range map[Scope]map[string]json.RawMessage{ScopeDeployment: o.Deployment, ScopeFixed: o.Fixed} {
+		s.config[sc] = map[string][]byte{}
+		for k, raw := range vs {
+			if i := strings.IndexByte(k, '.'); i <= 0 || i == len(k)-1 {
+				return nil, fmt.Errorf("settings: the server config's %s value %q is not named <namespace>.<name>", sc, k)
+			}
+			v, err := dyn.Unmarshal(raw)
+			if err != nil {
+				return nil, fmt.Errorf("settings: the server config's %s value %s: %w", sc, k, err)
+			}
+			if s.config[sc][k], err = dyn.Marshal(v); err != nil {
+				return nil, fmt.Errorf("settings: the server config's %s value %s: %w", sc, k, err)
+			}
+		}
 	}
 	for _, d := range o.Builtin {
 		if err := validDecl(d); err != nil {
@@ -419,6 +454,8 @@ func sealContext(namespace, key string, at At) string {
 
 func (a At) check() error {
 	switch a.Scope {
+	case ScopeDeployment, ScopeFixed:
+		return fmt.Errorf("%w: %s values come from the server's config file", api.ErrInvalid, a.Scope)
 	case ScopeDefault, ScopeGlobal:
 	case ScopeHost:
 		if a.Host == "" {
@@ -483,10 +520,12 @@ func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (boo
 }
 
 // Chain is the layers a target resolves through, from the weakest:
-// default, global, the host, each space from the outermost to the
-// target's, the person, the person in the target's space.
+// default, the deployment's, global, the host, each space from the
+// outermost to the target's, the person, the person in the target's
+// space. The server config's fixed values come first, locked, so they
+// hold over the rest.
 func (s *Settings) Chain(ctx context.Context, t Target) ([]At, error) {
-	out := []At{{Scope: ScopeDefault}, {Scope: ScopeGlobal}}
+	out := []At{{Scope: ScopeFixed}, {Scope: ScopeDefault}, {Scope: ScopeDeployment}, {Scope: ScopeGlobal}}
 	if t.Host != "" {
 		out = append(out, At{Scope: ScopeHost, Host: t.Host})
 	}
@@ -580,6 +619,12 @@ func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Re
 			continue
 		}
 		r, ok := set[at.key()]
+		if at.Scope.fromConfig() {
+			// The config's layers show only where they hold a value.
+			if r, ok = s.configValue(d, at.Scope); !ok {
+				continue
+			}
+		}
 		l := Layer{At: at, Set: ok, Locked: ok && r.locked}
 		if ok && !d.Secret() {
 			v, err := dyn.Unmarshal(r.value)
@@ -601,6 +646,27 @@ func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Re
 		out.FromAt = At{Scope: ScopeDefault}
 	}
 	return out, winner, nil
+}
+
+// configValue is the server config's value of a setting at one of its
+// layers, if it has one that fits the declaration. A fixed value is
+// locked.
+func (s *Settings) configValue(d Declaration, sc Scope) (stored, bool) {
+	raw, ok := s.config[sc][d.Key]
+	if !ok {
+		return stored{}, false
+	}
+	v, err := dyn.Unmarshal(raw)
+	if err == nil {
+		err = d.Check(v)
+	}
+	if err != nil {
+		if _, seen := s.warned.LoadOrStore(string(sc)+"|"+d.Key, true); !seen {
+			s.log.Warn("a value in the server's config does not fit its setting, and is left out", "scope", sc, "key", d.Key, "err", err)
+		}
+		return stored{}, false
+	}
+	return stored{value: raw, locked: sc == ScopeFixed}, true
 }
 
 // Get resolves one setting for a target.
@@ -712,6 +778,13 @@ func (s *Settings) SecretValue(ctx context.Context, namespace, key string, t Tar
 		return "", false, err
 	}
 	if r.From == "" {
+		return "", false, nil
+	}
+	if r.FromAt.Scope.fromConfig() {
+		v, err := dyn.Unmarshal(w.value)
+		if str, isStr := v.(string); err == nil && isStr {
+			return str, true, nil
+		}
 		return "", false, nil
 	}
 	if r.FromAt.Scope == ScopeDefault && w.sealed == nil {
