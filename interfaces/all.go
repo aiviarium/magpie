@@ -3,7 +3,7 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.3.0", "host.<id>, published by rookeryd on every managed host",
+	Host = define("rookery.host", "1.4.0", "host.<id>, published by rookeryd on every managed host",
 		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
@@ -15,7 +15,7 @@ var (
 		"An applied plugin feature: its state (the config it was applied with, its units, the plugin's version, the apply). The facet's other methods are the feature's actions, from the plugin's definition: each takes a struct and streams lines, or bytes for a terminal.",
 		featureDef)
 	// Hosts is the hosts Rookery keeps.
-	Hosts = define("rookery.hosts", "1.1.0", "rookery.hosts on node rookery",
+	Hosts = define("rookery.hosts", "1.2.0", "rookery.hosts on node rookery",
 		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",
 		hostsDef)
 	// Profiles is hosts' profiles.
@@ -106,6 +106,10 @@ var (
 	Users = define("rookery.users", "1.1.0", "rookery.users on node rookery",
 		"The people who sign in, and the groups grants can name.",
 		usersDef)
+	// Release is the server's rookery program.
+	Release = define("rookery.release", "1.0.0", "rookery.release on node rookery",
+		"The rookery program the server runs, for each system it holds, which hosts fetch to update their rookeryd, and whether they do so as they link.",
+		releaseDef)
 	// Console is views for the console.
 	Console = define("rookery.console", "1.1.0", "rookery.console on node rookery",
 		"A sketch: views composed from several facets for the console's pages, one call each.",
