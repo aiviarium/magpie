@@ -93,14 +93,16 @@ func usersDef(b *Builder) {
 		O("link", String, "A one-time link that sets a new password, to pass on; absent when it was mailed."))
 	profile := b.Struct(148, "ProfileUpdate", "Changes to the caller's own profile. Absent fields stay.",
 		O("handle", String, "A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away."),
-		O("pronouns", String, "New pronouns. Empty takes them away."))
+		O("pronouns", String, "New pronouns. Empty takes them away."),
+		O("avatar", BlobId, "A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture."),
+		O("removeAvatar", Bool, "Take the picture away."))
 	b.Service(0, "Users", "People.").
 		Method(0, "me", Unit, me, "The caller, with whether they are an administrator.", idem).
 		Method(1, "list", query, page, "The people of the installation.", idem).
 		Method(2, "get", UserId, user, "One person.", idem, errs(notFound)).
 		Method(3, "search", search, List(user), "People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view.", idem).
 		Method(4, "setDisabled", disable, user, "Lets a person sign in, or stops them and ends their sessions.", manage, idem, errs(notFound, precondition)).
-		Method(5, "updateMe", profile, user, "Changes the caller's own handle or pronouns.", idem, errs(invalid, exists))
+		Method(5, "updateMe", profile, user, "Changes the caller's own handle, pronouns or picture.", idem, errs(invalid, exists))
 	b.Service(1, "Groups", "Groups of people.").
 		Method(10, "groups", Unit, List(group), "The groups.", idem).
 		Method(11, "createGroup", createGroup, group, "Makes a group.", manage, errs(invalid, exists)).

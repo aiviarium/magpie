@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -72,10 +73,20 @@ func (f *blobsFacet) readable(ctx context.Context, c caller, v any) (blobs.Blob,
 		return blobs.Blob{}, invalid("a blob's id is a UUID")
 	}
 	b, err := f.d.Blobs.Get(ctx, id)
-	if err == nil && !c.mayReadBlob(b) {
+	if err == nil && !c.mayReadBlob(b) && !f.isAvatar(ctx, c, id) {
 		err = f.t.NotFound("blob", ids.Hex(id))
 	}
 	return b, err
+}
+
+// isAvatar reports whether a blob is someone's picture, which the server's
+// people may see.
+func (f *blobsFacet) isAvatar(ctx context.Context, c caller, id [16]byte) bool {
+	if c.Plugin != "" || !strings.HasPrefix(c.Principal, "user:") {
+		return false
+	}
+	ok, err := f.d.Platform.Users().IsAvatar(ctx, id)
+	return err == nil && ok
 }
 
 func (f *blobsFacet) put(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

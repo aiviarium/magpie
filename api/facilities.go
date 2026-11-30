@@ -734,12 +734,16 @@ type User struct {
 	// until they or their login give one.
 	Handle   string
 	Pronouns string
+	// Avatar is the blob of their picture, nil without one.
+	Avatar *[16]byte
 }
 
 // ProfileChange is what a person changes about themselves; nil fields
 // stay, and empty ones take the value away.
 type ProfileChange struct {
 	Handle, Pronouns *string
+	// Avatar is a blob for their picture; the zero id takes it away.
+	Avatar *[16]byte
 }
 
 // Profile is what the identity provider says about a person.
@@ -836,6 +840,9 @@ type Users interface {
 	// SetDisabled stops a person, or lets them in again; ErrPrecondition
 	// for the last administrator who is not disabled.
 	SetDisabled(ctx context.Context, id [16]byte, disabled bool) (User, error)
+	// IsAvatar reports whether a blob is someone's picture, which
+	// everyone on the server may see.
+	IsAvatar(ctx context.Context, blob [16]byte) (bool, error)
 	// IsAdmin reports whether a principal is a member of admins.
 	IsAdmin(ctx context.Context, principal string) (bool, error)
 	// PrincipalsOf is the principals a principal acts as: itself, its
