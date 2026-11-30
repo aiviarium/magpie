@@ -56,6 +56,15 @@ func (s Scope) Valid() bool {
 // Types a setting may have, as manifests name them.
 var Types = []string{"string", "number", "integer", "boolean", "enum", "text", "secret", "json"}
 
+// Rookery are Rookery's own settings, of namespace rookery.
+var Rookery = []Declaration{
+	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal},
+		Description: "What Sparrow calls this hub in place of \"Sparrow\"."},
+}
+
+// NameKey is the setting that names the hub in Sparrow's UI.
+const NameKey = "rookery.name"
+
 // Declaration is what a setting is.
 type Declaration struct {
 	Namespace   string    `json:"namespace"`
