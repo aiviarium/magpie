@@ -41,8 +41,12 @@ import (
 const (
 	TokenKey     = "rookery.token"
 	PrincipalKey = "rookery.principal"
-	ExtFacet     = "rookery.ext"
-	HostFacet    = "rookery.exthost"
+	// SpaceKey is the space a call is made in, a UUID: the console sends
+	// it, and Go passes it on to a plugin's call once the caller may view
+	// that space.
+	SpaceKey  = "rookery.space"
+	ExtFacet  = "rookery.ext"
+	HostFacet = "rookery.exthost"
 )
 
 // Link reaches the extension host's session: the built-in host halves'
@@ -174,6 +178,9 @@ func (h *Host) Caller(_ context.Context, call *session.ServerCall) api.Actor {
 
 // TokenOf reads the rookery.token metadata key, "" when absent.
 func TokenOf(md wire.Metadata) string { return textKey(md, TokenKey) }
+
+// Text reads a text metadata key, "" when absent or not text.
+func Text(md wire.Metadata, k string) string { return textKey(md, k) }
 
 func textKey(md wire.Metadata, k string) string {
 	v, ok := md[wire.TextKey(k)]
