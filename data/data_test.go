@@ -616,6 +616,20 @@ func TestLiveAndFeed(t *testing.T) {
 	}
 }
 
+func TestKeyOf(t *testing.T) {
+	for name, want := range map[string]string{
+		"Rookery": "ROOK", "Rookery Web Console": "RWC", "A": "AX", "42": "S42", "": "SX",
+		"ox": "OX", "Über Planung": "BP", "one two three four five": "OTTF",
+	} {
+		if got := KeyOf(name); got != want {
+			t.Errorf("KeyOf(%q) = %q, want %q", name, got, want)
+		}
+		if err := checkKey(KeyOf(name)); err != nil {
+			t.Errorf("KeyOf(%q): %v", name, err)
+		}
+	}
+}
+
 func TestSpaces(t *testing.T) {
 	e := setup(t)
 	ctx := e.ctx
@@ -650,6 +664,18 @@ func TestSpaces(t *testing.T) {
 	if s2.Slug != "ann-s-board-2" || s2.Owner != "user:bob" || s2.Level != api.LevelManage {
 		t.Fatalf("a free slug %+v", s2)
 	}
+	// Keys come from the name, and the next free one is numbered.
+	if ss[0].Key != "" || must[Space](t)(e.d.Space(ctx, e.ann, SpaceRef{ID: &e.space})).Key != "ASB" || s2.Key != "ASB2" {
+		t.Fatalf("keys %q %q", ss[0].Key, s2.Key)
+	}
+	rook := must[Space](t)(e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "Rook", Kind: "board", Key: "ROOK"}))
+	if rook.Key != "ROOK" {
+		t.Fatalf("a chosen key %+v", rook)
+	}
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "Rook again", Kind: "board", Key: "ROOK"})
+	is(t, err, api.ErrExists, "a taken key")
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Kind: "board", Key: "rook"})
+	is(t, err, api.ErrInvalid, "a lowercase key")
 	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Slug: "", Kind: "nosuch"})
 	is(t, err, api.ErrInvalid, "an unknown kind")
 	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Slug: "", Kind: PersonalKind})

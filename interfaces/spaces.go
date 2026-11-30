@@ -20,13 +20,15 @@ func spacesDef(b *Builder) {
 		F("level", LevelT, "The caller's level on it."),
 		O("parent", SpaceId, "The space it sits in, whose members and settings it inherits."),
 		O("description", String, "What it is for."),
-		O("archived", Bool, "Whether it is put away: kept, but out of the way."))
+		O("archived", Bool, "Whether it is put away: kept, but out of the way."),
+		O("key", String, "Its key, short, unique and never changed, which references such as ROOK-12 start with. Personal spaces have none."))
 	create := b.Struct(130, "CreateSpace", "A space to make, owned by the caller.",
 		F("name", String, "Its name."),
 		O("slug", String, "Its slug. Made from the name by default."),
 		F("kind", String, "Its kind."),
 		O("parent", SpaceId, "The space to make it in. Needs manage there."),
-		O("description", String, "What it is for."))
+		O("description", String, "What it is for."),
+		O("key", String, "Its key: 2 to 10 uppercase letters and digits, starting with a letter. Made from the name by default; it never changes."))
 	update := b.Struct(131, "UpdateSpace", "Changes to a space. Absent fields stay.",
 		F("id", SpaceId, "The space."),
 		O("name", String, "A new name."),

@@ -36,7 +36,7 @@ func buildSpaces(d Deps) (*node.Facet, error) {
 func (f *spacesFacet) spaceOut(s data.Space) value.Struct {
 	m := map[string]any{"id": value.UUID(s.ID), "slug": s.Slug, "name": s.Name, "kind": s.Kind,
 		"owner": s.Owner, "personal": s.Personal, "createdAt": s.CreatedAt, "level": f.levelOut(s.Level),
-		"description": opt(s.Description), "archived": s.Archived}
+		"description": opt(s.Description), "archived": s.Archived, "key": opt(s.Key)}
 	if s.Parent != nil {
 		m["parent"] = value.UUID(*s.Parent)
 	}
@@ -92,7 +92,7 @@ func (f *spacesFacet) create(ctx context.Context, call *session.ServerCall, c ca
 		return nil, err
 	}
 	n := data.NewSpace{Name: sval.String(in, "name"), Slug: sval.String(in, "slug"), Kind: sval.String(in, "kind"),
-		Description: sval.String(in, "description")}
+		Description: sval.String(in, "description"), Key: sval.String(in, "key")}
 	if id, ok := uuidIn(in["parent"]); ok {
 		n.Parent = &id
 	}

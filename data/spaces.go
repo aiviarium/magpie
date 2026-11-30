@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
@@ -31,6 +32,9 @@ type Space struct {
 	Parent      *[16]byte
 	Description string
 	Archived    bool
+	// Key is short, unique and never changes; references such as ROOK-12
+	// start with it. Personal spaces have none.
+	Key string
 }
 
 // SpaceKind is a kind of space a plugin contributes.
@@ -41,12 +45,12 @@ type SpaceKind struct {
 // PersonalKind is the kind of personal spaces.
 const PersonalKind = "personal"
 
-const spaceCols = "id, slug, name, kind, owner, personal, created_at, parent, description, archived"
+const spaceCols = "id, slug, name, kind, owner, personal, created_at, parent, description, archived, coalesce(key, '')"
 
 func scanSpaces(rows pgx.Rows) ([]Space, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Space, error) {
 		var s Space
-		err := r.Scan(&s.ID, &s.Slug, &s.Name, &s.Kind, &s.Owner, &s.Personal, &s.CreatedAt, &s.Parent, &s.Description, &s.Archived)
+		err := r.Scan(&s.ID, &s.Slug, &s.Name, &s.Kind, &s.Owner, &s.Personal, &s.CreatedAt, &s.Parent, &s.Description, &s.Archived, &s.Key)
 		s.CreatedAt = s.CreatedAt.UTC()
 		return s, err
 	})
@@ -73,6 +77,68 @@ func Slugify(name string) string {
 		return "space"
 	}
 	return s
+}
+
+// checkKey checks a space's key: 2 to 10 uppercase ASCII letters and
+// digits, starting with a letter.
+func checkKey(k string) error {
+	ok := len(k) >= 2 && len(k) <= 10 && k[0] >= 'A' && k[0] <= 'Z'
+	for i := 0; ok && i < len(k); i++ {
+		ok = k[i] >= 'A' && k[i] <= 'Z' || k[i] >= '0' && k[i] <= '9'
+	}
+	if !ok {
+		return fmt.Errorf("a space's key is 2 to 10 uppercase letters and digits, starting with a letter: %w", api.ErrInvalid)
+	}
+	return nil
+}
+
+// KeyOf makes a key of a name: the initials of a name of several words,
+// or the start of a single word, such as RWC for Rookery Web Console and
+// ROOK for Rookery.
+func KeyOf(name string) string {
+	var words [][]byte
+	for _, w := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
+		return r >= utf8.RuneSelf || (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}) {
+		words = append(words, []byte(w))
+	}
+	var k []byte
+	if len(words) > 1 {
+		for _, w := range words {
+			if len(k) < 4 {
+				k = append(k, w[0])
+			}
+		}
+	}
+	if len(k) < 2 && len(words) > 0 {
+		k = words[0][:min(4, len(words[0]))]
+	}
+	key := string(k)
+	if key == "" || key[0] < 'A' || key[0] > 'Z' {
+		key = "S" + key
+	}
+	if len(key) > 4 {
+		key = key[:4]
+	}
+	if len(key) < 2 {
+		key += "X"
+	}
+	return key
+}
+
+// freeKey is base, or base2 and on, whichever no space has.
+func freeKey(ctx context.Context, tx pgx.Tx, base string) (string, error) {
+	key := base
+	for n := 2; ; n++ {
+		var taken bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.spaces WHERE key = $1)", key).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return key, nil
+		}
+		key = base + strconv.Itoa(n)
+	}
 }
 
 func checkSlug(s string) error {
@@ -283,7 +349,8 @@ func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, err
 
 // NewSpace is a space to make.
 type NewSpace struct {
-	Name, Slug, Kind, Description string
+	// Key is made from the name when empty.
+	Name, Slug, Kind, Description, Key string
 	// Parent is the space to make it in, which needs manage there.
 	Parent *[16]byte
 }
@@ -332,6 +399,11 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 			return Space{}, err
 		}
 	}
+	if n.Key != "" {
+		if err := checkKey(n.Key); err != nil {
+			return Space{}, err
+		}
+	}
 	var known bool
 	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
 		return Space{}, err
@@ -356,11 +428,21 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent, description) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-			id, s, name, kind, owner, n.Parent, desc)
+		k := n.Key
+		if k == "" {
+			if k, err = freeKey(ctx, tx, KeyOf(name)); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent, description, key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+			id, s, name, kind, owner, n.Parent, desc, k)
 		return err
 	})
 	if isUnique(err) {
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.ConstraintName == "spaces_key" {
+			return Space{}, fmt.Errorf("a space has the key %s: %w", n.Key, api.ErrExists)
+		}
 		return Space{}, fmt.Errorf("a space has the slug %s: %w", slug, api.ErrExists)
 	}
 	if err != nil {
