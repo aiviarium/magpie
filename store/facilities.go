@@ -1016,11 +1016,12 @@ func (x audit) Changed(ctx context.Context) <-chan struct{} {
 type users struct{ s *Store }
 
 const userCols = `u.id, u.principal, u.name, coalesce(u.login, ''), coalesce(u.email, ''), u.disabled, u.created_at, u.last_seen_at,
+	coalesce(u.handle, ''), u.pronouns,
 	coalesce((SELECT array_agg(m.group_id ORDER BY m.group_id) FROM rookery.group_members m WHERE m.user_id = u.id), '{}')`
 
 func scanUser(row pgx.Row) (api.User, error) {
 	var u api.User
-	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Login, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Groups)
+	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Login, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Handle, &u.Pronouns, &u.Groups)
 	if u.Groups == nil {
 		u.Groups = [][16]byte{}
 	}
@@ -1094,7 +1095,79 @@ func (x users) Record(ctx context.Context, principal string, p api.Profile) (api
 	if err != nil {
 		return api.User{}, err
 	}
+	// A person without a handle gets one from how they sign in, when no
+	// one has it.
+	if h := handleFrom(p.Login); h != "" {
+		if _, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `UPDATE rookery.users SET handle = $2 WHERE principal = $1 AND handle IS NULL
+			AND NOT EXISTS (SELECT 1 FROM rookery.users WHERE handle = $2)`, principal, h); err != nil {
+			return api.User{}, err
+		}
+	}
 	return x.GetByPrincipal(ctx, principal)
+}
+
+// CheckHandle reports whether h is a handle: 2 to 32 lowercase letters,
+// digits, dots, dashes and underscores, starting with a letter or digit.
+func CheckHandle(h string) error {
+	if len(h) < 2 || len(h) > 32 {
+		return fmt.Errorf("a handle is 2 to 32 characters: %w", api.ErrInvalid)
+	}
+	for i, r := range h {
+		ok := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || i > 0 && (r == '.' || r == '-' || r == '_')
+		if !ok {
+			return fmt.Errorf("a handle is lowercase letters, digits, dots, dashes and underscores, starting with a letter or digit: %w", api.ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// handleFrom makes a handle of a login's part before the @, or "".
+func handleFrom(login string) string {
+	local, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(login)), "@")
+	var b strings.Builder
+	for _, r := range local {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || b.Len() > 0 && (r == '.' || r == '-' || r == '_') {
+			b.WriteRune(r)
+		}
+	}
+	h := b.String()
+	if len(h) > 32 {
+		h = h[:32]
+	}
+	if CheckHandle(h) != nil {
+		return ""
+	}
+	return h
+}
+
+func (x users) SetProfile(ctx context.Context, id [16]byte, ch api.ProfileChange) (api.User, error) {
+	if ch.Handle != nil {
+		h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(*ch.Handle, "@")))
+		var arg *string
+		if h != "" {
+			if err := CheckHandle(h); err != nil {
+				return api.User{}, err
+			}
+			arg = &h
+		}
+		_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "UPDATE rookery.users SET handle = $2 WHERE id = $1", id, arg)
+		if isUnique(err) {
+			return api.User{}, fmt.Errorf("someone has the handle %s: %w", h, api.ErrExists)
+		}
+		if err != nil {
+			return api.User{}, err
+		}
+	}
+	if ch.Pronouns != nil {
+		p := strings.TrimSpace(*ch.Pronouns)
+		if len(p) > 40 {
+			return api.User{}, fmt.Errorf("pronouns are at most 40 characters: %w", api.ErrInvalid)
+		}
+		if _, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "UPDATE rookery.users SET pronouns = $2 WHERE id = $1", id, p); err != nil {
+			return api.User{}, err
+		}
+	}
+	return x.Get(ctx, id)
 }
 
 func (x users) Get(ctx context.Context, id [16]byte) (api.User, error) {
@@ -1137,13 +1210,15 @@ func (x users) Search(ctx context.Context, text string, limit int) ([]api.User, 
 	if limit <= 0 || limit > 100 {
 		limit = 10
 	}
-	words := strings.Fields(strings.ToLower(text))
+	text = strings.TrimPrefix(strings.TrimSpace(strings.ToLower(text)), "@")
+	words := strings.Fields(text)
 	if len(words) == 0 {
 		return []api.User{}, nil
 	}
 	return collectUsers(dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+userCols+` FROM rookery.users u
-		WHERE NOT u.disabled AND (SELECT bool_and(strpos(lower(u.name || ' ' || coalesce(u.login, '') || ' ' || coalesce(u.email, '')), w) > 0) FROM unnest($1::text[]) w)
-		ORDER BY u.id LIMIT $2`, words, limit))
+		WHERE NOT u.disabled AND (SELECT bool_and(strpos(lower(coalesce(u.handle, '') || ' ' || u.name || ' ' || coalesce(u.login, '') || ' ' || coalesce(u.email, '')), w) > 0) FROM unnest($1::text[]) w)
+		ORDER BY CASE WHEN u.handle = $3 THEN 0 WHEN starts_with(u.handle, $3) THEN 1 WHEN starts_with(lower(u.name), $3) THEN 2
+			WHEN lower(u.name) LIKE '% ' || $3 || '%' THEN 3 ELSE 4 END, lower(u.name), u.id LIMIT $2`, words, limit, text))
 }
 
 func (x users) SetDisabled(ctx context.Context, id [16]byte, disabled bool) (api.User, error) {

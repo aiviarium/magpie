@@ -27,6 +27,10 @@ type Space struct {
 	Personal  bool
 	CreatedAt time.Time
 	Level     api.Level // the caller's
+	// Parent is the space it sits in, nil at the top.
+	Parent      *[16]byte
+	Description string
+	Archived    bool
 }
 
 // SpaceKind is a kind of space a plugin contributes.
@@ -37,12 +41,12 @@ type SpaceKind struct {
 // PersonalKind is the kind of personal spaces.
 const PersonalKind = "personal"
 
-const spaceCols = "id, slug, name, kind, owner, personal, created_at"
+const spaceCols = "id, slug, name, kind, owner, personal, created_at, parent, description, archived"
 
 func scanSpaces(rows pgx.Rows) ([]Space, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Space, error) {
 		var s Space
-		err := r.Scan(&s.ID, &s.Slug, &s.Name, &s.Kind, &s.Owner, &s.Personal, &s.CreatedAt)
+		err := r.Scan(&s.ID, &s.Slug, &s.Name, &s.Kind, &s.Owner, &s.Personal, &s.CreatedAt, &s.Parent, &s.Description, &s.Archived)
 		s.CreatedAt = s.CreatedAt.UTC()
 		return s, err
 	})
@@ -277,14 +281,50 @@ func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, err
 	return s, nil
 }
 
-// CreateSpace makes a space of a kind a plugin contributes, owned by the
-// actor.
-func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind string) (Space, error) {
+// NewSpace is a space to make.
+type NewSpace struct {
+	Name, Slug, Kind, Description string
+	// Parent is the space to make it in, which needs manage there.
+	Parent *[16]byte
+}
+
+func checkDescription(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > 2000 || strings.ContainsRune(s, 0) {
+		return "", fmt.Errorf("a space's description is at most 2000 characters: %w", api.ErrInvalid)
+	}
+	return s, nil
+}
+
+// parentFor checks a space may hold another: the actor manages it, and it
+// is no one's personal space.
+func (d *Data) parentFor(ctx context.Context, a api.Actor, id [16]byte) error {
+	p, err := d.Space(ctx, a, SpaceRef{ID: &id})
+	if err != nil {
+		return err
+	}
+	if p.Personal {
+		return fmt.Errorf("a personal space holds no spaces: %w", api.ErrInvalid)
+	}
+	if p.Level < api.LevelManage {
+		return fmt.Errorf("making a space in %s needs manage on it: %w", p.Slug, api.ErrDenied)
+	}
+	return nil
+}
+
+// CreateSpace makes a space of a kind Rookery or a plugin contributes,
+// owned by the actor, at the top or in another space.
+func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space, error) {
 	w, err := d.resolve(ctx, a, "")
 	if err != nil {
 		return Space{}, err
 	}
+	name, slug, kind := n.Name, n.Slug, n.Kind
 	if name, err = checkSpaceName(name); err != nil {
+		return Space{}, err
+	}
+	desc, err := checkDescription(n.Description)
+	if err != nil {
 		return Space{}, err
 	}
 	if slug != "" {
@@ -299,6 +339,11 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 	if !known || kind == PersonalKind {
 		return Space{}, fmt.Errorf("no plugin contributes the space kind %q: %w", kind, api.ErrInvalid)
 	}
+	if n.Parent != nil {
+		if err := d.parentFor(ctx, a, *n.Parent); err != nil {
+			return Space{}, err
+		}
+	}
 	id := ids.New()
 	owner := w.by()
 	err = dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -311,7 +356,8 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner) VALUES ($1, $2, $3, $4, $5)", id, s, name, kind, owner)
+		_, err := tx.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent, description) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+			id, s, name, kind, owner, n.Parent, desc)
 		return err
 	})
 	if isUnique(err) {
@@ -320,15 +366,34 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, name, slug, kind st
 	if err != nil {
 		return Space{}, err
 	}
-	if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), owner); err != nil {
+	undo := func(err error) (Space, error) {
 		_, _ = dbtx.On(ctx, d.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.spaces WHERE id = $1", id)
 		return Space{}, err
+	}
+	if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), owner); err != nil {
+		return undo(err)
+	}
+	if n.Parent != nil {
+		if err := d.o.Platform.Access().SetParent(ctx, SpaceURI(id), SpaceURI(*n.Parent)); err != nil {
+			return undo(err)
+		}
 	}
 	return d.Space(ctx, a, SpaceRef{ID: &id})
 }
 
-// UpdateSpace renames a space or changes its slug; it needs manage.
-func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, name, slug *string) (Space, error) {
+// SpaceChange is what to change about a space; nil fields stay.
+type SpaceChange struct {
+	Name, Slug, Description *string
+	Archived                *bool
+	// Parent moves it into another space, which needs manage there;
+	// TopLevel moves it out of its parent, which needs manage on the
+	// installation.
+	Parent   *[16]byte
+	TopLevel bool
+}
+
+// UpdateSpace changes a space or moves it; it needs manage on it.
+func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch SpaceChange) (Space, error) {
 	s, err := d.Space(ctx, a, SpaceRef{ID: &id})
 	if err != nil {
 		return Space{}, err
@@ -336,25 +401,81 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, name, 
 	if s.Level < api.LevelManage {
 		return Space{}, fmt.Errorf("changing a space needs manage on %s: %w", SpaceURI(id), api.ErrDenied)
 	}
-	if name != nil {
-		if s.Name, err = checkSpaceName(*name); err != nil {
+	if ch.Name != nil {
+		if s.Name, err = checkSpaceName(*ch.Name); err != nil {
 			return Space{}, err
 		}
 	}
-	if slug != nil {
-		if err := checkSlug(strings.TrimPrefix(*slug, "~")); err != nil {
+	if ch.Slug != nil {
+		slug := *ch.Slug
+		if err := checkSlug(strings.TrimPrefix(slug, "~")); err != nil {
 			return Space{}, err
 		}
-		if s.Personal && !strings.HasPrefix(*slug, "~") || !s.Personal && strings.HasPrefix(*slug, "~") {
+		if s.Personal && !strings.HasPrefix(slug, "~") || !s.Personal && strings.HasPrefix(slug, "~") {
 			return Space{}, fmt.Errorf("the slugs of personal spaces, and only they, start with ~: %w", api.ErrInvalid)
 		}
-		s.Slug = *slug
+		s.Slug = slug
 	}
-	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, "UPDATE rookery.spaces SET name = $2, slug = $3, updated_at = now() WHERE id = $1", id, s.Name, s.Slug)
+	if ch.Description != nil {
+		if s.Description, err = checkDescription(*ch.Description); err != nil {
+			return Space{}, err
+		}
+	}
+	if ch.Archived != nil {
+		s.Archived = *ch.Archived
+	}
+	moved := false
+	switch {
+	case ch.Parent != nil && ch.TopLevel:
+		return Space{}, fmt.Errorf("a space moves into a parent or to the top, not both: %w", api.ErrInvalid)
+	case ch.Parent != nil:
+		if s.Personal {
+			return Space{}, fmt.Errorf("a personal space sits in no other: %w", api.ErrInvalid)
+		}
+		if err := d.parentFor(ctx, a, *ch.Parent); err != nil {
+			return Space{}, err
+		}
+		var cycle bool
+		if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
+				SELECT id, parent, 0 FROM rookery.spaces WHERE id = $1
+				UNION ALL
+				SELECT s.id, s.parent, up.depth + 1 FROM rookery.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
+			) SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, *ch.Parent, id).Scan(&cycle); err != nil {
+			return Space{}, err
+		}
+		if cycle {
+			return Space{}, fmt.Errorf("a space cannot sit in itself or in a space inside it: %w", api.ErrInvalid)
+		}
+		p := *ch.Parent
+		s.Parent, moved = &p, true
+	case ch.TopLevel && s.Parent != nil:
+		w, err := d.resolve(ctx, a, "")
+		if err != nil {
+			return Space{}, err
+		}
+		if !w.admin {
+			return Space{}, fmt.Errorf("moving a space to the top needs an administrator: %w", api.ErrDenied)
+		}
+		s.Parent, moved = nil, true
+	}
+	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, `UPDATE rookery.spaces SET name = $2, slug = $3, description = $4, archived = $5, parent = $6, updated_at = now()
+		WHERE id = $1`, id, s.Name, s.Slug, s.Description, s.Archived, s.Parent)
 	if isUnique(err) {
 		return Space{}, fmt.Errorf("a space has the slug %s: %w", s.Slug, api.ErrExists)
 	}
-	return s, err
+	if err != nil {
+		return Space{}, err
+	}
+	if moved {
+		parent := ""
+		if s.Parent != nil {
+			parent = SpaceURI(*s.Parent)
+		}
+		if err := d.o.Platform.Access().SetParent(ctx, SpaceURI(id), parent); err != nil {
+			return Space{}, err
+		}
+	}
+	return s, nil
 }
 
 // SpaceKinds lists the kinds of space plugins contribute.

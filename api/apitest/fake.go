@@ -1652,7 +1652,7 @@ func (x fakeUsers) Search(_ context.Context, text string, limit int) ([]api.User
 		if u.Disabled {
 			continue
 		}
-		hay := strings.ToLower(u.Name + " " + u.Login + " " + u.Email)
+		hay := strings.ToLower(u.Handle + " " + u.Name + " " + u.Login + " " + u.Email)
 		all := len(words) > 0
 		for _, w := range words {
 			all = all && strings.Contains(hay, w)
@@ -1662,6 +1662,27 @@ func (x fakeUsers) Search(_ context.Context, text string, limit int) ([]api.User
 		}
 	}
 	return out, nil
+}
+
+func (x fakeUsers) SetProfile(_ context.Context, id [16]byte, ch api.ProfileChange) (api.User, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	u := x.b.users[id]
+	if u == nil {
+		return api.User{}, api.ErrNotFound
+	}
+	if ch.Handle != nil {
+		for _, o := range x.b.users {
+			if o != u && *ch.Handle != "" && o.Handle == *ch.Handle {
+				return api.User{}, api.ErrExists
+			}
+		}
+		u.Handle = *ch.Handle
+	}
+	if ch.Pronouns != nil {
+		u.Pronouns = *ch.Pronouns
+	}
+	return x.view(u), nil
 }
 
 func (x fakeUsers) SetDisabled(_ context.Context, id [16]byte, disabled bool) (api.User, error) {

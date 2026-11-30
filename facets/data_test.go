@@ -162,7 +162,9 @@ func TestDataFacet(t *testing.T) {
 		t.Fatalf("mo's spaces %v", l)
 	}
 	kinds := e.must(mo, "rookery.spaces", "Spaces.kinds", nil).([]any)
-	if len(kinds) != 1 || e.fields("rookery.spaces", "SpaceKind", kinds[0])["kind"] != "board" {
+	// The plugin's board, then Rookery's own project and team.
+	if len(kinds) != 3 || e.fields("rookery.spaces", "SpaceKind", kinds[0])["kind"] != "board" ||
+		e.fields("rookery.spaces", "SpaceKind", kinds[1])["kind"] != "project" {
 		t.Fatalf("kinds %v", kinds)
 	}
 	s := e.fields("rookery.spaces", "SpaceInfo", e.must(mo, "rookery.spaces", "Spaces.create",
