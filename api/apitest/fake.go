@@ -1682,7 +1682,25 @@ func (x fakeUsers) SetProfile(_ context.Context, id [16]byte, ch api.ProfileChan
 	if ch.Pronouns != nil {
 		u.Pronouns = *ch.Pronouns
 	}
+	if ch.Avatar != nil {
+		u.Avatar = nil
+		if *ch.Avatar != ([16]byte{}) {
+			a := *ch.Avatar
+			u.Avatar = &a
+		}
+	}
 	return x.view(u), nil
+}
+
+func (x fakeUsers) IsAvatar(_ context.Context, blob [16]byte) (bool, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	for _, u := range x.b.users {
+		if u.Avatar != nil && *u.Avatar == blob {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (x fakeUsers) SetDisabled(_ context.Context, id [16]byte, disabled bool) (api.User, error) {

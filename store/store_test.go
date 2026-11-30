@@ -172,3 +172,34 @@ func TestLeaderLostWithItsConnection(t *testing.T) {
 	}
 	la.Release()
 }
+
+// A person's picture is a blob; when the blob goes, so does the picture.
+func TestAvatars(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s := open(t, pgtest.URL(t), newKey(t))
+	u, err := s.Users().Seen(ctx, "user:ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := [16]byte{0x01, 0x90, 7}
+	if _, err := s.Pool().Exec(ctx, "INSERT INTO rookery.blobs (id, sha256, size, content_type, name, created_by) VALUES ($1, '\\x00', 1, 'image/png', 'me.png', 'user:ada')", blob); err != nil {
+		t.Fatal(err)
+	}
+	u, err = s.Users().SetProfile(ctx, u.ID, api.ProfileChange{Avatar: &blob})
+	if err != nil || u.Avatar == nil || *u.Avatar != blob {
+		t.Fatalf("set: %+v %v", u.Avatar, err)
+	}
+	if ok, err := s.Users().IsAvatar(ctx, blob); err != nil || !ok {
+		t.Fatalf("is a picture: %v %v", ok, err)
+	}
+	if _, err := s.Pool().Exec(ctx, "DELETE FROM rookery.blobs WHERE id = $1", blob); err != nil {
+		t.Fatal(err)
+	}
+	if u, err = s.Users().Get(ctx, u.ID); err != nil || u.Avatar != nil {
+		t.Fatalf("after the blob went: %+v %v", u.Avatar, err)
+	}
+	if u, err = s.Users().SetProfile(ctx, u.ID, api.ProfileChange{Avatar: &[16]byte{}}); err != nil || u.Avatar != nil {
+		t.Fatalf("taken away: %+v %v", u.Avatar, err)
+	}
+}

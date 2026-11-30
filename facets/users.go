@@ -169,7 +169,7 @@ func buildUsers(d Deps) (*node.Facet, error) {
 func (f *usersFacet) userOut(u api.User) value.Struct {
 	return f.mustStruct("User", map[string]any{"id": value.UUID(u.ID), "principal": u.Principal, "name": u.Name,
 		"email": opt(u.Email), "disabled": u.Disabled, "groups": uuidsOut(u.Groups), "createdAt": u.CreatedAt,
-		"lastSeenAt": optTime(u.LastSeenAt), "login": opt(u.Login), "handle": opt(u.Handle), "pronouns": opt(u.Pronouns)})
+		"lastSeenAt": optTime(u.LastSeenAt), "login": opt(u.Login), "handle": opt(u.Handle), "pronouns": opt(u.Pronouns), "avatar": avatarOut(u.Avatar)})
 }
 
 func (f *usersFacet) usersOut(us []api.User) []any {
@@ -406,12 +406,53 @@ func (f *usersFacet) updateMe(ctx context.Context, call *session.ServerCall, c c
 	if s, ok := in["pronouns"].(string); ok {
 		ch.Pronouns = &s
 	}
+	if id, ok := uuidIn(in["avatar"]); ok {
+		if err := f.checkAvatar(ctx, person, id); err != nil {
+			return nil, err
+		}
+		ch.Avatar = &id
+	} else if in["removeAvatar"] == true {
+		ch.Avatar = &[16]byte{}
+	}
 	u, err = f.d.Platform.Users().SetProfile(ctx, u.ID, ch)
 	if err != nil {
 		return nil, err
 	}
 	f.indexPerson(ctx, u)
 	return f.userOut(u), nil
+}
+
+func avatarOut(id *[16]byte) any {
+	if id == nil {
+		return nil
+	}
+	return value.UUID(*id)
+}
+
+// MaxAvatar is the largest picture a person may have, in bytes.
+const MaxAvatar = 1 << 20
+
+// avatarTypes are the media types of pictures: those a browser draws in
+// an img, and no SVG, which could carry script.
+var avatarTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true}
+
+// checkAvatar checks a blob can be a person's picture: they put it, and
+// it is a small image.
+func (f *usersFacet) checkAvatar(ctx context.Context, person string, id [16]byte) error {
+	if f.d.Blobs == nil {
+		return invalid("this server keeps no blobs, so no pictures")
+	}
+	b, err := f.d.Blobs.Get(ctx, id)
+	if err != nil || b.CreatedBy != person {
+		return invalid("a picture is a blob you put")
+	}
+	if !avatarTypes[strings.ToLower(b.ContentType)] {
+		return invalid("a picture is a PNG, JPEG, WebP or GIF image, not %s", b.ContentType)
+	}
+	if b.Size > MaxAvatar {
+		return invalid("a picture is at most 1 MiB")
+	}
+	return nil
 }
 
 func (f *usersFacet) setDisabled(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

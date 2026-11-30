@@ -600,3 +600,46 @@ func TestPluginNotify(t *testing.T) {
 		t.Fatalf("%+v %v", pg, err)
 	}
 }
+
+// A picture is a small image the person put; once it is theirs, everyone
+// on the server reads it, and taking it away makes it private again.
+func TestAvatar(t *testing.T) {
+	e, _ := newFacEnv(t)
+	bt, ut := e.ty("rookery.blobs"), e.ty("rookery.users")
+	put := func(as, contentType string, b []byte) any {
+		t.Helper()
+		in := map[string]any{"name": "me.png", "contentType": contentType, "data": value.Token(1), "size": uint64(len(b))}
+		cc := e.open(as, "rookery.blobs", "Blobs.put", bt.MustStruct("BlobPut", in))
+		w := cc.Writer(e.ctx, 1)
+		go func() {
+			_, _ = w.Write(b)
+			_ = w.Close()
+		}()
+		out, err := cc.Response(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.fields("rookery.blobs", "BlobInfo", out)["id"]
+	}
+	png := put(mo, "image/png", []byte("\x89PNG not really"))
+	update := func(as string, in map[string]any) (any, error) {
+		return e.call(as, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", in))
+	}
+	_, err := update(ada, map[string]any{"avatar": png})
+	wantCode(t, "ada takes mo's blob as a picture", err, status.InvalidArgument)
+	_, err = update(mo, map[string]any{"avatar": put(mo, "image/svg+xml", []byte("<svg/>"))})
+	wantCode(t, "an SVG picture", err, status.InvalidArgument)
+	u := e.fields("rookery.users", "User", e.must(mo, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"avatar": png})))
+	if u["avatar"] != png {
+		t.Fatalf("mo's picture: %v", u["avatar"])
+	}
+	if _, err := e.call("user:bo", "rookery.blobs", "Blobs.get", png); err != nil {
+		t.Fatalf("bo reads mo's picture: %v", err)
+	}
+	u = e.fields("rookery.users", "User", e.must(mo, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"removeAvatar": true})))
+	if u["avatar"] != nil {
+		t.Fatalf("the picture taken away: %v", u["avatar"])
+	}
+	_, err = e.call("user:bo", "rookery.blobs", "Blobs.get", png)
+	wantCode(t, "bo reads mo's blob that is no picture now", err, status.NotFound)
+}

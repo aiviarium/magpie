@@ -1016,12 +1016,12 @@ func (x audit) Changed(ctx context.Context) <-chan struct{} {
 type users struct{ s *Store }
 
 const userCols = `u.id, u.principal, u.name, coalesce(u.login, ''), coalesce(u.email, ''), u.disabled, u.created_at, u.last_seen_at,
-	coalesce(u.handle, ''), u.pronouns,
+	coalesce(u.handle, ''), u.pronouns, u.avatar,
 	coalesce((SELECT array_agg(m.group_id ORDER BY m.group_id) FROM rookery.group_members m WHERE m.user_id = u.id), '{}')`
 
 func scanUser(row pgx.Row) (api.User, error) {
 	var u api.User
-	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Login, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Handle, &u.Pronouns, &u.Groups)
+	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Login, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Handle, &u.Pronouns, &u.Avatar, &u.Groups)
 	if u.Groups == nil {
 		u.Groups = [][16]byte{}
 	}
@@ -1167,7 +1167,22 @@ func (x users) SetProfile(ctx context.Context, id [16]byte, ch api.ProfileChange
 			return api.User{}, err
 		}
 	}
+	if ch.Avatar != nil {
+		var arg *[16]byte
+		if *ch.Avatar != ([16]byte{}) {
+			arg = ch.Avatar
+		}
+		if _, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "UPDATE rookery.users SET avatar = $2 WHERE id = $1", id, arg); err != nil {
+			return api.User{}, err
+		}
+	}
 	return x.Get(ctx, id)
+}
+
+func (x users) IsAvatar(ctx context.Context, blob [16]byte) (bool, error) {
+	var ok bool
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.users WHERE avatar = $1)", blob).Scan(&ok)
+	return ok, err
 }
 
 func (x users) Get(ctx context.Context, id [16]byte) (api.User, error) {
