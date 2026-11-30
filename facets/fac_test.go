@@ -234,8 +234,18 @@ func TestSettingsFacet(t *testing.T) {
 	if err := set(mo, "space", sp, 17); err != nil {
 		t.Fatal(err)
 	}
+	changes := e.p.Events().Subscribe(e.ctx, api.Actor{Principal: mo}, []string{facets.ChangedEvent})
 	if err := set(mo, "user", nil, 18); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case ev := <-changes:
+		pl, _ := ev.Payload.(map[string]any)
+		if pl["key"] != "notes.fontSize" || pl["scope"] != "user" || len(ev.Audience.Principals) != 1 || ev.Audience.Principals[0] != mo {
+			t.Fatalf("changed event: %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no settings.changed event")
 	}
 	if s := get(mo, sp); intOf(s) != int64(18) || st.EnumName(s["from"]) != "user" {
 		t.Fatalf("mo in the space: %v", s)
@@ -569,3 +579,24 @@ type readCtx struct {
 }
 
 func (r readCtx) Read(p []byte) (int, error) { return r.r.ReadContext(r.ctx, p) }
+
+func TestPluginNotify(t *testing.T) {
+	e, _ := newFacEnv(t)
+	if _, err := e.p.Users().Seen(e.ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	nt := e.ty("rookery.notify")
+	plug := func(kind string) error {
+		_, err := e.call(notes, "rookery.notify", "Notify.send", nt.MustStruct("Send", map[string]any{"to": ada, "kind": kind, "title": "Hi",
+			"data": map[string]any{}, "actions": []any{}}))
+		return err
+	}
+	wantCode(t, "a plugin sending another's kind", plug("host.0a.x"), status.PermissionDenied)
+	if err := plug("notes.reminder"); err != nil {
+		t.Fatalf("a plugin sending its own kind: %v", err)
+	}
+	pg, err := e.p.Notify().List(e.ctx, ada, api.NotifyQuery{})
+	if err != nil || len(pg.Notifications) != 1 || pg.Notifications[0].From != notes {
+		t.Fatalf("%+v %v", pg, err)
+	}
+}

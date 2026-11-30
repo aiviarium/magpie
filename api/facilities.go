@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/aiviarium/sparrow/go/value"
@@ -760,6 +761,24 @@ type Group struct {
 // AdminsGroup is the built-in group whose members hold manage on the
 // installation.
 const AdminsGroup = "admins"
+
+// AdminGroup is the identity provider's group of administrators, which
+// the hub forwards with a call (Actor.Groups).
+const AdminGroup = "group:admin"
+
+// IsAdmin is the one rule for who administers Rookery: a person in the
+// identity provider's admin group, or in the built-in admins group, which
+// serves installations without one and the first person seen. A plugin's
+// call never is, even for an administrator.
+func IsAdmin(ctx context.Context, users Users, a Actor) (bool, error) {
+	if a.Plugin != "" {
+		return false, nil
+	}
+	if slices.Contains(a.Groups, AdminGroup) {
+		return true, nil
+	}
+	return users.IsAdmin(ctx, a.Principal)
+}
 
 // UserQuery selects people, by name.
 type UserQuery struct {

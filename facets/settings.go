@@ -3,6 +3,7 @@ package facets
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -313,6 +314,33 @@ func (f *settingsFacet) auditAt(ctx context.Context, c caller, action, ns, key s
 	}
 }
 
+// ChangedEvent is published on rookery.events when a value is set or
+// taken away. It names the setting and the layer, not the value: what a
+// setting resolves to depends on who asks, so a listener reads it again.
+const ChangedEvent = "rookery.settings.changed"
+
+func (f *settingsFacet) changed(ctx context.Context, c caller, ns, key string, at settings.At) {
+	p := map[string]any{"namespace": ns, "key": key, "scope": string(at.Scope)}
+	var aud api.Audience
+	switch at.Scope {
+	case settings.ScopeUser:
+		aud.Principals = []string{at.Principal}
+	case settings.ScopeMember:
+		aud.Principals = []string{at.Principal}
+		p["space"] = SpaceURI(at.Space)
+	case settings.ScopeSpace:
+		aud.Space = SpaceURI(at.Space)
+		p["space"] = aud.Space
+	case settings.ScopeHost:
+		p["host"] = at.Host
+	}
+	src := c.Principal
+	if c.Plugin != "" {
+		src = "plugin:" + c.Plugin
+	}
+	f.d.Platform.Events().Publish(ctx, api.Event{Name: ChangedEvent, At: time.Now().UTC(), Source: src, Payload: p, Audience: aud})
+}
+
 func (f *settingsFacet) set(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "SetSetting")
 	if err != nil {
@@ -334,6 +362,9 @@ func (f *settingsFacet) set(ctx context.Context, call *session.ServerCall, c cal
 	locked, _ := in["locked"].(bool)
 	err = f.d.Settings.Set(ctx, ns, key, at, v, locked, by)
 	f.auditAt(ctx, c, "settings.set", ns, key, at, err)
+	if err == nil {
+		f.changed(ctx, c, ns, key, at)
+	}
 	return nil, err
 }
 
@@ -347,7 +378,10 @@ func (f *settingsFacet) reset(ctx context.Context, call *session.ServerCall, c c
 	if err != nil {
 		return nil, err
 	}
-	_, err = f.d.Settings.Reset(ctx, ns, key, at)
+	gone, err := f.d.Settings.Reset(ctx, ns, key, at)
 	f.auditAt(ctx, c, "settings.reset", ns, key, at, err)
+	if err == nil && gone {
+		f.changed(ctx, c, ns, key, at)
+	}
 	return nil, err
 }

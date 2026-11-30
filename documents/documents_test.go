@@ -2,6 +2,7 @@ package documents_test
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -88,6 +89,31 @@ func TestTables(t *testing.T) {
 	}
 	if ix, err := d.Indexed(ctx, doc.ID); err != nil || ix.Text != "From content\nbody" || len(ix.Mentions) != 1 {
 		t.Fatalf("%+v %v", ix, err)
+	}
+	// A new mention tells the person, once, if they may read it and did
+	// not write it.
+	uri := func(principal string) string {
+		u, err := p.Users().Seen(ctx, principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "user://" + hex.EncodeToString(u.ID[:])
+	}
+	uri("user:first") // the first person seen becomes an administrator
+	ma, mb, mc := uri("user:a"), uri("user:b"), uri("user:c")
+	for range 2 {
+		if err := d.SetIndex(ctx, doc.ID, documents.Index{Title: "From content", Text: "From content\nbody", Mentions: []string{ma, mb, mc}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for who, want := range map[string]int{"user:a": 0, "user:b": 1, "user:c": 0} {
+		pg, err := p.Notify().List(ctx, who, api.NotifyQuery{})
+		if err != nil || len(pg.Notifications) != want {
+			t.Fatalf("%s: %+v %v", who, pg, err)
+		}
+		if want == 1 && (pg.Notifications[0].Kind != documents.MentionKind || pg.Notifications[0].Link != documents.URI(doc.ID)) {
+			t.Fatalf("%+v", pg.Notifications[0])
+		}
 	}
 	if at, err := d.LastVersionAt(ctx, doc.ID); err != nil || !at.IsZero() {
 		t.Fatalf("no version yet: %v %v", at, err)
