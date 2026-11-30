@@ -364,12 +364,73 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 	if ix.Mentions == nil {
 		ix.Mentions = []string{}
 	}
-	tag, err := dbtx.On(ctx, d.pool).Exec(ctx, `UPDATE rookery.documents SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
-		WHERE id = $1`, id, truncate(strings.TrimSpace(ix.Title), MaxTitle), truncate(ix.Text, MaxSearchText), ix.Mentions)
-	if err == nil && tag.RowsAffected() == 0 {
-		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
+	var before []string
+	var title, contentTitle, by string
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents AS d SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
+		FROM (SELECT mentions FROM rookery.documents WHERE id = $1 FOR UPDATE) AS o
+		WHERE d.id = $1 RETURNING o.mentions, d.title, d.content_title, coalesce(d.updated_by, '')`,
+		id, truncate(strings.TrimSpace(ix.Title), MaxTitle), truncate(ix.Text, MaxSearchText), ix.Mentions).Scan(&before, &title, &contentTitle, &by)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if title == "" {
+		title = contentTitle
+	}
+	d.mentioned(ctx, id, title, by, before, ix.Mentions)
+	return nil
+}
+
+// MentionKind is the kind of the notification a person gets when a
+// document starts to mention them.
+const MentionKind = "rookery.mention"
+
+// mentioned tells each person a document newly mentions (user://<id>),
+// who may read it and did not write the mention themselves.
+func (d *Documents) mentioned(ctx context.Context, id [16]byte, title, by string, before, after []string) {
+	if d.fac == nil {
+		return
+	}
+	had := make(map[string]bool, len(before))
+	for _, m := range before {
+		had[m] = true
+	}
+	who := ""
+	if by != "" {
+		if u, err := d.fac.Users().GetByPrincipal(ctx, by); err == nil && u.Name != "" {
+			who = u.Name
+		}
+	}
+	if title == "" {
+		title = "a document"
+	}
+	for _, m := range after {
+		hexID, ok := strings.CutPrefix(m, "user://")
+		if !ok || had[m] {
+			continue
+		}
+		uid, ok := ids.Parse(hexID)
+		if !ok {
+			continue
+		}
+		u, err := d.fac.Users().Get(ctx, uid)
+		if err != nil || u.Disabled || u.Principal == by {
+			continue
+		}
+		if lvl, err := d.fac.Access().Level(ctx, u.Principal, URI(id)); err != nil || lvl < api.LevelView {
+			continue
+		}
+		head := "You were mentioned in " + title
+		if who != "" {
+			head = who + " mentioned you in " + title
+		}
+		if _, err := d.fac.Notify().Send(ctx, api.Notification{To: u.Principal, Kind: MentionKind, Title: head, Link: URI(id), From: by,
+			Data: api.Values{"document": URI(id)}}); err != nil {
+			d.log.Warn("cannot tell a person they were mentioned", "document", URI(id), "to", u.Principal, "err", err)
+		}
+	}
 }
 
 // Indexed is what was stored by SetIndex.

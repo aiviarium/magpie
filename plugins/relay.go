@@ -244,7 +244,7 @@ func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, er
 		return api.Actor{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
 	if r.manage {
-		ok, err := users.IsAdmin(ctx, a.Principal)
+		ok, err := api.IsAdmin(ctx, users, a)
 		if err != nil {
 			return api.Actor{}, session.Errorf(status.Unavailable, "%v", err)
 		}

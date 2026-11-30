@@ -75,6 +75,7 @@ type Deps struct {
 	Identity api.IdentityProvider
 
 	profiles *profiles
+	people   *people
 }
 
 // Names of the facilities' facets Build always makes, in its order.
@@ -117,6 +118,7 @@ func Build(d Deps) ([]*node.Facet, error) {
 	if d.Identity != nil {
 		d.profiles = &profiles{idp: d.Identity, failed: map[string]time.Time{}}
 	}
+	d.people = &people{seen: map[[16]byte]string{}}
 	out := make([]*node.Facet, 0, len(builders))
 	for _, b := range builders {
 		f, err := b.build(d)
@@ -249,7 +251,7 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 		if u.Disabled {
 			return caller{}, session.Errorf(status.PermissionDenied, "%s is disabled", a.Principal)
 		}
-		b.fill(ctx, u)
+		b.indexPerson(ctx, b.fill(ctx, u))
 	case strings.HasPrefix(a.Principal, "node:"):
 	default:
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")
@@ -260,7 +262,7 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 		// namespace.
 		return caller{Actor: a}, nil
 	}
-	admin, err := b.d.Platform.Users().IsAdmin(ctx, a.Principal)
+	admin, err := api.IsAdmin(ctx, b.d.Platform.Users(), a)
 	return caller{Actor: a, admin: admin}, err
 }
 

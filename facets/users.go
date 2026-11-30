@@ -275,6 +275,7 @@ func (f *usersFacet) updateMe(ctx context.Context, call *session.ServerCall, c c
 	if err != nil {
 		return nil, err
 	}
+	f.indexPerson(ctx, u)
 	return f.userOut(u), nil
 }
 

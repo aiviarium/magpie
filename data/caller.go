@@ -75,7 +75,7 @@ func (d *Data) resolve(ctx context.Context, a api.Actor, ns string) (who, error)
 		default:
 			return w, fmt.Errorf("the call names no principal: %w", api.ErrDenied)
 		}
-		admin, err := d.o.Platform.Users().IsAdmin(ctx, a.Principal)
+		admin, err := api.IsAdmin(ctx, d.o.Platform.Users(), a)
 		if err != nil {
 			return w, err
 		}
