@@ -858,6 +858,26 @@ func users(t *testing.T, f api.Facilities) {
 	}
 	_, err = u.Get(c, [16]byte{9})
 	is(t, err, api.ErrNotFound, "a missing person")
+	// The identity provider's profile: on a person seen before, and on
+	// one invited who has not signed in.
+	named, err := u.Record(c, "user:second", api.Profile{Name: "Second Person", Login: "second@example.com", Email: "second@example.com"})
+	must(t, err)
+	if named.ID != second.ID || named.Name != "Second Person" || named.Login != "second@example.com" || named.Email != "second@example.com" {
+		t.Fatalf("recorded: %+v", named)
+	}
+	if kept, _ := u.Record(c, "user:second", api.Profile{Name: "Second"}); kept.Name != "Second" || kept.Email != "second@example.com" {
+		t.Fatalf("an empty field changed what was there: %+v", kept)
+	}
+	invited, err := u.Record(c, "user:invited", api.Profile{Name: "Invited", Email: "inv@example.com"})
+	must(t, err)
+	if invited.LastSeenAt != nil || len(invited.Groups) != 0 {
+		t.Fatalf("invited: %+v", invited)
+	}
+	if seen, _ := u.Seen(c, "user:invited"); seen.ID != invited.ID || seen.Name != "Invited" || seen.LastSeenAt == nil {
+		t.Fatalf("the invited person signs in: %+v", seen)
+	}
+	_, err = u.Record(c, "group:x", api.Profile{})
+	is(t, err, api.ErrInvalid, "a group is not a person")
 	if r, _ := u.Search(c, "SEC", 0); len(r) != 1 || r[0].ID != second.ID {
 		t.Fatalf("search: %+v", r)
 	}
@@ -901,7 +921,7 @@ func users(t *testing.T, f api.Facilities) {
 	}
 	page, err := u.List(c, api.UserQuery{})
 	must(t, err)
-	if len(page.Users) != 1 {
+	if len(page.Users) != 2 { // second and invited
 		t.Fatalf("disabled people are listed: %+v", page)
 	}
 	page, _ = u.List(c, api.UserQuery{IncludeDisabled: true, Limit: 1})

@@ -1015,12 +1015,12 @@ func (x audit) Changed(ctx context.Context) <-chan struct{} {
 
 type users struct{ s *Store }
 
-const userCols = `u.id, u.principal, u.name, coalesce(u.email, ''), u.disabled, u.created_at, u.last_seen_at,
+const userCols = `u.id, u.principal, u.name, coalesce(u.login, ''), coalesce(u.email, ''), u.disabled, u.created_at, u.last_seen_at,
 	coalesce((SELECT array_agg(m.group_id ORDER BY m.group_id) FROM rookery.group_members m WHERE m.user_id = u.id), '{}')`
 
 func scanUser(row pgx.Row) (api.User, error) {
 	var u api.User
-	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Groups)
+	err := row.Scan(&u.ID, &u.Principal, &u.Name, &u.Login, &u.Email, &u.Disabled, &u.CreatedAt, &u.LastSeenAt, &u.Groups)
 	if u.Groups == nil {
 		u.Groups = [][16]byte{}
 	}
@@ -1078,6 +1078,25 @@ func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 	return x.GetByPrincipal(ctx, principal)
 }
 
+func (x users) Record(ctx context.Context, principal string, p api.Profile) (api.User, error) {
+	kind, sub, ok := strings.Cut(principal, ":")
+	if !ok || kind != "user" || sub == "" {
+		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
+	}
+	name := p.Name
+	if name == "" {
+		name = sub
+	}
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.users AS u (id, principal, name, login, email) VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''))
+		ON CONFLICT (principal) DO UPDATE SET name = CASE WHEN $6 = '' THEN u.name ELSE $6 END,
+			login = coalesce(nullif($4, ''), u.login), email = coalesce(nullif($5, ''), u.email)`,
+		ids.New(), principal, name, p.Login, p.Email, p.Name)
+	if err != nil {
+		return api.User{}, err
+	}
+	return x.GetByPrincipal(ctx, principal)
+}
+
 func (x users) Get(ctx context.Context, id [16]byte) (api.User, error) {
 	u, err := scanUser(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT "+userCols+" FROM rookery.users u WHERE u.id = $1", id))
 	return u, notFound(err, "person "+ids.Hex(id))
@@ -1123,7 +1142,7 @@ func (x users) Search(ctx context.Context, text string, limit int) ([]api.User, 
 		return []api.User{}, nil
 	}
 	return collectUsers(dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT `+userCols+` FROM rookery.users u
-		WHERE NOT u.disabled AND (SELECT bool_and(strpos(lower(u.name || ' ' || coalesce(u.email, '')), w) > 0) FROM unnest($1::text[]) w)
+		WHERE NOT u.disabled AND (SELECT bool_and(strpos(lower(u.name || ' ' || coalesce(u.login, '') || ' ' || coalesce(u.email, '')), w) > 0) FROM unnest($1::text[]) w)
 		ORDER BY u.id LIMIT $2`, words, limit))
 }
 
