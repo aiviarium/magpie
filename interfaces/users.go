@@ -20,7 +20,9 @@ func usersDef(b *Builder) {
 		F("groups", List(groupId), "The groups they are in."),
 		F("createdAt", Time, "When they first signed in, or were invited."),
 		O("lastSeenAt", Time, "When they last made a call."),
-		O("login", String, "How they sign in at the identity provider, such as ada@example.com."))
+		O("login", String, "How they sign in at the identity provider, such as ada@example.com."),
+		O("handle", String, "What @mentions call them: lowercase, unique."),
+		O("pronouns", String, "How they would like to be referred to."))
 	me := b.Struct(130, "Me", "The caller.",
 		F("user", user, "The caller."),
 		F("admin", Bool, "Whether they are in admins."),
@@ -32,7 +34,7 @@ func usersDef(b *Builder) {
 		F("users", List(user), "The people."),
 		pageNext)
 	search := b.Struct(133, "UserSearch", "People to find, such as for a mention.",
-		F("text", String, "Words in their name or email address."),
+		F("text", String, "Words in their handle, name or email address."),
 		O("limit", Uint, "At most this many. 10 by default."))
 	disable := b.Struct(134, "SetDisabled", "Letting a person sign in, or not.",
 		F("id", UserId, "The person."),
@@ -88,12 +90,16 @@ func usersDef(b *Builder) {
 		F("mail", Bool, "Have the provider email the link. Otherwise the answer holds it."))
 	resetStarted := b.Struct(147, "ResetStarted", "A password reset started.",
 		O("link", String, "A one-time link that sets a new password, to pass on; absent when it was mailed."))
+	profile := b.Struct(148, "ProfileUpdate", "Changes to the caller's own profile. Absent fields stay.",
+		O("handle", String, "A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away."),
+		O("pronouns", String, "New pronouns. Empty takes them away."))
 	b.Service(0, "Users", "People.").
 		Method(0, "me", Unit, me, "The caller, with whether they are an administrator.", idem).
 		Method(1, "list", query, page, "The people of the installation.", idem).
 		Method(2, "get", UserId, user, "One person.", idem, errs(notFound)).
-		Method(3, "search", search, List(user), "People whose name or email address match some words, best first.", idem).
-		Method(4, "setDisabled", disable, user, "Lets a person sign in, or stops them and ends their sessions.", manage, idem, errs(notFound, precondition))
+		Method(3, "search", search, List(user), "People whose handle, name or email address match some words: handles first, then names that start with them.", idem).
+		Method(4, "setDisabled", disable, user, "Lets a person sign in, or stops them and ends their sessions.", manage, idem, errs(notFound, precondition)).
+		Method(5, "updateMe", profile, user, "Changes the caller's own handle or pronouns.", idem, errs(invalid, exists))
 	b.Service(1, "Groups", "Groups of people.").
 		Method(10, "groups", Unit, List(group), "The groups.", idem).
 		Method(11, "createGroup", createGroup, group, "Makes a group.", manage, errs(invalid, exists)).

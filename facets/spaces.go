@@ -34,8 +34,13 @@ func buildSpaces(d Deps) (*node.Facet, error) {
 }
 
 func (f *spacesFacet) spaceOut(s data.Space) value.Struct {
-	return f.mustStruct("SpaceInfo", map[string]any{"id": value.UUID(s.ID), "slug": s.Slug, "name": s.Name, "kind": s.Kind,
-		"owner": s.Owner, "personal": s.Personal, "createdAt": s.CreatedAt, "level": f.levelOut(s.Level)})
+	m := map[string]any{"id": value.UUID(s.ID), "slug": s.Slug, "name": s.Name, "kind": s.Kind,
+		"owner": s.Owner, "personal": s.Personal, "createdAt": s.CreatedAt, "level": f.levelOut(s.Level),
+		"description": opt(s.Description), "archived": s.Archived}
+	if s.Parent != nil {
+		m["parent"] = value.UUID(*s.Parent)
+	}
+	return f.mustStruct("SpaceInfo", m)
 }
 
 func (f *spacesFacet) list(ctx context.Context, _ *session.ServerCall, c caller) (any, error) {
@@ -86,7 +91,12 @@ func (f *spacesFacet) create(ctx context.Context, call *session.ServerCall, c ca
 	if err != nil {
 		return nil, err
 	}
-	s, err := f.d.Data.CreateSpace(ctx, c.Actor, sval.String(in, "name"), sval.String(in, "slug"), sval.String(in, "kind"))
+	n := data.NewSpace{Name: sval.String(in, "name"), Slug: sval.String(in, "slug"), Kind: sval.String(in, "kind"),
+		Description: sval.String(in, "description")}
+	if id, ok := uuidIn(in["parent"]); ok {
+		n.Parent = &id
+	}
+	s, err := f.d.Data.CreateSpace(ctx, c.Actor, n)
 	if err != nil {
 		return nil, err
 	}
@@ -102,14 +112,22 @@ func (f *spacesFacet) update(ctx context.Context, call *session.ServerCall, c ca
 	if !ok {
 		return nil, invalid("a space id is a UUID")
 	}
-	var name, slug *string
-	if s, ok := in["name"].(string); ok {
-		name = &s
+	var ch data.SpaceChange
+	str := func(k string) *string {
+		if s, ok := in[k].(string); ok {
+			return &s
+		}
+		return nil
 	}
-	if s, ok := in["slug"].(string); ok {
-		slug = &s
+	ch.Name, ch.Slug, ch.Description = str("name"), str("slug"), str("description")
+	if b, ok := in["archived"].(bool); ok {
+		ch.Archived = &b
 	}
-	s, err := f.d.Data.UpdateSpace(ctx, c.Actor, id, name, slug)
+	if p, ok := uuidIn(in["parent"]); ok {
+		ch.Parent = &p
+	}
+	ch.TopLevel, _ = in["topLevel"].(bool)
+	s, err := f.d.Data.UpdateSpace(ctx, c.Actor, id, ch)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,7 +97,7 @@ func TestResolve(t *testing.T) {
 		{settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, 18},
 	}
 	for _, st := range steps {
-		if err := s.Set(ctx, "notes", "notes.fontSize", st.at, st.v, "user:root"); err != nil {
+		if err := s.Set(ctx, "notes", "notes.fontSize", st.at, st.v, false, "user:root"); err != nil {
 			t.Fatal(err)
 		}
 		if r := get(ada); r.Value != st.v || r.From != st.at.Scope {
@@ -129,18 +130,18 @@ func TestResolve(t *testing.T) {
 		{"notes.theme", settings.ScopeUser, "sepia"},
 		{"notes.wrap", settings.ScopeGlobal, "yes"},
 	} {
-		err := s.Set(ctx, "notes", bad.key, settings.At{Scope: bad.at, Principal: "user:ada"}, bad.v, "user:ada")
+		err := s.Set(ctx, "notes", bad.key, settings.At{Scope: bad.at, Principal: "user:ada"}, bad.v, false, "user:ada")
 		if !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%s = %v at %s: %v", bad.key, bad.v, bad.at, err)
 		}
 	}
-	if err := s.Set(ctx, "notes", "notes.nope", settings.At{Scope: settings.ScopeGlobal}, "x", "u"); !errors.Is(err, api.ErrNotFound) {
+	if err := s.Set(ctx, "notes", "notes.nope", settings.At{Scope: settings.ScopeGlobal}, "x", false, "u"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("an undeclared key: %v", err)
 	}
 
 	// A secret's value never comes back through Get or List, and is
 	// sealed at rest.
-	if err := s.Set(ctx, "notes", "notes.apiToken", settings.At{Scope: settings.ScopeGlobal}, "tok-123", "user:root"); err != nil {
+	if err := s.Set(ctx, "notes", "notes.apiToken", settings.At{Scope: settings.ScopeGlobal}, "tok-123", false, "user:root"); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.Get(ctx, "notes", "notes.apiToken", ada)
@@ -184,5 +185,103 @@ func TestResolve(t *testing.T) {
 	// Rookery's own are declared in code.
 	if r, err := s.Get(ctx, "rookery", "rookery.motd", ada); err != nil || r.Value != "hello" {
 		t.Fatalf("a built-in setting: %+v %v", r, err)
+	}
+}
+
+func TestChain(t *testing.T) {
+	s, pool, ctx := open(t)
+	if err := s.Declare(ctx, "notes", append(declared(),
+		settings.Declaration{Key: "notes.cores", Title: "Cores", Type: "integer", Scopes: []settings.Scope{"global", "host"}})); err != nil {
+		t.Fatal(err)
+	}
+	team, project, sub := [16]byte{0xa}, [16]byte{0xb}, [16]byte{0xc}
+	for _, sp := range []struct {
+		id     [16]byte
+		slug   string
+		parent *[16]byte
+	}{{team, "team", nil}, {project, "project", &team}, {sub, "sub", &project}} {
+		if _, err := pool.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent) VALUES ($1, $2, $2, 'project', 'user:root', $3)",
+			sp.id, sp.slug, sp.parent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ada := settings.Target{Principal: "user:ada", Space: &sub, Host: "h1"}
+	chain, err := s.Chain(ctx, ada)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range chain {
+		got = append(got, string(a.Scope)+" "+a.Subject())
+	}
+	want := []string{"default ", "global ", "host host:h1", "space space:0a000000000000000000000000000000",
+		"space space:0b000000000000000000000000000000", "space space:0c000000000000000000000000000000", "user user:ada",
+		"member user:ada@space:0c000000000000000000000000000000"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("chain:\n%v\nwant\n%v", got, want)
+	}
+	set := func(at settings.At, v int64, locked bool) {
+		t.Helper()
+		if err := s.Set(ctx, "notes", "notes.fontSize", at, v, locked, "user:root"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(tg settings.Target) settings.Resolved {
+		t.Helper()
+		r, err := s.Get(ctx, "notes", "notes.fontSize", tg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	// The space nearest wins over the team; the person over both; the
+	// person in the project over the person.
+	set(settings.At{Scope: settings.ScopeSpace, Space: team}, 20, false)
+	if r := get(ada); r.Value != int64(20) || r.FromAt.Space != team {
+		t.Fatalf("team: %+v", r)
+	}
+	set(settings.At{Scope: settings.ScopeSpace, Space: project}, 21, false)
+	set(settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, 22, false)
+	if r := get(ada); r.Value != int64(22) || r.From != settings.ScopeUser {
+		t.Fatalf("user: %+v", r)
+	}
+	set(settings.At{Scope: settings.ScopeMember, Principal: "user:ada", Space: sub}, 23, false)
+	if r := get(ada); r.Value != int64(23) || r.From != settings.ScopeMember || len(r.Layers) != 7 {
+		t.Fatalf("member: %+v", r)
+	}
+	// Ada's value in the sub-project is not hers in the project.
+	if r := get(settings.Target{Principal: "user:ada", Space: &project}); r.Value != int64(22) {
+		t.Fatalf("in the project: %+v", r)
+	}
+	// A lock in the project holds over the people below it; the team's
+	// lock holds over the project's.
+	set(settings.At{Scope: settings.ScopeSpace, Space: project}, 21, true)
+	if r := get(ada); r.Value != int64(21) || !r.Locked {
+		t.Fatalf("project lock: %+v", r)
+	}
+	set(settings.At{Scope: settings.ScopeSpace, Space: team}, 20, true)
+	if r := get(ada); r.Value != int64(20) || r.FromAt.Space != team {
+		t.Fatalf("team lock: %+v", r)
+	}
+	// People's values cannot be locked; a machine's are for settings that
+	// say so.
+	if err := s.Set(ctx, "notes", "notes.fontSize", settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, int64(9), true, "user:ada"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("a locked person's value: %v", err)
+	}
+	if err := s.Set(ctx, "notes", "notes.fontSize", settings.At{Scope: settings.ScopeHost, Host: "h1"}, int64(9), false, "user:root"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("a machine's value of a setting without that scope: %v", err)
+	}
+	if err := s.Set(ctx, "notes", "notes.cores", settings.At{Scope: settings.ScopeHost, Host: "h1"}, int64(8), false, "user:root"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Get(ctx, "notes", "notes.cores", ada); err != nil || r.Value != int64(8) || r.From != settings.ScopeHost {
+		t.Fatalf("a machine's value: %+v %v", r, err)
+	}
+	if r, err := s.Get(ctx, "notes", "notes.cores", settings.Target{Host: "h2"}); err != nil || r.Value != nil {
+		t.Fatalf("another machine: %+v %v", r, err)
+	}
+	ns, err := s.Namespaces(ctx)
+	if err != nil || len(ns) != 2 || ns[0].Namespace != "rookery" || ns[1].Count != 5 {
+		t.Fatalf("namespaces: %+v %v", ns, err)
 	}
 }

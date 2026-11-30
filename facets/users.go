@@ -146,6 +146,7 @@ func buildUsers(d Deps) (*node.Facet, error) {
 		"Users.get":               f.get,
 		"Users.search":            f.search,
 		"Users.setDisabled":       f.setDisabled,
+		"Users.updateMe":          f.updateMe,
 		"Groups.groups":           f.groups,
 		"Groups.createGroup":      f.createGroup,
 		"Groups.deleteGroup":      f.deleteGroup,
@@ -164,7 +165,7 @@ func buildUsers(d Deps) (*node.Facet, error) {
 func (f *usersFacet) userOut(u api.User) value.Struct {
 	return f.mustStruct("User", map[string]any{"id": value.UUID(u.ID), "principal": u.Principal, "name": u.Name,
 		"email": opt(u.Email), "disabled": u.Disabled, "groups": uuidsOut(u.Groups), "createdAt": u.CreatedAt,
-		"lastSeenAt": optTime(u.LastSeenAt), "login": opt(u.Login)})
+		"lastSeenAt": optTime(u.LastSeenAt), "login": opt(u.Login), "handle": opt(u.Handle), "pronouns": opt(u.Pronouns)})
 }
 
 func (f *usersFacet) usersOut(us []api.User) []any {
@@ -247,6 +248,34 @@ func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, _ cal
 		return nil, err
 	}
 	return f.usersOut(us), nil
+}
+
+// updateMe changes the calling person's own handle or pronouns.
+func (f *usersFacet) updateMe(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	person, err := c.person()
+	if err != nil {
+		return nil, err
+	}
+	in, err := f.input(call, "ProfileUpdate")
+	if err != nil {
+		return nil, err
+	}
+	u, err := f.d.Platform.Users().GetByPrincipal(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	var ch api.ProfileChange
+	if s, ok := in["handle"].(string); ok {
+		ch.Handle = &s
+	}
+	if s, ok := in["pronouns"].(string); ok {
+		ch.Pronouns = &s
+	}
+	u, err = f.d.Platform.Users().SetProfile(ctx, u.ID, ch)
+	if err != nil {
+		return nil, err
+	}
+	return f.userOut(u), nil
 }
 
 func (f *usersFacet) setDisabled(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

@@ -81,7 +81,7 @@ func setup(t *testing.T) *env {
 		root: api.Actor{Principal: "user:root"}, ann: api.Actor{Principal: "user:ann"}, bob: api.Actor{Principal: "user:bob"},
 		tasks: api.Actor{Plugin: "tasks", Principal: "user:ann"}, alone: api.Actor{Plugin: "tasks"},
 		tasksRef: Ref{"tasks", "tasks"}}
-	s, err := d.CreateSpace(ctx, e.ann, "Ann's board", "", "board")
+	s, err := d.CreateSpace(ctx, e.ann, NewSpace{Name: "Ann's board", Slug: "", Kind: "board"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,30 +644,54 @@ func TestSpaces(t *testing.T) {
 	_, err = e.d.Insert(ctx, e.bob, Insert{Collection: e.tasksRef, Space: &pid, Values: api.Values{"title": "x"}}, "")
 	is(t, err, api.ErrNotFound, "bob writes in ann's personal space")
 
-	_, err = e.d.CreateSpace(ctx, e.bob, "Ann's board", "ann-s-board", "board")
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "Ann's board", Slug: "ann-s-board", Kind: "board"})
 	is(t, err, api.ErrExists, "a taken slug")
-	s2 := must[Space](t)(e.d.CreateSpace(ctx, e.bob, "Ann's board", "", "board"))
+	s2 := must[Space](t)(e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "Ann's board", Slug: "", Kind: "board"}))
 	if s2.Slug != "ann-s-board-2" || s2.Owner != "user:bob" || s2.Level != api.LevelManage {
 		t.Fatalf("a free slug %+v", s2)
 	}
-	_, err = e.d.CreateSpace(ctx, e.bob, "x", "", "nosuch")
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Slug: "", Kind: "nosuch"})
 	is(t, err, api.ErrInvalid, "an unknown kind")
-	_, err = e.d.CreateSpace(ctx, e.bob, "x", "", PersonalKind)
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Slug: "", Kind: PersonalKind})
 	is(t, err, api.ErrInvalid, "a second personal space")
-	_, err = e.d.CreateSpace(ctx, e.bob, "x", "Bad Slug", "board")
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "x", Slug: "Bad Slug", Kind: "board"})
 	is(t, err, api.ErrInvalid, "a bad slug")
 
 	must[api.ResourceGrant](t)(e.st.Access().Grant(ctx, api.ResourceGrant{Resource: SpaceURI(e.space), Principal: "user:bob", Level: api.LevelUse}))
 	name := "Renamed"
-	_, err = e.d.UpdateSpace(ctx, e.bob, e.space, &name, nil)
+	_, err = e.d.UpdateSpace(ctx, e.bob, e.space, SpaceChange{Name: &name})
 	is(t, err, api.ErrDenied, "bob renames with use")
 	slug := "board"
-	u := must[Space](t)(e.d.UpdateSpace(ctx, e.ann, e.space, &name, &slug))
+	u := must[Space](t)(e.d.UpdateSpace(ctx, e.ann, e.space, SpaceChange{Name: &name, Slug: &slug}))
 	if u.Name != "Renamed" || u.Slug != "board" {
 		t.Fatalf("renamed %+v", u)
 	}
 	ks := must[[]SpaceKind](t)(e.d.SpaceKinds(ctx))
-	if len(ks) != 1 || ks[0].Kind != "board" || ks[0].Plugin != "tasks" || ks[0].Description != "Work in columns" {
+	if len(ks) != 3 || ks[2].Kind != "board" || ks[2].Plugin != "tasks" || ks[2].Description != "Work in columns" || ks[0].Plugin != "rookery" {
 		t.Fatalf("kinds %+v", ks)
 	}
+
+	// Spaces in spaces: a project in ann's board, which bob reaches
+	// through his grant on the board.
+	in := e.space
+	proj := must[Space](t)(e.d.CreateSpace(ctx, e.ann, NewSpace{Name: "Launch", Kind: "project", Parent: &in, Description: " The launch "}))
+	if proj.Parent == nil || *proj.Parent != e.space || proj.Description != "The launch" {
+		t.Fatalf("a project in the board %+v", proj)
+	}
+	if got := must[Space](t)(e.d.Space(ctx, e.bob, SpaceRef{ID: &proj.ID})); got.Level != api.LevelUse {
+		t.Fatalf("bob's level in the project, from the board: %v", got.Level)
+	}
+	_, err = e.d.CreateSpace(ctx, e.bob, NewSpace{Name: "Mine", Kind: "project", Parent: &in})
+	is(t, err, api.ErrDenied, "bob makes a space in a board he only uses")
+	_, err = e.d.CreateSpace(ctx, e.ann, NewSpace{Name: "In mine", Kind: "project", Parent: &pid})
+	is(t, err, api.ErrInvalid, "a space in a personal space")
+	_, err = e.d.UpdateSpace(ctx, e.ann, e.space, SpaceChange{Parent: &proj.ID})
+	is(t, err, api.ErrInvalid, "the board into its own project")
+	archived := true
+	a := must[Space](t)(e.d.UpdateSpace(ctx, e.ann, proj.ID, SpaceChange{Archived: &archived}))
+	if !a.Archived {
+		t.Fatalf("archived %+v", a)
+	}
+	_, err = e.d.UpdateSpace(ctx, e.ann, proj.ID, SpaceChange{TopLevel: true})
+	is(t, err, api.ErrDenied, "ann moves a space to the top without being an administrator")
 }

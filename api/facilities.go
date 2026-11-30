@@ -728,6 +728,16 @@ type User struct {
 	Groups     [][16]byte
 	CreatedAt  time.Time
 	LastSeenAt *time.Time
+	// Handle is what @mentions call them, lowercase and unique; empty
+	// until they or their login give one.
+	Handle   string
+	Pronouns string
+}
+
+// ProfileChange is what a person changes about themselves; nil fields
+// stay, and empty ones take the value away.
+type ProfileChange struct {
+	Handle, Pronouns *string
 }
 
 // Profile is what the identity provider says about a person.
@@ -777,8 +787,12 @@ type Users interface {
 	Get(ctx context.Context, id [16]byte) (User, error)
 	GetByPrincipal(ctx context.Context, principal string) (User, error)
 	List(ctx context.Context, q UserQuery) (UserPage, error)
-	// Search finds people by words in their name or email address.
+	// Search finds people by words in their handle, name or email
+	// address: handles that start with the text first, then names.
 	Search(ctx context.Context, text string, limit int) ([]User, error)
+	// SetProfile changes a person's own handle or pronouns; ErrExists for
+	// a handle someone else has, ErrInvalid for a malformed one.
+	SetProfile(ctx context.Context, id [16]byte, ch ProfileChange) (User, error)
 	// SetDisabled stops a person, or lets them in again; ErrPrecondition
 	// for the last administrator who is not disabled.
 	SetDisabled(ctx context.Context, id [16]byte, disabled bool) (User, error)

@@ -1,7 +1,12 @@
 // Package settings keeps the settings plugins and Rookery declare. A
-// setting's value resolves for a caller from their own value, then the
-// space's, then the installation's (global), then the namespace's changed
-// default, then the declared default. Secret settings are sealed at rest
+// value is set at a layer: the namespace's changed default, the
+// installation (global), a machine (host), a space, a person (user), or a
+// person in one space (member). A read resolves through a chain of layers
+// from the weakest: default, global, the machine, each space from the
+// outermost to the one read in, the person, the person in that space. A
+// value covers the ones before it, and a locked value (default, global,
+// host or space) ends the chain, so a project can fix what its people
+// would otherwise choose themselves. Secret settings are sealed at rest
 // and their values never leave through Get or List; SecretValue reads one
 // for the platform's own use, such as handing it to the plugin that
 // declares it.
@@ -22,7 +27,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,26 +44,43 @@ type Scope string
 const (
 	ScopeDefault Scope = "default"
 	ScopeGlobal  Scope = "global"
+	ScopeHost    Scope = "host"
 	ScopeSpace   Scope = "space"
 	ScopeUser    Scope = "user"
+	ScopeMember  Scope = "member"
 )
 
 // Valid reports whether s is a scope.
 func (s Scope) Valid() bool {
 	switch s {
-	case ScopeDefault, ScopeGlobal, ScopeSpace, ScopeUser:
+	case ScopeDefault, ScopeGlobal, ScopeHost, ScopeSpace, ScopeUser, ScopeMember:
 		return true
 	}
 	return false
 }
+
+// Lockable reports whether a value at s may be locked.
+func (s Scope) Lockable() bool {
+	return s == ScopeDefault || s == ScopeGlobal || s == ScopeHost || s == ScopeSpace
+}
+
+// unlisted are the scopes a declaration that lists none may be set at: a
+// machine's values are for settings that say so.
+var unlisted = []Scope{ScopeGlobal, ScopeSpace, ScopeUser, ScopeMember}
 
 // Types a setting may have, as manifests name them.
 var Types = []string{"string", "number", "integer", "boolean", "enum", "text", "secret", "json"}
 
 // Rookery are Rookery's own settings, of namespace rookery.
 var Rookery = []Declaration{
-	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal},
+	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal}, Category: "Server",
 		Description: "What Sparrow calls this hub in place of \"Sparrow\"."},
+	{Namespace: "rookery", Key: "rookery.timezone", Title: "Time zone", Type: "string", Category: "Region",
+		Description: "An IANA time zone, such as Europe/Berlin, for times shown and things scheduled. Empty: the device's."},
+	{Namespace: "rookery", Key: "rookery.locale", Title: "Language and region", Type: "string", Category: "Region",
+		Description: "A language tag, such as en-GB or de-DE, for dates and numbers. Empty: the device's."},
+	{Namespace: "rookery", Key: "rookery.weekStart", Title: "First day of the week", Type: "enum", Category: "Region",
+		Enum: []string{"monday", "sunday", "saturday"}, Default: "monday"},
 }
 
 // NameKey is the setting that names the hub in Sparrow's UI.
@@ -74,7 +95,8 @@ type Declaration struct {
 	Type        string    `json:"type"`
 	Default     api.Value `json:"default,omitempty"`
 	Enum        []string  `json:"enum,omitempty"`
-	// Scopes are where it may be set besides default; empty is all three.
+	// Scopes are where it may be set besides default; empty is global,
+	// space, user and member.
 	Scopes   []Scope  `json:"scopes,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Unit     string   `json:"unit,omitempty"`
@@ -88,7 +110,13 @@ func (d Declaration) Secret() bool { return d.Type == "secret" }
 // Allows reports whether a value may be set at a scope. The default may
 // always be changed.
 func (d Declaration) Allows(s Scope) bool {
-	return s == ScopeDefault || len(d.Scopes) == 0 || slices.Contains(d.Scopes, s)
+	if s == ScopeDefault {
+		return true
+	}
+	if len(d.Scopes) == 0 {
+		return slices.Contains(unlisted, s)
+	}
+	return slices.Contains(d.Scopes, s)
 }
 
 // Check checks a value against the declaration.
@@ -134,10 +162,46 @@ func (d Declaration) Check(v api.Value) error {
 	return nil
 }
 
-// Target is whom a value resolves for: a person (or "") and a space.
+// Target is where a read happens: who asks (or "" for no one's own
+// values), the space they are in (nil: none) and the machine (""). The
+// chain of layers it resolves through is built from it (Chain).
 type Target struct {
 	Principal string    // user:<sub>, or "" for no one's own values
 	Space     *[16]byte // nil: no space's values
+	Host      string    // a host's id in hex, or ""
+}
+
+// At names one layer: its scope, and the space, person or host it is for.
+type At struct {
+	Scope     Scope
+	Space     [16]byte // for ScopeSpace and ScopeMember
+	Principal string   // for ScopeUser and ScopeMember
+	Host      string   // for ScopeHost
+}
+
+// Subject is the layer's subject as stored: ” for default and global.
+func (a At) Subject() string {
+	switch a.Scope {
+	case ScopeHost:
+		return "host:" + a.Host
+	case ScopeSpace:
+		return "space:" + hex.EncodeToString(a.Space[:])
+	case ScopeUser:
+		return a.Principal
+	case ScopeMember:
+		return a.Principal + "@space:" + hex.EncodeToString(a.Space[:])
+	}
+	return ""
+}
+
+func (a At) key() string { return string(a.Scope) + "|" + a.Subject() }
+
+// Layer is one place in a chain and what is set there.
+type Layer struct {
+	At     At
+	Set    bool
+	Value  api.Value // nil when not set or secret
+	Locked bool
 }
 
 // Resolved is a setting as it resolves for a target.
@@ -147,13 +211,13 @@ type Resolved struct {
 	Value api.Value
 	// From is where it came from: a scope, or "" when there is no value.
 	From Scope
-}
-
-// At names one value: its scope, and the space or person for those.
-type At struct {
-	Scope     Scope
-	Space     [16]byte // for ScopeSpace
-	Principal string   // for ScopeUser
+	// FromAt is the layer it came from, when From is not "".
+	FromAt At
+	// Locked: a layer before the one the caller would write fixed it.
+	Locked bool
+	// Layers are every layer of the chain the declaration allows, from
+	// the weakest; the declared default is not one.
+	Layers []Layer
 }
 
 // Options configure Settings.
@@ -206,7 +270,7 @@ func validDecl(d Declaration) error {
 		return fmt.Errorf("%w: enum setting %s lists no values", api.ErrInvalid, d.Key)
 	}
 	for _, sc := range d.Scopes {
-		if sc != ScopeGlobal && sc != ScopeSpace && sc != ScopeUser {
+		if !sc.Valid() || sc == ScopeDefault {
 			return fmt.Errorf("%w: setting %s has an unknown scope %q", api.ErrInvalid, d.Key, sc)
 		}
 	}
@@ -339,36 +403,53 @@ func (s *Settings) Declaration(ctx context.Context, namespace, key string) (Decl
 	return Declaration{}, fmt.Errorf("%w: %s declares no setting %s", api.ErrNotFound, namespace, key)
 }
 
+// sealContext binds a sealed value to its place. Spaces and people kept
+// the form they had before hosts and members.
 func sealContext(namespace, key string, at At) string {
-	return "settings/" + namespace + "/" + key + "/" + string(at.Scope) + "/" + hex.EncodeToString(at.Space[:]) + "/" + at.Principal
-}
-
-func (a At) args() (space *[16]byte, principal *string) {
-	switch a.Scope {
-	case ScopeSpace:
-		id := a.Space
-		return &id, nil
-	case ScopeUser:
-		p := a.Principal
-		return nil, &p
+	var space [16]byte
+	who := at.Principal
+	switch at.Scope {
+	case ScopeSpace, ScopeMember:
+		space = at.Space
+	case ScopeHost:
+		who = "host:" + at.Host
 	}
-	return nil, nil
+	return "settings/" + namespace + "/" + key + "/" + string(at.Scope) + "/" + hex.EncodeToString(space[:]) + "/" + who
 }
 
-// Set sets a value at one scope.
-func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.Value, by string) error {
+func (a At) check() error {
+	switch a.Scope {
+	case ScopeDefault, ScopeGlobal:
+	case ScopeHost:
+		if a.Host == "" {
+			return fmt.Errorf("%w: a machine's value names the machine", api.ErrInvalid)
+		}
+	case ScopeSpace:
+	case ScopeUser, ScopeMember:
+		if a.Principal == "" {
+			return fmt.Errorf("%w: a person's value needs a person", api.ErrInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: %q is not a scope", api.ErrInvalid, a.Scope)
+	}
+	return nil
+}
+
+// Set sets a value at one layer. A lock is for default, global, host and
+// space values: it stops the layers after it.
+func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.Value, locked bool, by string) error {
 	d, err := s.Declaration(ctx, namespace, key)
 	if err != nil {
 		return err
 	}
-	if !at.Scope.Valid() {
-		return fmt.Errorf("%w: %q is not a scope", api.ErrInvalid, at.Scope)
+	if err := at.check(); err != nil {
+		return err
 	}
 	if !d.Allows(at.Scope) {
 		return fmt.Errorf("%w: %s cannot be set at scope %s", api.ErrInvalid, key, at.Scope)
 	}
-	if at.Scope == ScopeUser && at.Principal == "" {
-		return fmt.Errorf("%w: a person's value needs a person", api.ErrInvalid)
+	if locked && !at.Scope.Lockable() {
+		return fmt.Errorf("%w: a value at scope %s cannot be locked", api.ErrInvalid, at.Scope)
 	}
 	if err := d.Check(v); err != nil {
 		return err
@@ -379,87 +460,147 @@ func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.
 	} else if plain, err = dyn.Marshal(v); err != nil {
 		return err
 	}
-	space, principal := at.args()
-	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO rookery.setting_values (namespace, key, scope, space_id, principal, value, sealed, updated_by)
+	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO rookery.setting_values (namespace, key, scope, subject, value, sealed, locked, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (namespace, key, scope, coalesce(space_id, '00000000-0000-0000-0000-000000000000'), coalesce(principal, ''))
-		DO UPDATE SET value = EXCLUDED.value, sealed = EXCLUDED.sealed, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-		namespace, key, string(at.Scope), space, principal, plain, sealed, by)
+		ON CONFLICT (namespace, key, scope, subject)
+		DO UPDATE SET value = EXCLUDED.value, sealed = EXCLUDED.sealed, locked = EXCLUDED.locked, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+		namespace, key, string(at.Scope), at.Subject(), plain, sealed, locked, by)
 	return err
 }
 
-// Reset takes the value at one scope away, so the next one shows through.
+// Reset takes the value at one layer away, so the next one shows through.
 // It answers whether there was one.
 func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (bool, error) {
 	if _, err := s.Declaration(ctx, namespace, key); err != nil {
 		return false, err
 	}
-	space, principal := at.args()
-	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM rookery.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3
-		AND space_id IS NOT DISTINCT FROM $4 AND principal IS NOT DISTINCT FROM $5`, namespace, key, string(at.Scope), space, principal)
+	if err := at.check(); err != nil {
+		return false, err
+	}
+	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM rookery.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3 AND subject = $4`,
+		namespace, key, string(at.Scope), at.Subject())
 	return tag.RowsAffected() > 0, err
 }
 
-type stored struct {
-	key    string
-	scope  Scope
-	space  *[16]byte
-	who    *string
-	value  []byte
-	sealed []byte
-	at     time.Time
+// Chain is the layers a target resolves through, from the weakest:
+// default, global, the host, each space from the outermost to the
+// target's, the person, the person in the target's space.
+func (s *Settings) Chain(ctx context.Context, t Target) ([]At, error) {
+	out := []At{{Scope: ScopeDefault}, {Scope: ScopeGlobal}}
+	if t.Host != "" {
+		out = append(out, At{Scope: ScopeHost, Host: t.Host})
+	}
+	if t.Space != nil {
+		spaces, err := s.ancestors(ctx, *t.Space)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range spaces {
+			out = append(out, At{Scope: ScopeSpace, Space: id})
+		}
+	}
+	if t.Principal != "" {
+		out = append(out, At{Scope: ScopeUser, Principal: t.Principal})
+		if t.Space != nil {
+			out = append(out, At{Scope: ScopeMember, Principal: t.Principal, Space: *t.Space})
+		}
+	}
+	return out, nil
 }
 
-// values reads every value that may resolve for t, strongest first per key.
-func (s *Settings) values(ctx context.Context, namespace string, key *string, t Target) (map[string]stored, error) {
-	var principal *string
-	if t.Principal != "" {
-		principal = &t.Principal
+// ancestors are a space and the spaces it sits in, the outermost first.
+// A space the table does not hold is a chain of its own.
+func (s *Settings) ancestors(ctx context.Context, id [16]byte) ([][16]byte, error) {
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
+			SELECT id, parent, 0 FROM rookery.spaces WHERE id = $1
+			UNION ALL
+			SELECT s.id, s.parent, up.depth + 1 FROM rookery.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
+		) SELECT id FROM up ORDER BY depth DESC`, id)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `SELECT DISTINCT ON (key) key, scope, space_id, principal, value, sealed, updated_at
-		FROM rookery.setting_values
-		WHERE namespace = $1 AND ($2::text IS NULL OR key = $2)
-		  AND (scope IN ('default', 'global') OR (scope = 'user' AND principal = $3) OR (scope = 'space' AND space_id = $4))
-		ORDER BY key, CASE scope WHEN 'user' THEN 0 WHEN 'space' THEN 1 WHEN 'global' THEN 2 ELSE 3 END`,
-		namespace, key, principal, t.Space)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		out = [][16]byte{id}
+	}
+	return out, nil
+}
+
+type stored struct {
+	value  []byte
+	sealed []byte
+	locked bool
+}
+
+// values reads the values set on a chain's layers, by key and layer.
+func (s *Settings) values(ctx context.Context, namespace string, key *string, chain []At) (map[string]map[string]stored, error) {
+	scopes, subjects := make([]string, len(chain)), make([]string, len(chain))
+	for i, a := range chain {
+		scopes[i], subjects[i] = string(a.Scope), a.Subject()
+	}
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `SELECT v.key, v.scope, v.subject, v.value, v.sealed, v.locked
+		FROM rookery.setting_values v JOIN unnest($3::text[], $4::text[]) AS c(scope, subject) ON v.scope = c.scope AND v.subject = c.subject
+		WHERE v.namespace = $1 AND ($2::text IS NULL OR v.key = $2)`, namespace, key, scopes, subjects)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]stored{}
+	out := map[string]map[string]stored{}
 	for rows.Next() {
+		var k, sc, subj string
 		var r stored
-		var sc string
-		if err := rows.Scan(&r.key, &sc, &r.space, &r.who, &r.value, &r.sealed, &r.at); err != nil {
+		if err := rows.Scan(&k, &sc, &subj, &r.value, &r.sealed, &r.locked); err != nil {
 			return nil, err
 		}
-		r.scope = Scope(sc)
-		out[r.key] = r
+		if out[k] == nil {
+			out[k] = map[string]stored{}
+		}
+		out[k][sc+"|"+subj] = r
 	}
 	return out, rows.Err()
 }
 
-func (s *Settings) resolve(d Declaration, r stored, found bool) (Resolved, error) {
+// resolve walks the chain from the weakest layer: each value set covers
+// the ones before it, and a locked one ends the walk.
+func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Resolved, stored, error) {
 	out := Resolved{Declaration: d}
-	if !found {
-		if d.Default != nil {
-			out.From = ScopeDefault
-			if !d.Secret() {
-				out.Value = d.Default
-			}
+	var winner stored
+	if d.Default != nil {
+		out.From = ScopeDefault
+		if !d.Secret() {
+			out.Value = d.Default
 		}
-		return out, nil
 	}
-	out.From = r.scope
-	if d.Secret() {
-		return out, nil
+	stopped := false
+	for _, at := range chain {
+		if !d.Allows(at.Scope) {
+			continue
+		}
+		r, ok := set[at.key()]
+		l := Layer{At: at, Set: ok, Locked: ok && r.locked}
+		if ok && !d.Secret() {
+			v, err := dyn.Unmarshal(r.value)
+			if err != nil {
+				return out, winner, fmt.Errorf("settings: the value of %s: %w", d.Key, err)
+			}
+			l.Value = v
+		}
+		out.Layers = append(out.Layers, l)
+		if !ok || stopped {
+			continue
+		}
+		out.From, out.FromAt, out.Value, winner = at.Scope, at, l.Value, r
+		if r.locked {
+			stopped, out.Locked = true, true
+		}
 	}
-	v, err := dyn.Unmarshal(r.value)
-	if err != nil {
-		return out, fmt.Errorf("settings: the value of %s: %w", d.Key, err)
+	if out.From == ScopeDefault && out.FromAt.Scope == "" {
+		out.FromAt = At{Scope: ScopeDefault}
 	}
-	out.Value = v
-	return out, nil
+	return out, winner, nil
 }
 
 // Get resolves one setting for a target.
@@ -468,12 +609,16 @@ func (s *Settings) Get(ctx context.Context, namespace, key string, t Target) (Re
 	if err != nil {
 		return Resolved{}, err
 	}
-	vs, err := s.values(ctx, namespace, &key, t)
+	chain, err := s.Chain(ctx, t)
 	if err != nil {
 		return Resolved{}, err
 	}
-	r, ok := vs[key]
-	return s.resolve(d, r, ok)
+	vs, err := s.values(ctx, namespace, &key, chain)
+	if err != nil {
+		return Resolved{}, err
+	}
+	r, _, err := s.resolve(d, chain, vs[key])
+	return r, err
 }
 
 // List resolves every setting of a namespace for a target, by key.
@@ -482,19 +627,65 @@ func (s *Settings) List(ctx context.Context, namespace string, t Target) ([]Reso
 	if err != nil {
 		return nil, err
 	}
-	vs, err := s.values(ctx, namespace, nil, t)
+	chain, err := s.Chain(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	vs, err := s.values(ctx, namespace, nil, chain)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Resolved, 0, len(ds))
 	for _, d := range ds {
-		r, ok := vs[d.Key]
-		res, err := s.resolve(d, r, ok)
+		r, _, err := s.resolve(d, chain, vs[d.Key])
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, res)
+		out = append(out, r)
 	}
+	return out, nil
+}
+
+// Namespace is a namespace that declares settings.
+type Namespace struct {
+	Namespace string
+	Count     int
+}
+
+// Namespaces lists the namespaces that declare settings, Rookery's first.
+func (s *Settings) Namespaces(ctx context.Context) ([]Namespace, error) {
+	counts := map[string]int{}
+	s.mu.Lock()
+	for ns, b := range s.builtin {
+		counts[ns] += len(b)
+	}
+	s.mu.Unlock()
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT namespace, count(*) FROM rookery.setting_decls GROUP BY namespace")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns string
+		var n int
+		if err := rows.Scan(&ns, &n); err != nil {
+			return nil, err
+		}
+		counts[ns] += n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Namespace, 0, len(counts))
+	for ns, n := range counts {
+		out = append(out, Namespace{ns, n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Namespace == "rookery") != (out[j].Namespace == "rookery") {
+			return out[i].Namespace == "rookery"
+		}
+		return out[i].Namespace < out[j].Namespace
+	})
 	return out, nil
 }
 
@@ -508,25 +699,28 @@ func (s *Settings) SecretValue(ctx context.Context, namespace, key string, t Tar
 	if !d.Secret() {
 		return "", false, fmt.Errorf("%w: %s is not a secret setting", api.ErrInvalid, key)
 	}
-	vs, err := s.values(ctx, namespace, &key, t)
+	chain, err := s.Chain(ctx, t)
 	if err != nil {
 		return "", false, err
 	}
-	r, ok := vs[key]
-	if !ok {
+	vs, err := s.values(ctx, namespace, &key, chain)
+	if err != nil {
+		return "", false, err
+	}
+	r, w, err := s.resolve(d, chain, vs[key])
+	if err != nil {
+		return "", false, err
+	}
+	if r.From == "" {
+		return "", false, nil
+	}
+	if r.FromAt.Scope == ScopeDefault && w.sealed == nil {
 		if str, isStr := d.Default.(string); isStr {
 			return str, true, nil
 		}
 		return "", false, nil
 	}
-	at := At{Scope: r.scope}
-	if r.space != nil {
-		at.Space = *r.space
-	}
-	if r.who != nil {
-		at.Principal = *r.who
-	}
-	b, err := s.o.Key.Open(r.sealed, sealContext(namespace, key, at))
+	b, err := s.o.Key.Open(w.sealed, sealContext(namespace, key, r.FromAt))
 	if err != nil {
 		return "", false, fmt.Errorf("settings: opening %s: %w", key, err)
 	}
