@@ -2,6 +2,8 @@ package plugins
 
 import (
 	"context"
+	"encoding/hex"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -193,6 +195,9 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 	if who.Principal != "" {
 		exthost.SetText(md, exthost.PrincipalKey, who.Principal)
 	}
+	if space := spaceOf(ctx, r.m.o.Platform, c.Metadata(), who); space != "" {
+		exthost.SetText(md, exthost.SpaceKey, space)
+	}
 	req := session.ForwardRequest(c, pf.ID, md)
 	if c.Notification() {
 		_ = s.NotifyRaw(req)
@@ -213,6 +218,35 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 		return
 	}
 	_ = session.Relay(ctx, c, out)
+}
+
+// spaceOf is the space the call is made in, as a dashed UUID: the one the
+// caller named in rookery.space, if they may view it. A space they may
+// not view, or a malformed one, is left out rather than refused, so a
+// plugin never acts in a space its caller cannot see.
+func spaceOf(ctx context.Context, p api.Facilities, md wire.Metadata, who api.Actor) string {
+	raw := exthost.Text(md, exthost.SpaceKey)
+	if raw == "" {
+		return ""
+	}
+	h := strings.ReplaceAll(raw, "-", "")
+	var id [16]byte
+	if len(h) != 32 {
+		return ""
+	}
+	if _, err := hex.Decode(id[:], []byte(h)); err != nil {
+		return ""
+	}
+	if !who.Local {
+		if p == nil || who.Principal == "" {
+			return ""
+		}
+		lvl, err := p.Access().Level(ctx, who.Principal, "space://"+hex.EncodeToString(id[:]))
+		if err != nil || lvl < api.LevelView {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:16])
 }
 
 // check is who may call: a person who is not disabled (recorded as
