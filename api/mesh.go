@@ -129,6 +129,9 @@ type Mesh interface {
 	Revoke(ctx context.Context, fingerprints []string, at time.Time, by, reason string) ([]MeshCertificate, error)
 	// Blocklist is every revoked certificate that has not expired at now.
 	Blocklist(ctx context.Context, now time.Time) ([]MeshCertificate, error)
+	// PruneCertificates forgets the certificates that expired before before, revoked or not: no machine can use
+	// them and the blocklist no longer needs them. It returns how many it forgot.
+	PruneCertificates(ctx context.Context, before time.Time) (int, error)
 
 	PutInvite(ctx context.Context, inv MeshInvite) error
 	Invite(ctx context.Context, id [16]byte) (MeshInvite, error)

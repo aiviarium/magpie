@@ -1,5 +1,5 @@
-github.com/aiviarium/sparrow/go v0.0.0-20261130151649-7384d193b957 h1:ov8kgk4nIG1Fnlib8Xh5lUEbzdFMRjpOqDfv5qFUhIs=
-github.com/aiviarium/sparrow/go v0.0.0-20261130151649-7384d193b957/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
+github.com/aiviarium/sparrow/go v0.0.0-20261130162251-5b33e96bd200 h1:NreGDBQsqr6p7T/aNVNBez953VMvpSaJ4GyJ6eOO/pQ=
+github.com/aiviarium/sparrow/go v0.0.0-20261130162251-5b33e96bd200/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
 github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
