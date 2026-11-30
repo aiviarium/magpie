@@ -15,7 +15,7 @@ var (
 		"An applied plugin feature: its state (the config it was applied with, its units, the plugin's version, the apply). The facet's other methods are the feature's actions, from the plugin's definition: each takes a struct and streams lines, or bytes for a terminal.",
 		featureDef)
 	// Hosts is the hosts Rookery keeps.
-	Hosts = define("rookery.hosts", "1.2.0", "rookery.hosts on node rookery",
+	Hosts = define("rookery.hosts", "1.3.0", "rookery.hosts on node rookery",
 		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",
 		hostsDef)
 	// Profiles is hosts' profiles.
