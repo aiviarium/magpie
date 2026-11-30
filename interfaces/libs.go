@@ -87,6 +87,7 @@ func pluginDefinitionLib(b *Builder) {
 		sched := Named(584)
 		spaceKind := Named(585)
 		entity := Named(586)
+		port := Named(587)
 		b.Struct(576, "PluginDefinition", "What a plugin contributes, as its plugin.ts evaluates in the sandbox.",
 			F("features", List(feature), "The host features it brings."),
 			F("collections", List(collection), "The collections of rows it keeps."),
@@ -110,7 +111,8 @@ func pluginDefinitionLib(b *Builder) {
 			F("units", List(String), "The systemd units it runs."),
 			O("guide", String, "A guide for agents the apply installs, a file or a Jinja template in the plugin's folder."),
 			F("offers", List(offer), "The provisioner types a nest offers once the feature is applied."),
-			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."))
+			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."),
+			O("ports", List(port), "The ports on the host's loopback its services listen on, which callers with use on the host may reach through Network.connect."))
 		b.Struct(578, "Offer", "A provisioner type a feature offers.",
 			F("type", String, "Its name within the plugin, such as vm: the provisioner type is plugin/type."),
 			F("label", String, "Its name for people."),
@@ -165,5 +167,10 @@ func pluginDefinitionLib(b *Builder) {
 			O("subtitle", String, "The field that is its subtitle."),
 			O("icon", String, "An icon name."),
 			O("parent", String, "The field that holds its parent's URI."))
+		b.Struct(587, "PortDefinition", "A port on the host's loopback a feature's service listens on.",
+			F("port", Uint, "The port, from 1 to 65535."),
+			F("name", String, "Its name within the feature, such as rdp: lowercase letters, digits and -."),
+			F("label", String, "Its name for people."),
+			O("protocol", String, "What it speaks, for clients to pick a program: rdp, vnc, http or tcp. tcp when absent."))
 	})
 }

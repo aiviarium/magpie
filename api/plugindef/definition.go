@@ -77,6 +77,9 @@ type Feature struct {
 	Units       []string
 	Guide       string
 	Offers      []Offer
+	// Ports are the ports on the host's loopback its services listen on,
+	// which Network.connect reaches.
+	Ports []Port
 	// Facet is the feature's facet document: the struct type Config and
 	// the service Actions.
 	Facet *schema.Facet
@@ -86,6 +89,18 @@ type Feature struct {
 type Offer struct {
 	Type, Label, Description string
 }
+
+// Port is a port on the host's loopback a feature declares. Protocol is
+// rdp, vnc, http or tcp.
+type Port struct {
+	Port                  uint64
+	Name, Label, Protocol string
+}
+
+var (
+	portName  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	protocols = map[string]bool{"rdp": true, "vnc": true, "http": true, "tcp": true}
+)
 
 // CollectionDef is a collection of a definition; Row names a struct of
 // Definition.Types.
@@ -285,6 +300,29 @@ func FeatureIn(t *sval.Types, v any) (Feature, error) {
 		}
 		f.Offers = append(f.Offers, Offer{Type: sval.String(om, "type"), Label: sval.String(om, "label"), Description: sval.String(om, "description")})
 	}
+	names := map[string]bool{}
+	for _, x := range sval.List(fm, "ports") {
+		pm, err := t.Fields("PortDefinition", x)
+		if err != nil {
+			return Feature{}, err
+		}
+		p := Port{Port: sval.Uint(pm, "port"), Name: sval.String(pm, "name"), Label: sval.String(pm, "label"), Protocol: sval.String(pm, "protocol")}
+		if p.Protocol == "" {
+			p.Protocol = "tcp"
+		}
+		switch {
+		case p.Port < 1 || p.Port > 65535:
+			return Feature{}, fmt.Errorf("feature %s: the port %d is not from 1 to 65535", f.ID, p.Port)
+		case !portName.MatchString(p.Name):
+			return Feature{}, fmt.Errorf("feature %s: the port name %q is not lowercase letters, digits and -", f.ID, p.Name)
+		case names[p.Name]:
+			return Feature{}, fmt.Errorf("feature %s: two ports are named %s", f.ID, p.Name)
+		case !protocols[p.Protocol]:
+			return Feature{}, fmt.Errorf("feature %s: the port %s speaks %q, not rdp, vnc, http or tcp", f.ID, p.Name, p.Protocol)
+		}
+		names[p.Name] = true
+		f.Ports = append(f.Ports, p)
+	}
 	b, _ := fm["facet"].([]byte)
 	fac, err := schema.DecodeFacet(b)
 	if err != nil {
@@ -318,6 +356,17 @@ func (f Feature) Value(t *sval.Types) (value.Struct, error) {
 	}
 	fm := map[string]any{"id": f.ID, "label": f.Label, "hostTypes": types, "requires": anys(f.Requires),
 		"packages": anys(f.Packages), "units": anys(f.Units), "offers": offers, "facet": fb}
+	if len(f.Ports) > 0 {
+		ports := []any{}
+		for _, p := range f.Ports {
+			pm := map[string]any{"port": p.Port, "name": p.Name, "label": p.Label}
+			if p.Protocol != "" {
+				pm["protocol"] = p.Protocol
+			}
+			ports = append(ports, t.MustStruct("PortDefinition", pm))
+		}
+		fm["ports"] = ports
+	}
 	for k, v := range map[string]string{"description": f.Description, "tasks": f.Tasks, "script": f.Script, "guide": f.Guide} {
 		if v != "" {
 			fm[k] = v
