@@ -3,6 +3,7 @@ package plugindef
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 
@@ -70,6 +71,9 @@ type Feature struct {
 	Label       string
 	Description string
 	HostTypes   []string
+	// Recommended are the host types it is on by default for, in a new
+	// profile: some of HostTypes.
+	Recommended []string
 	Requires    []string
 	Packages    []string
 	Tasks       string
@@ -293,6 +297,13 @@ func FeatureIn(t *sval.Types, v any) (Feature, error) {
 	for _, h := range sval.List(fm, "hostTypes") {
 		f.HostTypes = append(f.HostTypes, t.EnumName(h))
 	}
+	for _, h := range sval.List(fm, "recommended") {
+		r := t.EnumName(h)
+		if !slices.Contains(f.HostTypes, r) {
+			return Feature{}, fmt.Errorf("feature %s: it is recommended for a %s, which is not one of its host types", f.ID, r)
+		}
+		f.Recommended = append(f.Recommended, r)
+	}
 	for _, o := range sval.List(fm, "offers") {
 		om, err := t.Fields("Offer", o)
 		if err != nil {
@@ -356,6 +367,13 @@ func (f Feature) Value(t *sval.Types) (value.Struct, error) {
 	}
 	fm := map[string]any{"id": f.ID, "label": f.Label, "hostTypes": types, "requires": anys(f.Requires),
 		"packages": anys(f.Packages), "units": anys(f.Units), "offers": offers, "facet": fb}
+	if len(f.Recommended) > 0 {
+		rs := []any{}
+		for _, h := range f.Recommended {
+			rs = append(rs, t.Enum("HostType."+h))
+		}
+		fm["recommended"] = rs
+	}
 	if len(f.Ports) > 0 {
 		ports := []any{}
 		for _, p := range f.Ports {

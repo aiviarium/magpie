@@ -3,7 +3,7 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.4.0", "host.<id>, published by rookeryd on every managed host",
+	Host = define("rookery.host", "1.5.0", "host.<id>, published by rookeryd on every managed host",
 		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards and endpoint dialing. Methods at use act as the agent account; methods at manage act as root or change the host. Per-session methods work on the sessions the caller opened or adopted.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
@@ -15,11 +15,11 @@ var (
 		"An applied plugin feature: its state (the config it was applied with, its units, the plugin's version, the apply). The facet's other methods are the feature's actions, from the plugin's definition: each takes a struct and streams lines, or bytes for a terminal.",
 		featureDef)
 	// Hosts is the hosts Rookery keeps.
-	Hosts = define("rookery.hosts", "1.3.0", "rookery.hosts on node rookery",
+	Hosts = define("rookery.hosts", "1.4.0", "rookery.hosts on node rookery",
 		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",
 		hostsDef)
 	// Profiles is hosts' profiles.
-	Profiles = define("rookery.profiles", "1.0.0", "rookery.profiles on node rookery",
+	Profiles = define("rookery.profiles", "1.1.0", "rookery.profiles on node rookery",
 		"Hosts' profiles, with revisions: what an apply makes of a host. And the catalogue of host types, role settings and plugin features a profile can hold.",
 		profilesDef)
 	// Provisioners is the provisioner facets at the hub.
@@ -35,7 +35,7 @@ var (
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
-	Plugins = define("rookery.plugins", "1.1.0", "rookery.plugins on node rookery",
+	Plugins = define("rookery.plugins", "1.2.0", "rookery.plugins on node rookery",
 		"Plugin sources pinned by commit, reviewing plugins evaluated in the sandbox, installing and upgrading them as reviewed, the installed plugins with their stored definitions, and the webhooks they declare.",
 		pluginsDef)
 	// Access is grants on resources.
