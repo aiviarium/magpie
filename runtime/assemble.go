@@ -112,7 +112,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Log: log.With("part", "settings")})
+		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: settings.Rookery, Log: log.With("part", "settings")})
 		return
 	})
 	step("connections", func() (e error) {

@@ -220,6 +220,14 @@ func (x meshStore) Revoke(ctx context.Context, fps []string, at time.Time, by, r
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (api.MeshCertificate, error) { return scanCert(r) })
 }
 
+func (x meshStore) PruneCertificates(ctx context.Context, before time.Time) (int, error) {
+	tag, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.mesh_certificates WHERE not_after < $1", before)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (x meshStore) Blocklist(ctx context.Context, now time.Time) ([]api.MeshCertificate, error) {
 	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT "+certCols+" FROM rookery.mesh_certificates WHERE revoked_at IS NOT NULL AND not_after > $1 ORDER BY fingerprint", now)
 	if err != nil {
