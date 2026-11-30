@@ -111,7 +111,7 @@ var (
 		"A sketch: views composed from several facets for the console's pages, one call each.",
 		consoleDef)
 	// Local is the local socket's own facet.
-	Local = define("rookery.local", "1.0.0", "rookery.local on rookery serve's local socket",
+	Local = define("rookery.local", "1.1.0", "rookery.local on rookery serve's local socket",
 		"This rookery serve's own state, on the local socket only, for the CLI on the same machine.",
 		localDef)
 )
