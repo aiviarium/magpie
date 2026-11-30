@@ -717,14 +717,24 @@ type Audit interface {
 
 // User is a person, or a service account, as Rookery knows them.
 type User struct {
-	ID         [16]byte
-	Principal  string
-	Name       string
+	ID        [16]byte
+	Principal string
+	Name      string
+	// Login is how they sign in at the identity provider, such as
+	// ada@example.com; empty until the provider said.
+	Login      string
 	Email      string
 	Disabled   bool
 	Groups     [][16]byte
 	CreatedAt  time.Time
 	LastSeenAt *time.Time
+}
+
+// Profile is what the identity provider says about a person.
+type Profile struct {
+	Name  string
+	Login string
+	Email string
 }
 
 // Group is a group of people that grants can name.
@@ -760,6 +770,10 @@ type Users interface {
 	// one and keeps when they were last seen. While admins has no member,
 	// the first person seen joins it.
 	Seen(ctx context.Context, principal string) (User, error)
+	// Record keeps what the identity provider says about a person: their
+	// row is made when it is missing (someone invited who has not signed
+	// in yet), and empty fields of p leave theirs as they are.
+	Record(ctx context.Context, principal string, p Profile) (User, error)
 	Get(ctx context.Context, id [16]byte) (User, error)
 	GetByPrincipal(ctx context.Context, principal string) (User, error)
 	List(ctx context.Context, q UserQuery) (UserPage, error)
@@ -784,4 +798,70 @@ type Users interface {
 	// last administrator.
 	RemoveMember(ctx context.Context, group, user [16]byte) error
 	Members(ctx context.Context, group [16]byte) ([]User, error)
+}
+
+// ---- the identity provider
+
+// AccountState is where an account at the identity provider is.
+type AccountState string
+
+// The states of an account.
+const (
+	// AccountActive may sign in.
+	AccountActive AccountState = "active"
+	// AccountInactive was deactivated.
+	AccountInactive AccountState = "inactive"
+	// AccountInitial was invited and has not set up a password yet.
+	AccountInitial AccountState = "initial"
+	// AccountLocked was locked by too many wrong passwords.
+	AccountLocked AccountState = "locked"
+)
+
+// Account is a person or a service account at the identity provider.
+type Account struct {
+	// Subject is the subject of their tokens: they are user:<Subject>.
+	Subject string
+	Name    string
+	Login   string
+	Email   string
+	State   AccountState
+	// Machine is a service account, not a person.
+	Machine bool
+}
+
+// Invite is a person to add at the identity provider.
+type Invite struct {
+	Email string
+	Name  string
+	// Mail has the provider email the invitation, which needs mail set
+	// up there; without it the answer holds a link to pass on.
+	Mail bool
+}
+
+// Invited is a person just added.
+type Invited struct {
+	Account Account
+	// Link sets the account up, once; empty when it was mailed.
+	Link string
+}
+
+// IdentityProvider manages the accounts of the provider people sign in
+// with. Rookery's groups and grants stay Rookery's: this is only who
+// exists there. Zitadel's is the one implementation; with another OIDC
+// provider there is none. Errors wrap ErrNotFound, ErrExists, ErrInvalid
+// or ErrPrecondition where they apply.
+type IdentityProvider interface {
+	// Name names the provider, such as Zitadel.
+	Name() string
+	// Accounts lists the accounts, those who never signed in too, a page
+	// at a time; next is "" on the last page.
+	Accounts(ctx context.Context, limit int, after string) (accounts []Account, next string, err error)
+	Account(ctx context.Context, subject string) (Account, error)
+	Invite(ctx context.Context, in Invite) (Invited, error)
+	// SetActive deactivates an account, or reactivates it.
+	SetActive(ctx context.Context, subject string, active bool) (Account, error)
+	Remove(ctx context.Context, subject string) error
+	// ResetPassword starts a password reset: the provider mails a link
+	// when mail is true, else it returns one to pass on.
+	ResetPassword(ctx context.Context, subject string, mail bool) (link string, err error)
 }

@@ -1558,6 +1558,30 @@ func (x fakeUsers) Seen(_ context.Context, principal string) (api.User, error) {
 	return x.view(u), nil
 }
 
+func (x fakeUsers) Record(_ context.Context, principal string, p api.Profile) (api.User, error) {
+	kind, sub, ok := strings.Cut(principal, ":")
+	if !ok || kind != "user" || sub == "" {
+		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
+	}
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	u := x.byPrincipal(principal)
+	if u == nil {
+		u = &api.User{ID: ids.New(), Principal: principal, Name: sub, CreatedAt: time.Now()}
+		x.b.users[u.ID] = u
+	}
+	if p.Name != "" {
+		u.Name = p.Name
+	}
+	if p.Login != "" {
+		u.Login = p.Login
+	}
+	if p.Email != "" {
+		u.Email = p.Email
+	}
+	return x.view(u), nil
+}
+
 func (x fakeUsers) Get(_ context.Context, id [16]byte) (api.User, error) {
 	x.b.mu.Lock()
 	defer x.b.mu.Unlock()
@@ -1628,7 +1652,7 @@ func (x fakeUsers) Search(_ context.Context, text string, limit int) ([]api.User
 		if u.Disabled {
 			continue
 		}
-		hay := strings.ToLower(u.Name + " " + u.Email)
+		hay := strings.ToLower(u.Name + " " + u.Login + " " + u.Email)
 		all := len(words) > 0
 		for _, w := range words {
 			all = all && strings.Contains(hay, w)

@@ -69,6 +69,12 @@ type Deps struct {
 	Blobs       *blobs.Blobs
 	// Documents serves rookery.documents.
 	Documents *documents.Documents
+	// Identity manages the identity provider's accounts (Directory of
+	// rookery.users) and gives people's records their names; nil when the
+	// provider is one Rookery does not set up.
+	Identity api.IdentityProvider
+
+	profiles *profiles
 }
 
 // Names of the facilities' facets Build always makes, in its order.
@@ -107,6 +113,9 @@ func Build(d Deps) ([]*node.Facet, error) {
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
+	}
+	if d.Identity != nil {
+		d.profiles = &profiles{idp: d.Identity, failed: map[string]time.Time{}}
 	}
 	out := make([]*node.Facet, 0, len(builders))
 	for _, b := range builders {
@@ -240,6 +249,7 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 		if u.Disabled {
 			return caller{}, session.Errorf(status.PermissionDenied, "%s is disabled", a.Principal)
 		}
+		b.fill(ctx, u)
 	case strings.HasPrefix(a.Principal, "node:"):
 	default:
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")

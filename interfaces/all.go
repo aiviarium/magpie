@@ -103,7 +103,7 @@ var (
 		"The record of what was done, by whom, to what.",
 		auditDef)
 	// Users is people and groups.
-	Users = define("rookery.users", "1.0.0", "rookery.users on node rookery",
+	Users = define("rookery.users", "1.1.0", "rookery.users on node rookery",
 		"The people who sign in, and the groups grants can name.",
 		usersDef)
 	// Console is views for the console.
