@@ -98,7 +98,7 @@ func checkKey(k string) error {
 func KeyOf(name string) string {
 	var words [][]byte
 	for _, w := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
-		return !(r < utf8.RuneSelf && (r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'))
+		return r >= utf8.RuneSelf || (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 	}) {
 		words = append(words, []byte(w))
 	}
