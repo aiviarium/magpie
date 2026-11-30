@@ -150,6 +150,21 @@ type handler func(ctx context.Context, call *session.ServerCall, who caller) (an
 type caller struct {
 	api.Actor
 	admin bool
+	// guest: a person a peer hub vouches for (api.GuestOf), who calls only
+	// guestMethods.
+	guest bool
+}
+
+// guestMethods are what a guest from another hub may call: finding
+// people, the spaces they were let into and the settings there. A guest
+// has no personal settings layers (caller.ownPrincipal).
+var guestMethods = map[string]bool{
+	"rookery.users/Users.search":           true,
+	"rookery.spaces/Spaces.list":           true,
+	"rookery.spaces/Spaces.get":            true,
+	"rookery.settings/Settings.get":        true,
+	"rookery.settings/Settings.list":       true,
+	"rookery.settings/Settings.namespaces": true,
 }
 
 // pluginNeeds is the permission of plugin.json a plugin's host half
@@ -218,6 +233,9 @@ func (b base) bind(def *interfaces.Def, name string, hs map[string]handler) (*no
 			if err != nil {
 				return nil, wire(err)
 			}
+			if who.guest && !guestMethods[name+"/"+n] {
+				return nil, session.Errorf(status.PermissionDenied, "a guest from another hub does not call %s %s", name, n)
+			}
 			if who.ForPlugin() {
 				if err := pluginMay(who.Actor, name, n); err != nil {
 					return nil, err
@@ -254,6 +272,11 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 		b.indexPerson(ctx, b.fill(ctx, u))
 	case strings.HasPrefix(a.Principal, "node:"):
 	default:
+		if _, _, ok := api.GuestOf(a.Principal); ok && !a.ForPlugin() {
+			// The peer hub's groups mean nothing here.
+			a.Groups = nil
+			return caller{Actor: a, guest: true}, nil
+		}
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
 	if a.ForPlugin() {

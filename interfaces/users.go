@@ -22,7 +22,8 @@ func usersDef(b *Builder) {
 		O("lastSeenAt", Time, "When they last made a call."),
 		O("login", String, "How they sign in at the identity provider, such as ada@example.com."),
 		O("handle", String, "What @mentions call them: lowercase, unique."),
-		O("pronouns", String, "How they would like to be referred to."))
+		O("pronouns", String, "How they would like to be referred to."),
+		O("hub", String, "For a guest from another hub (principal peer:<hub>/user:<sub>), that hub. A guest has no record here: their id is made from their principal, and they have no personal settings."))
 	me := b.Struct(130, "Me", "The caller.",
 		F("user", user, "The caller."),
 		F("admin", Bool, "Whether they are in admins."),
@@ -97,7 +98,7 @@ func usersDef(b *Builder) {
 		Method(0, "me", Unit, me, "The caller, with whether they are an administrator.", idem).
 		Method(1, "list", query, page, "The people of the installation.", idem).
 		Method(2, "get", UserId, user, "One person.", idem, errs(notFound)).
-		Method(3, "search", search, List(user), "People whose handle, name or email address match some words: handles first, then names that start with them.", idem).
+		Method(3, "search", search, List(user), "People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view.", idem).
 		Method(4, "setDisabled", disable, user, "Lets a person sign in, or stops them and ends their sessions.", manage, idem, errs(notFound, precondition)).
 		Method(5, "updateMe", profile, user, "Changes the caller's own handle or pronouns.", idem, errs(invalid, exists))
 	b.Service(1, "Groups", "Groups of people.").
