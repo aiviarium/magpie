@@ -44,9 +44,9 @@ const (
 	// SpaceKey is the space a call is made in, a UUID: the console sends
 	// it, and Go passes it on to a plugin's call once the caller may view
 	// that space.
-	SpaceKey = "rookery.space"
-	ExtFacet     = "rookery.ext"
-	HostFacet    = "rookery.exthost"
+	SpaceKey  = "rookery.space"
+	ExtFacet  = "rookery.ext"
+	HostFacet = "rookery.exthost"
 )
 
 // Link reaches the extension host's session: the built-in host halves'
