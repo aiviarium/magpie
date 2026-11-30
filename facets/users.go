@@ -2,9 +2,13 @@ package facets
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -238,16 +242,147 @@ func (f *usersFacet) get(ctx context.Context, call *session.ServerCall, _ caller
 	return f.userOut(u), nil
 }
 
-func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, _ caller) (any, error) {
+func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "UserSearch")
 	if err != nil {
 		return nil, err
 	}
-	us, err := f.d.Platform.Users().Search(ctx, sval.String(in, "text"), int(min(sval.Uint(in, "limit"), 100)))
+	text, limit := sval.String(in, "text"), int(min(sval.Uint(in, "limit"), 100))
+	if limit == 0 {
+		limit = 10
+	}
+	members, err := f.spaceMembers(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	return f.usersOut(us), nil
+	// A guest sees only the people of their spaces, so ask for more and
+	// keep those.
+	ask := limit
+	if c.guest {
+		ask = 100
+	}
+	us, err := f.d.Platform.Users().Search(ctx, text, ask)
+	if err != nil {
+		return nil, err
+	}
+	out := []any{}
+	for _, u := range us {
+		if len(out) == limit {
+			break
+		}
+		if !c.guest || members.has(u) {
+			out = append(out, f.userOut(u))
+		}
+	}
+	for _, g := range members.guests(text) {
+		if len(out) == limit {
+			break
+		}
+		if g != c.Principal {
+			out = append(out, f.guestOut(g))
+		}
+	}
+	return out, nil
+}
+
+// GuestID is a guest's id, made from their principal: a guest has no
+// record, and a mention names them by it like anyone else.
+func GuestID(principal string) [16]byte {
+	sum := sha256.Sum256([]byte("rookery.guest\x00" + principal))
+	var id [16]byte
+	copy(id[:], sum[:16])
+	id[6] = id[6]&0x0f | 0x80 // UUID version 8: made by the application
+	id[8] = id[8]&0x3f | 0x80
+	return id
+}
+
+// guestOut is a guest from another hub as a User: their subject is all
+// the name this server knows.
+func (f *usersFacet) guestOut(principal string) value.Struct {
+	hub, sub, _ := api.GuestOf(principal)
+	return f.mustStruct("User", map[string]any{"id": value.UUID(GuestID(principal)), "principal": principal, "name": sub,
+		"disabled": false, "groups": []any{}, "createdAt": time.Time{}, "hub": hub})
+}
+
+// members are who belongs to some spaces: the principals granted on them
+// or on the spaces they sit in, and their owners.
+type members struct {
+	principals map[string]bool
+	groups     map[[16]byte]bool
+	everyone   bool
+}
+
+// has reports whether one of the server's people is a member.
+func (m members) has(u api.User) bool {
+	if m.everyone || m.principals[u.Principal] {
+		return true
+	}
+	for _, g := range u.Groups {
+		if m.groups[g] {
+			return true
+		}
+	}
+	return false
+}
+
+// guests are the guests among the members whose subject or hub contain
+// text, in order.
+func (m members) guests(text string) []string {
+	text = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(text)), "@")
+	if text == "" {
+		return nil
+	}
+	var out []string
+	for p := range m.principals {
+		hub, sub, ok := api.GuestOf(p)
+		if ok && (strings.Contains(strings.ToLower(sub), text) || strings.Contains(strings.ToLower(hub), text)) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// spaceMembers are the members of the spaces the caller can view.
+func (f *usersFacet) spaceMembers(ctx context.Context, c caller) (members, error) {
+	m := members{principals: map[string]bool{}, groups: map[[16]byte]bool{}}
+	if f.d.Data == nil {
+		return m, nil
+	}
+	ss, err := f.d.Data.Spaces(ctx, c.Actor)
+	if err != nil {
+		return m, err
+	}
+	var groupNames []string
+	for _, s := range ss {
+		g, err := f.d.Platform.Access().Grants(ctx, SpaceURI(s.ID))
+		if err != nil {
+			return m, err
+		}
+		m.principals[g.Owner] = true
+		for _, x := range append(g.Grants, g.Inherited...) {
+			switch {
+			case x.Principal == "*":
+				m.everyone = true
+			case strings.HasPrefix(x.Principal, "group:"):
+				groupNames = append(groupNames, x.Principal)
+			default:
+				m.principals[x.Principal] = true
+			}
+		}
+	}
+	if len(groupNames) > 0 {
+		gs, err := f.d.Platform.Users().Groups(ctx)
+		if err != nil {
+			return m, err
+		}
+		for _, g := range gs {
+			if slices.Contains(groupNames, g.Principal) {
+				m.groups[g.ID] = true
+			}
+		}
+	}
+	return m, nil
 }
 
 // updateMe changes the calling person's own handle or pronouns.

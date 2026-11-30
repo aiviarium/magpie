@@ -73,6 +73,12 @@ func (d *Data) resolve(ctx context.Context, a api.Actor, ns string) (who, error)
 		case strings.HasPrefix(a.Principal, "node:"):
 			w.principal = a.Principal
 		default:
+			// A guest from another hub reaches what grants to its
+			// principal give, and is never an administrator.
+			if _, _, ok := api.GuestOf(a.Principal); ok {
+				w.principal = a.Principal
+				return w, nil
+			}
 			return w, fmt.Errorf("the call names no principal: %w", api.ErrDenied)
 		}
 		admin, err := api.IsAdmin(ctx, d.o.Platform.Users(), a)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aiviarium/sparrow/go/value"
@@ -778,6 +779,26 @@ func IsAdmin(ctx context.Context, users Users, a Actor) (bool, error) {
 		return true, nil
 	}
 	return users.IsAdmin(ctx, a.Principal)
+}
+
+// GuestOf reads a federated guest's principal, peer:<hub>/user:<sub>:
+// someone a peer hub vouches for, who is not one of this server's people.
+// A guest has no record and no personal settings, and reaches what grants
+// to that principal give.
+func GuestOf(principal string) (hub, sub string, ok bool) {
+	rest, ok := strings.CutPrefix(principal, "peer:")
+	if !ok {
+		return "", "", false
+	}
+	hub, user, ok := strings.Cut(rest, "/")
+	if !ok || hub == "" {
+		return "", "", false
+	}
+	sub, ok = strings.CutPrefix(user, "user:")
+	if !ok || sub == "" || strings.Contains(sub, "/") {
+		return "", "", false
+	}
+	return hub, sub, true
 }
 
 // UserQuery selects people, by name.
