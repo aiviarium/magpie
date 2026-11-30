@@ -116,6 +116,9 @@ func Files() (map[string][]byte, error) {
 	}
 	out["vectors/index.json"] = b
 	out["vectors/interfaces.cbor"] = list
+	if out[PreviousPath], err = previousFile(nil); err != nil {
+		return nil, err
+	}
 	out["docs/README.md"] = []byte(DocIndex())
 	ts, err := TSFiles()
 	if err != nil {
@@ -319,4 +322,88 @@ func decodeFile(b []byte) (*decoded, error) {
 
 func asFacet(i *schema.Interface) *schema.Facet {
 	return &schema.Facet{ID: schema.FirstFreeFacetID, Name: i.Name, Version: i.Version, Types: i.Types, Services: i.Services, Sigils: i.Sigils, Retired: []schema.Retired{}, Annotations: schema.Annotations{}}
+}
+
+// PreviousPath holds the earlier documents of the interfaces hosts
+// implement (interfaces.HostSide), which the hub keeps accepting so a
+// host with an older rookeryd still links (see interfaces/previous.go).
+const PreviousPath = "vectors/previous.cbor"
+
+// previousFile encodes the earlier documents: those already kept and
+// extra ones, each a compatible predecessor of its interface's current
+// document, never the current one, without repeats, by name then hash.
+func previousFile(extra []*schema.Interface) ([]byte, error) {
+	kept, err := interfaces.Previous()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", PreviousPath, err)
+	}
+	current := map[string]*interfaces.Def{}
+	for _, d := range interfaces.HostSide() {
+		current[d.ID()] = d
+	}
+	type entry struct {
+		key string
+		enc []byte
+	}
+	seen := map[string]bool{}
+	var list []entry
+	for _, p := range append(append([]*schema.Interface{}, kept...), extra...) {
+		d := current[p.Name+"@"+schema.Major(p.Version)]
+		if d == nil {
+			continue
+		}
+		h, err := p.Hash()
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(h, d.Hash()) || seen[string(h)] {
+			continue
+		}
+		if schema.Compatible(asFacet(p), asFacet(d.Interface())) != nil {
+			continue // a breaking change left it behind
+		}
+		seen[string(h)] = true
+		enc, err := p.CanonicalBytes()
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, entry{p.Name + "\x00" + hex.EncodeToString(h), enc})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].key < list[j].key })
+	b := cbor.AppendArrayHead(nil, len(list))
+	for _, e := range list {
+		b = cbor.AppendBytes(b, e.enc)
+	}
+	return b, nil
+}
+
+// WithPrevious adds to want's previous.cbor the documents that the
+// vector files on disk (have) hold and the definitions have moved on
+// from, so writing an additive change keeps the document it replaces.
+func WithPrevious(want, have map[string][]byte) error {
+	var extra []*schema.Interface
+	if b, ok := have[PreviousPath]; ok {
+		list, err := interfaces.DecodeList(b)
+		if err != nil {
+			return fmt.Errorf("%s: %w", PreviousPath, err)
+		}
+		extra = append(extra, list...)
+	}
+	for _, d := range interfaces.HostSide() {
+		b, ok := have[vectorPath(d)]
+		if !ok {
+			continue
+		}
+		prev, err := decodeFile(b)
+		if err != nil {
+			return fmt.Errorf("%s: %w", vectorPath(d), err)
+		}
+		extra = append(extra, prev.iface)
+	}
+	b, err := previousFile(extra)
+	if err != nil {
+		return err
+	}
+	want[PreviousPath] = b
+	return nil
 }
