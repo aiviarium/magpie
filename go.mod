@@ -9,7 +9,6 @@ require (
 )
 
 require (
-	github.com/aiviarium/sparrow v0.0.0-20261201031130-a823efe7bdc8 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
 	github.com/dunglas/httpsfv v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
