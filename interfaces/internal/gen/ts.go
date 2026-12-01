@@ -19,10 +19,10 @@ import (
 // it: the SDK's (the platform's interfaces and the pipe's views, which
 // plugins' server halves call on the extension host's pipe, and the
 // internal ones of that pipe)
-// and the console's (every published interface).
+// and @rookery/api's (every published interface, for clients such as Crow).
 const (
-	SDKFile     = "../sdk/src/generated.ts"
-	ConsoleFile = "../web/src/generated.ts"
+	SDKFile = "../sdk/src/generated.ts"
+	APIFile = "../api/src/index.ts"
 )
 
 // TSFiles are the TypeScript files.
@@ -41,7 +41,7 @@ func TSFiles() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string][]byte{SDKFile: []byte(sdk), ConsoleFile: []byte(console)}, nil
+	return map[string][]byte{SDKFile: []byte(sdk), APIFile: []byte(console)}, nil
 }
 
 // bareNamesUnique checks that no two services of an interface have a
