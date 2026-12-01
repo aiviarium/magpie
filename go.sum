@@ -1,7 +1,17 @@
+github.com/aiviarium/sparrow v0.0.0-20261201024323-48d07ce83955 h1:AuRzaNq3WPIAg/zHNXVT3TRWFurd0JPLkf8nV5S2y2U=
+github.com/aiviarium/sparrow v0.0.0-20261201024323-48d07ce83955/go.mod h1:9y1TV35eP7MPv9uKU46jyyKYGKhBD3kfnGl1CD7cnRY=
+github.com/aiviarium/sparrow v0.0.0-20261201030105-025fa1594467 h1:8SrCOZizy81aA7xiLKgI8MBrnF5eMx3KC1ypF5UFoB0=
+github.com/aiviarium/sparrow v0.0.0-20261201030105-025fa1594467/go.mod h1:9y1TV35eP7MPv9uKU46jyyKYGKhBD3kfnGl1CD7cnRY=
+github.com/aiviarium/sparrow v0.0.0-20261201031130-a823efe7bdc8 h1:lBFvNUf10t01hAV2cM6sOMfHTzEKgoeOd2QyGZOJAPQ=
+github.com/aiviarium/sparrow v0.0.0-20261201031130-a823efe7bdc8/go.mod h1:9y1TV35eP7MPv9uKU46jyyKYGKhBD3kfnGl1CD7cnRY=
 github.com/aiviarium/sparrow/go v0.0.0-20261130235138-1a299fb33740 h1:a2C+oFt4twUzQhRLTwabyuHDyozjwOdPqt3mZTikVKE=
 github.com/aiviarium/sparrow/go v0.0.0-20261130235138-1a299fb33740/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
 github.com/aiviarium/sparrow/go v0.0.0-20261201015851-d634835782a9 h1:hxo42ioo/SEocyMfuUywCGSEIPE1GYpsjhH+n1llR0s=
 github.com/aiviarium/sparrow/go v0.0.0-20261201015851-d634835782a9/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
+github.com/aiviarium/sparrow/go v0.0.0-20261201030105-025fa1594467 h1:OxEtO5Ol1wXZG0qnQ30e6FSPpKiobVfzYp8O1ONgr8o=
+github.com/aiviarium/sparrow/go v0.0.0-20261201030105-025fa1594467/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
+github.com/aiviarium/sparrow/go v0.0.0-20261201031130-a823efe7bdc8 h1:YSbBMA80YXMvo0CajS0U1WNcWEtVJ/fKnzI7+xHngGQ=
+github.com/aiviarium/sparrow/go v0.0.0-20261201031130-a823efe7bdc8/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
 github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
