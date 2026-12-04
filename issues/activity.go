@@ -3,6 +3,7 @@ package issues
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -288,8 +289,9 @@ func SeqAfter(c string) (uint64, error) {
 	if c == "" {
 		return 0, nil
 	}
+	// Seqs are bigserials: a cursor past the largest int64 is none History gave.
 	n, err := strconv.ParseUint(c, 10, 64)
-	if err != nil {
+	if err != nil || n > math.MaxInt64 {
 		return 0, fmt.Errorf("not a cursor of this list: %w", api.ErrInvalid)
 	}
 	return n, nil
