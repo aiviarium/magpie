@@ -3,7 +3,6 @@ package facets
 import (
 	"context"
 	"errors"
-	"path"
 
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
@@ -18,8 +17,9 @@ import (
 // The Spaces service of rookery.sources: what a space works from. View on
 // the space reads the list and use changes it. Each source keeps its own
 // access: a repository's, a host's for a folder (use, as the file methods
-// need), an entity's for a document. The list shows a source the caller
-// can't reach without its title.
+// need), an entity's for a document. Of a source the caller can't reach,
+// the list shows only its kind and the label a member gave it: no title,
+// path or reference, which would tell what the source is.
 
 // hostNode is a host's node at the hub, as rookeryd names it.
 func hostNode(id [16]byte) string { return "host." + ids.Hex(id) }
@@ -95,8 +95,14 @@ func (f *sourcesFacet) views(ctx context.Context, c caller, list []sources.Sourc
 }
 
 func (f *sourcesFacet) sourceOut(x sources.Source, v sourceView) value.Struct {
-	m := map[string]any{"id": value.UUID(x.ID), "space": value.UUID(x.Space), "kind": f.t.Enum("SourceKind." + x.Kind), "label": x.Label,
+	m := map[string]any{"id": value.UUID(x.ID), "space": value.UUID(x.Space), "kind": f.t.Enum("SourceKind." + x.Kind),
 		"visible": v.visible, "createdAt": x.CreatedAt, "createdBy": x.CreatedBy}
+	if x.Label != "" {
+		m["label"] = x.Label
+	}
+	if !v.visible {
+		return f.mustStruct("Source", m)
+	}
 	switch x.Kind {
 	case sources.KindRepository:
 		m["repository"] = value.UUID(*x.Repository)
@@ -106,7 +112,7 @@ func (f *sourcesFacet) sourceOut(x sources.Source, v sourceView) value.Struct {
 	case sources.KindDocument:
 		m["uri"] = x.URI
 	}
-	if v.visible && v.title != "" {
+	if v.title != "" {
 		m["title"] = v.title
 	}
 	return f.mustStruct("Source", m)
@@ -125,14 +131,13 @@ func (f *sourcesFacet) addSource(ctx context.Context, call *session.ServerCall, 
 		return nil, err
 	}
 	n := sources.NewSource{Space: sp, Kind: f.t.EnumName(in["kind"]), Label: sval.String(in, "label"), By: c.by()}
-	title := ""
 	switch n.Kind {
 	case sources.KindRepository:
 		r, _, err := f.repoIn(ctx, c, in["repository"], api.LevelView)
 		if err != nil {
 			return nil, err
 		}
-		n.Repository, title = &r.ID, r.Name
+		n.Repository = &r.ID
 	case sources.KindFolder:
 		h, ok := uuidIn(in["host"])
 		if !ok {
@@ -157,7 +162,7 @@ func (f *sourcesFacet) addSource(ctx context.Context, call *session.ServerCall, 
 		if l < api.LevelUse {
 			return nil, f.denied(hostURI(h), api.LevelUse)
 		}
-		n.Host, n.Path, title = &h, sval.String(in, "path"), path.Base(sval.String(in, "path"))
+		n.Host, n.Path = &h, sval.String(in, "path")
 	case sources.KindDocument:
 		uri := sval.String(in, "uri")
 		if f.d.Entities == nil {
@@ -170,10 +175,7 @@ func (f *sourcesFacet) addSource(ctx context.Context, call *session.ServerCall, 
 		if err != nil {
 			return nil, err
 		}
-		n.URI, title = e.URI, e.Title
-	}
-	if n.Label == "" {
-		n.Label = title
+		n.URI = e.URI
 	}
 	x, err := f.d.Sources.AddSource(ctx, n)
 	if err != nil {

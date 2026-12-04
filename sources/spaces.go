@@ -34,9 +34,10 @@ const (
 // Source is something a space works from: a repository, a folder on a
 // host, or a document, which is any entity.
 type Source struct {
-	ID         [16]byte
-	Space      [16]byte
-	Kind       string
+	ID    [16]byte
+	Space [16]byte
+	Kind  string
+	// Label is what a member named it for the space, or "".
 	Label      string
 	Repository *[16]byte
 	Host       *[16]byte
@@ -61,7 +62,7 @@ type NewSource struct {
 }
 
 func (n NewSource) check() (NewSource, error) {
-	label, err := line("label", n.Label, MaxName, true)
+	label, err := line("label", n.Label, MaxName, false)
 	if err != nil {
 		return n, err
 	}
@@ -91,7 +92,7 @@ func (n NewSource) check() (NewSource, error) {
 	return n, nil
 }
 
-const sourceColumns = "id, space_id, kind, label, repository_id, host_id, coalesce(path, ''), coalesce(uri, ''), position, created_at, created_by"
+const sourceColumns = "id, space_id, kind, coalesce(label, ''), repository_id, host_id, coalesce(path, ''), coalesce(uri, ''), position, created_at, created_by"
 
 func scanSource(row pgx.Row) (Source, error) {
 	var x Source
@@ -128,7 +129,7 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 			return fmt.Errorf("a space holds at most %d sources: %w", MaxSources, api.ErrInvalid)
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO rookery.space_sources (id, space_id, kind, label, repository_id, host_id, path, uri, position, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, nullif($7, ''), nullif($8, ''), $9, $10)`,
+			VALUES ($1, $2, $3, nullif($4, ''), $5, $6, nullif($7, ''), nullif($8, ''), $9, $10)`,
 			id, n.Space, n.Kind, n.Label, n.Repository, n.Host, n.Path, n.URI, next, n.By)
 		var pe *pgconn.PgError
 		switch {
@@ -160,11 +161,11 @@ func (s *Sources) SpaceSources(ctx context.Context, space [16]byte) ([]Source, e
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Source, error) { return scanSource(r) })
 }
 
-// UpdateSource relabels a source, or moves it to a place in its space's
-// list, from 0; nil leaves either.
+// UpdateSource relabels a source, "" taking its label away, or moves it
+// to a place in its space's list, from 0; nil leaves either.
 func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, position *int) (Source, error) {
 	if label != nil {
-		l, err := line("label", *label, MaxName, true)
+		l, err := line("label", *label, MaxName, false)
 		if err != nil {
 			return Source{}, err
 		}
@@ -176,7 +177,7 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 			return err
 		}
 		if label != nil {
-			if _, err := tx.Exec(ctx, "UPDATE rookery.space_sources SET label = $2 WHERE id = $1", id, *label); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE rookery.space_sources SET label = nullif($2, '') WHERE id = $1", id, *label); err != nil {
 				return err
 			}
 		}

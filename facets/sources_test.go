@@ -420,6 +420,13 @@ func TestSpaceSources(t *testing.T) {
 	e := newSourceEnv(t)
 	so := e.so
 	sp := value.UUID(e.project)
+	// jo views the project and may not use its host.
+	const jo = "user:jo"
+	e.must(jo, "rookery.users", "Users.me", nil)
+	if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{Resource: sources.SpaceURI(e.project), Principal: jo, Level: api.LevelView,
+		CreatedBy: ada}); err != nil {
+		t.Fatal(err)
+	}
 	list := func(as string) []map[string]any {
 		t.Helper()
 		var out []map[string]any
@@ -428,10 +435,19 @@ func TestSpaceSources(t *testing.T) {
 		}
 		return out
 	}
-	labels := func(as string) []string {
+	// names are the list as a person reads it: the label, else the
+	// source's own name, else nothing to tell.
+	names := func(as string) []string {
 		var out []string
 		for _, x := range list(as) {
-			out = append(out, x["label"].(string))
+			switch {
+			case x["label"] != nil:
+				out = append(out, x["label"].(string))
+			case x["title"] != nil:
+				out = append(out, x["title"].(string))
+			default:
+				out = append(out, "?")
+			}
 		}
 		return out
 	}
@@ -444,11 +460,24 @@ func TestSpaceSources(t *testing.T) {
 		return e.fields("rookery.sources", "Source", out), nil
 	}
 	kind := func(k string) any { return so.Enum("SourceKind." + k) }
+	// hidden holds that a source shows nothing of what it is.
+	hidden := func(what string, x map[string]any) {
+		t.Helper()
+		for _, k := range []string{"title", "repository", "host", "node", "path", "uri"} {
+			if x[k] != nil {
+				t.Fatalf("%s shows its %s: %v", what, k, x)
+			}
+		}
+		if x["visible"] != false {
+			t.Fatalf("%s is visible: %v", what, x)
+		}
+	}
 
 	// A repository registered in the project is one of its sources.
 	repo := e.fields("rookery.sources", "Repository", e.must(mo, "rookery.sources", "Repositories.register", so.MustStruct("RegisterRepository",
 		map[string]any{"name": "Game", "space": sp, "provider": "rookery.p.depot.vcs", "locator": "depot/game"})))
-	if got := list(mo); len(got) != 1 || got[0]["repository"] != repo["id"] || got[0]["title"] != "Game" || got[0]["visible"] != true {
+	if got := list(mo); len(got) != 1 || got[0]["repository"] != repo["id"] || got[0]["title"] != "Game" || got[0]["label"] != nil ||
+		got[0]["visible"] != true {
 		t.Fatalf("the project's sources after registering: %v", got)
 	}
 	_, err := add(mo, map[string]any{"kind": kind("repository"), "repository": repo["id"]})
@@ -461,7 +490,7 @@ func TestSpaceSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	folder := map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "/srv/assets"}
+	folder := map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "/srv/clients/harbour"}
 	_, err = add(mo, folder)
 	wantCode(t, "a folder on a host mo can't see", err, status.NotFound)
 	grantHost := func(l api.Level) {
@@ -478,13 +507,19 @@ func TestSpaceSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f["label"] != "assets" || f["node"] != "host."+hex.EncodeToString(host.ID[:]) || f["title"] != "studio:/srv/assets" {
+	if f["label"] != nil || f["node"] != "host."+hex.EncodeToString(host.ID[:]) || f["title"] != "studio:/srv/clients/harbour" {
 		t.Fatalf("the folder: %v", f)
 	}
 	_, err = add(mo, map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "srv/../etc"})
 	wantCode(t, "a relative path", err, status.InvalidArgument)
 	_, err = add(mo, map[string]any{"kind": kind("folder"), "path": "/srv"})
 	wantCode(t, "a folder with no host", err, status.InvalidArgument)
+	// jo sees there is a folder, and not which.
+	got := list(jo)
+	if len(got) != 2 || got[0]["title"] != "Game" {
+		t.Fatalf("what jo sees: %v", got)
+	}
+	hidden("the folder to jo", got[1])
 
 	// Documents are entities the caller may view.
 	if _, err := e.ents.Register(e.ctx, "notes", entities.Record{URI: "notes://design", Title: "Design notes", Space: &e.project}); err != nil {
@@ -501,27 +536,40 @@ func TestSpaceSources(t *testing.T) {
 	if _, err := add(ada, map[string]any{"kind": kind("document"), "uri": "notes://budget"}); err != nil {
 		t.Fatal(err)
 	}
-	got := list(mo)
-	if len(got) != 4 || got[3]["label"] != "Budget" || got[3]["visible"] != false || got[3]["title"] != nil {
+	got = list(mo)
+	if len(got) != 4 || got[3]["label"] != nil {
 		t.Fatalf("what mo sees of ada's document: %v", got)
 	}
-	if l := list(ada); l[3]["visible"] != true || l[3]["title"] != "Budget" {
+	hidden("ada's document to mo", got[3])
+	if l := list(ada); l[3]["visible"] != true || l[3]["title"] != "Budget" || l[3]["uri"] != "notes://budget" {
 		t.Fatalf("what ada sees of her document: %v", l[3])
 	}
 
-	// People order and relabel the list.
+	// People order and label the list; a label is the space's, for all
+	// who view it.
 	moved := e.fields("rookery.sources", "Source", e.must(mo, "rookery.sources", "Spaces.updateSource", so.MustStruct("UpdateSource",
 		map[string]any{"id": f["id"], "label": "Art", "position": uint64(0)})))
 	if moved["label"] != "Art" {
 		t.Fatalf("the moved folder: %v", moved)
 	}
-	if got := labels(mo); !slices.Equal(got, []string{"Art", "Game", "Design", "Budget"}) {
+	if got := names(mo); !slices.Equal(got, []string{"Art", "Game", "Design", "?"}) {
 		t.Fatalf("the order after moving: %v", got)
 	}
+	if got := list(jo); got[0]["label"] != "Art" {
+		t.Fatalf("the folder's label to jo: %v", got[0])
+	} else {
+		hidden("the labelled folder to jo", got[0])
+	}
 	e.must(mo, "rookery.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "position": uint64(99)}))
-	if got := labels(mo); !slices.Equal(got, []string{"Game", "Design", "Budget", "Art"}) {
+	if got := names(mo); !slices.Equal(got, []string{"Game", "Design", "?", "Art"}) {
 		t.Fatalf("the order after moving to the end: %v", got)
 	}
+	e.must(mo, "rookery.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "label": ""}))
+	if got := names(mo); got[3] != "studio:/srv/clients/harbour" {
+		t.Fatalf("the folder after taking its label away: %v", got)
+	}
+	_, err = e.call(jo, "rookery.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "label": "Mine"}))
+	wantCode(t, "jo relabelling with view only", err, status.PermissionDenied)
 	_, err = e.call(kit, "rookery.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "label": "Mine"}))
 	wantCode(t, "kit relabelling", err, status.NotFound)
 
@@ -529,7 +577,7 @@ func TestSpaceSources(t *testing.T) {
 	e.must(mo, "rookery.sources", "Spaces.removeSource", f["id"])
 	e.must(mo, "rookery.sources", "Spaces.removeSource", f["id"])
 	e.must(ada, "rookery.sources", "Repositories.removeRepository", repo["id"])
-	if got := labels(mo); !slices.Equal(got, []string{"Design", "Budget"}) {
+	if got := names(mo); !slices.Equal(got, []string{"Design", "?"}) {
 		t.Fatalf("the sources after removing a folder and the repository: %v", got)
 	}
 }
