@@ -1,0 +1,393 @@
+package facets_test
+
+import (
+	"context"
+	"crypto/rand"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/session"
+	"github.com/aiviarium/sparrow/go/status"
+	"github.com/aiviarium/sparrow/go/transport/mem"
+	"github.com/aiviarium/sparrow/go/value"
+
+	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/rookery/interfaces/conform/sval"
+	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/api/apitest"
+	"github.com/aiviarium/rookery/platform/api/vcstest"
+	"github.com/aiviarium/rookery/platform/data"
+	"github.com/aiviarium/rookery/platform/entities"
+	"github.com/aiviarium/rookery/platform/facets"
+	"github.com/aiviarium/rookery/platform/pgtest"
+	"github.com/aiviarium/rookery/platform/seal"
+	"github.com/aiviarium/rookery/platform/sources"
+	"github.com/aiviarium/rookery/platform/store"
+)
+
+func TestSourcesImplementsInterface(t *testing.T) {
+	src, err := sources.New(sources.Options{Pool: &pgxpool.Pool{}, Platform: apitest.NewFake().Open()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Sources: src,
+		Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fs {
+		if f.Def.Name != "rookery.sources" {
+			continue
+		}
+		conform.AssertImplements(t, f, interfaces.Sources)
+		hs := map[string]session.Handler{}
+		for _, s := range f.Def.Services {
+			for _, m := range s.Methods {
+				hs[s.Name+"."+m.Name] = nil
+			}
+		}
+		if miss := conform.Missing(interfaces.Sources, hs); len(miss) > 0 {
+			t.Fatalf("rookery.sources lacks %v", miss)
+		}
+		return
+	}
+	t.Fatal("no rookery.sources")
+}
+
+// mq is a merge queue plugin's server half, serving no one. It is a test's
+// alone, made of statuses, actions and events.
+const (
+	mq  = "plugin:mq"
+	kit = "user:kit" // a person with no grant
+)
+
+// sourceEnv serves rookery.sources on a store, and rookery.p.depot.vcs, a fake
+// provider not modelled on git, with the repository depot/game. ada is the
+// administrator; mo holds use on the project; mq, a plugin acting alone,
+// holds use on every repository.
+type sourceEnv struct {
+	*env
+	st      *store.Store
+	src     *sources.Sources
+	ents    *entities.Entities
+	depot   *vcstest.Fake
+	so      *sval.Types
+	vt      *sval.Types
+	project [16]byte
+}
+
+func newSourceEnv(t *testing.T) *sourceEnv {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	t.Cleanup(cancel)
+	kb := make([]byte, 32)
+	_, _ = rand.Read(kb)
+	key, _ := seal.NewKey(kb)
+	st, err := store.Open(ctx, store.Options{URL: pgtest.URL(t), Key: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st, Signals: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ents, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := facets.Build(facets.Deps{Platform: st, Data: d, Entities: ents, Sources: src, Caller: testCaller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	depot := vcstest.NewFake()
+	depot.Create("depot/game", "Game")
+	vf, err := depot.Facet("rookery.p.depot.vcs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := node.New(node.Options{ID: "rookery"})
+	for _, f := range append(fs, vf) {
+		if _, err := srv.Add(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, s := mem.Pipe(mem.Options{})
+	go func() { _ = srv.Serve(ctx, s, nil) }()
+	client := node.New(node.Options{})
+	if err := client.Connect(ctx, c, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	e := &env{t: t, ctx: ctx, client: client, types: map[string]*sval.Types{}}
+	for _, f := range append(fs, vf) {
+		e.types[f.Def.Name] = sval.New(&f.Def)
+	}
+	e.seen()
+	e.must(kit, "rookery.users", "Users.me", nil)
+	se := &sourceEnv{env: e, st: st, src: src, ents: ents, depot: depot, so: e.ty("rookery.sources"), vt: e.ty("rookery.p.depot.vcs")}
+	project, err := d.CreateSpace(ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Game", Kind: "project", Key: "GAME"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	se.project = project.ID
+	if _, err := st.Access().Grant(ctx, api.ResourceGrant{Resource: sources.SpaceURI(project.ID), Principal: mo, Level: api.LevelUse,
+		CreatedBy: ada}); err != nil {
+		t.Fatal(err)
+	}
+	return se
+}
+
+func (e *sourceEnv) change(v any) map[string]any {
+	e.t.Helper()
+	return e.fields("rookery.sources", "Change", v)
+}
+
+func (e *sourceEnv) target(repo any, kind string, more map[string]any) value.Struct {
+	m := map[string]any{"repository": repo, "kind": e.so.Enum("TargetKind." + kind)}
+	for k, v := range more {
+		m[k] = v
+	}
+	return e.so.MustStruct("Target", m)
+}
+
+// vcs calls the provider.
+func (e *sourceEnv) vcs(as, method, typ string, in map[string]any) map[string]any {
+	e.t.Helper()
+	in["repo"] = "depot/game"
+	out := e.must(as, "rookery.p.depot.vcs", method, e.vt.MustStruct(typ, in))
+	if out == nil {
+		return nil
+	}
+	return e.fields("rookery.p.depot.vcs", "Revision", out)
+}
+
+func TestSources(t *testing.T) {
+	e := newSourceEnv(t)
+	so := e.so
+	reg := func(as string, space any) (any, error) {
+		m := map[string]any{"name": "Game", "provider": "rookery.p.depot.vcs", "locator": "depot/game", "description": "The game's depot"}
+		if space != nil {
+			m["space"] = space
+		}
+		return e.call(as, "rookery.sources", "Repositories.register", so.MustStruct("RegisterRepository", m))
+	}
+	_, err := reg(kit, value.UUID(e.project))
+	wantCode(t, "kit registering in a space they don't see", err, status.NotFound)
+	out, err := reg(mo, value.UUID(e.project))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := e.fields("rookery.sources", "Repository", out)
+	rid := repo["id"]
+	_, err = reg(ada, value.UUID(e.project))
+	wantCode(t, "registering the same repository again", err, status.AlreadyExists)
+	list := func(as string) int {
+		return len(e.must(as, "rookery.sources", "Repositories.repositories", so.MustStruct("RepositoryQuery", map[string]any{"spaces": []any{}})).([]any))
+	}
+	if list(mo) != 1 || list(kit) != 0 {
+		t.Fatalf("repositories: mo %d, kit %d", list(mo), list(kit))
+	}
+
+	// mo works at the provider, then proposes the change.
+	e.depot.Write("depot/game", "README", []byte("A game\n"))
+	e.vcs(mo, "WorkingCopy.commit", "Commit", map[string]any{"message": "Start", "paths": []any{}})
+	e.must(mo, "rookery.p.depot.vcs", "WorkingCopy.createBranch", e.vt.MustStruct("NewBranch", map[string]any{"repo": "depot/game", "name": "feature", "switch": true}))
+	e.depot.Write("depot/game", "level1.map", []byte("####\n"))
+	head := e.vcs(mo, "WorkingCopy.commit", "Commit", map[string]any{"message": "Add the first level", "paths": []any{}})
+
+	// The timeline, from the start.
+	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
+	defer cancel()
+	watch := e.open(mo, "rookery.sources", "Timeline.watchEvents", so.MustStruct("EventQuery", map[string]any{"repository": rid}))
+	var kinds []string
+	until := func(kind string) map[string]any {
+		t.Helper()
+		for {
+			v, err := watch.Recv(ctx)
+			if err != nil {
+				t.Fatalf("the timeline, waiting for %s after %v: %v", kind, kinds, err)
+			}
+			ev := e.fields("rookery.sources", "Event", v)
+			kinds = append(kinds, ev["kind"].(string))
+			if ev["kind"] == kind {
+				return ev
+			}
+		}
+	}
+
+	ch := e.change(e.must(mo, "rookery.sources", "Changes.createChange", so.MustStruct("CreateChange", map[string]any{
+		"repository": rid, "title": "The first level", "description": "Adds **level 1**.", "source": "feature", "target": "main",
+		"sourceRevision": head["id"], "reviewers": []any{ada}, "draft": false})))
+	if ch["number"] != uint64(1) || ch["state"] != "open" || ch["category"] != so.Enum("ChangeCategory.open") {
+		t.Fatalf("the change request: %v", ch)
+	}
+	cid := ch["id"]
+	until("rookery.change.opened")
+	page, err := e.st.Notify().List(e.ctx, ada, api.NotifyQuery{Limit: 10})
+	if err != nil || len(page.Notifications) != 1 || page.Notifications[0].Kind != sources.TellReview {
+		t.Fatalf("ada's notifications: %v, %v", page, err)
+	}
+	ch = e.change(e.must(ada, "rookery.sources", "Changes.review", so.MustStruct("Review", map[string]any{"change": cid,
+		"verdict": so.Enum("Verdict.approved"), "body": "Looks good"})))
+	if ch["approvals"] != uint64(1) {
+		t.Fatalf("after approving: %v", ch)
+	}
+	e.must(mo, "rookery.sources", "Changes.comment", so.MustStruct("PostComment", map[string]any{"change": cid, "body": "Thanks",
+		"path": "level1.map", "line": uint64(1), "revision": head["id"]}))
+	if got := e.must(mo, "rookery.sources", "Changes.comments", cid).([]any); len(got) != 2 {
+		t.Fatalf("comments: %v", got)
+	}
+	_, err = e.call(kit, "rookery.sources", "Changes.change", cid)
+	wantCode(t, "kit reading the change request", err, status.NotFound)
+
+	// The merge queue offers an action on open change requests.
+	declare := so.MustStruct("DeclareAction", map[string]any{"id": "enqueue", "label": "Add to merge queue",
+		"appliesTo": []any{so.Enum("TargetKind.change")}, "repositories": []any{}, "categories": []any{so.Enum("ChangeCategory.open")},
+		"abilities": []any{"merge"}, "group": "Queue", "form": []any{so.MustStruct("FormField", map[string]any{"name": "priority",
+			"label": "Priority", "kind": so.Enum("FieldKind.choice"), "required": true, "choices": []any{"normal", "high"},
+			"default": text(so, "normal")})}})
+	_, err = e.call(mo, "rookery.sources", "Actions.declareAction", declare)
+	wantCode(t, "a person declaring an action", err, status.PermissionDenied)
+	e.must(mq, "rookery.sources", "Actions.declareAction", declare)
+	onChange := e.target(rid, "change", map[string]any{"change": cid})
+	acts := e.must(mo, "rookery.sources", "Actions.actions", onChange).([]any)
+	if len(acts) != 1 || e.fields("rookery.sources", "Action", acts[0])["namespace"] != "mq" {
+		t.Fatalf("the actions on the change request: %v", acts)
+	}
+	if got := e.must(mo, "rookery.sources", "Actions.actions", e.target(rid, "repository", nil)).([]any); len(got) != 0 {
+		t.Fatalf("the actions on the repository: %v", got)
+	}
+
+	// mo runs it; the queue hears of it and does its work.
+	runs := e.open(mq, "rookery.sources", "Actions.invocations", nil)
+	invoke := func(input map[string]any) (any, error) {
+		vals := map[string]any{}
+		for k, v := range input {
+			vals[k] = text(so, v.(string))
+		}
+		return e.call(mo, "rookery.sources", "Actions.invoke", so.MustStruct("Invoke", map[string]any{"namespace": "mq", "action": "enqueue",
+			"target": onChange, "input": vals}))
+	}
+	_, err = invoke(map[string]any{"priority": "urgent"})
+	wantCode(t, "a choice that isn't one", err, status.InvalidArgument)
+	_, err = invoke(map[string]any{"priority": "high", "colour": "red"})
+	wantCode(t, "a field the form lacks", err, status.InvalidArgument)
+	if _, err := invoke(map[string]any{"priority": "high"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := runs.Recv(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := e.fields("rookery.sources", "Invocation", v)
+	if run["action"] != "enqueue" || run["by"] != mo {
+		t.Fatalf("the run the queue heard: %v", run)
+	}
+	until("rookery.action.invoked")
+
+	status_ := func(state, summary string) {
+		e.must(mq, "rookery.sources", "Statuses.postStatus", so.MustStruct("PostStatus", map[string]any{"target": onChange, "name": "queue",
+			"state": so.Enum("StatusState." + state), "summary": summary}))
+	}
+	status_("neutral", "Position 1 of 1")
+	until("rookery.status")
+	e.must(mq, "rookery.sources", "Timeline.appendEvent", so.MustStruct("AppendEvent", map[string]any{"target": onChange,
+		"kind": "queue.entered", "summary": "Entered the merge queue at position 1"}))
+	until("queue.entered")
+	// A plugin moves a change request along, but doesn't rewrite it.
+	_, err = e.call(mq, "rookery.sources", "Changes.updateChange", so.MustStruct("UpdateChange", map[string]any{"id": cid, "title": "Mine now"}))
+	wantCode(t, "the queue retitling the change request", err, status.PermissionDenied)
+	merged := e.vcs(mq, "WorkingCopy.merge", "Merge", map[string]any{"source": "feature", "target": "main"})
+	ch = e.change(e.must(mq, "rookery.sources", "Changes.updateChange", so.MustStruct("UpdateChange", map[string]any{"id": cid,
+		"state": "merged", "category": so.Enum("ChangeCategory.merged"), "mergedRevision": merged["id"]})))
+	if ch["closedAt"] == nil || ch["mergedRevision"] != merged["id"] {
+		t.Fatalf("the merged change request: %v", ch)
+	}
+	until("rookery.change.updated")
+	status_("success", "Merged")
+	e.must(mq, "rookery.sources", "Actions.resolve", so.MustStruct("Resolve", map[string]any{"invocation": run["id"], "succeeded": true,
+		"message": "Merged as " + merged["label"].(string)}))
+	until("rookery.action.resolved")
+	_ = runs.Cancel(status.Cancelled)
+	_, err = e.call(mq, "rookery.sources", "Actions.resolve", so.MustStruct("Resolve", map[string]any{"invocation": run["id"], "succeeded": false}))
+	wantCode(t, "answering a run twice", err, status.FailedPrecondition)
+
+	sts := e.must(mo, "rookery.sources", "Statuses.statuses", onChange).([]any)
+	if len(sts) != 1 {
+		t.Fatalf("statuses: %v", sts)
+	}
+	if st := e.fields("rookery.sources", "Status", sts[0]); st["namespace"] != "mq" || st["state"] != so.Enum("StatusState.success") {
+		t.Fatalf("the queue's status: %v", st)
+	}
+	if got := e.must(mo, "rookery.sources", "Actions.actions", onChange).([]any); len(got) != 0 {
+		t.Fatalf("actions on a merged change request: %v", got)
+	}
+	evs := e.fields("rookery.sources", "EventPage", e.must(mo, "rookery.sources", "Timeline.events",
+		so.MustStruct("EventQuery", map[string]any{"repository": rid, "change": cid})))
+	var got []string
+	for _, x := range sval.List(evs, "events") {
+		got = append(got, e.fields("rookery.sources", "Event", x)["kind"].(string))
+	}
+	want := []string{"rookery.change.opened", "rookery.change.reviewed", "rookery.change.commented", "rookery.action.invoked",
+		"rookery.status", "queue.entered", "rookery.change.updated", "rookery.status", "rookery.action.resolved"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the change request's timeline:\n got %v\nwant %v", got, want)
+	}
+	_ = watch.Cancel(status.Cancelled)
+	_, err = e.call(mq, "rookery.sources", "Timeline.appendEvent", so.MustStruct("AppendEvent", map[string]any{"target": onChange,
+		"kind": "rookery.change.merged", "summary": "Pretending"}))
+	wantCode(t, "a plugin's event of Rookery's kind", err, status.InvalidArgument)
+
+	// A mirror: the same external change request is updated, not made twice.
+	mirror := func(title string) map[string]any {
+		return e.change(e.must(mq, "rookery.sources", "Changes.createChange", so.MustStruct("CreateChange", map[string]any{
+			"repository": rid, "title": title, "source": "fix", "target": "main", "reviewers": []any{}, "draft": false,
+			"external": so.MustStruct("External", map[string]any{"system": "elsewhere", "id": "42"})})))
+	}
+	m1, m2 := mirror("Fix the jump"), mirror("Fix the double jump")
+	if m1["id"] != m2["id"] || m2["title"] != "Fix the double jump" || m2["number"] != uint64(2) {
+		t.Fatalf("the mirror: %v then %v", m1, m2)
+	}
+	open := e.fields("rookery.sources", "ChangePage", e.must(mo, "rookery.sources", "Changes.changes", so.MustStruct("ChangeQuery",
+		map[string]any{"repository": rid, "categories": []any{so.Enum("ChangeCategory.open")}})))
+	if l := sval.List(open, "changes"); len(l) != 1 || e.change(l[0])["id"] != m1["id"] {
+		t.Fatalf("the open change requests: %v", open)
+	}
+	byMo := e.fields("rookery.sources", "ChangePage", e.must(mo, "rookery.sources", "Changes.changes", so.MustStruct("ChangeQuery",
+		map[string]any{"repository": rid, "categories": []any{}, "author": mo, "limit": uint64(1)})))
+	if l := sval.List(byMo, "changes"); len(l) != 1 || byMo["next"] != nil {
+		t.Fatalf("mo's change requests: %v", byMo)
+	}
+
+	// Search finds the change request for who may view the repository.
+	search := func(as string) int {
+		res, err := e.ents.Search(e.ctx, entities.Viewer{Principal: as}, entities.Search{Text: "level", Schemes: []string{"change"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(res.Hits)
+	}
+	if search(mo) != 1 || search(kit) != 0 {
+		t.Fatalf("search: mo %d, kit %d", search(mo), search(kit))
+	}
+
+	_, err = e.call(mo, "rookery.sources", "Repositories.removeRepository", rid)
+	wantCode(t, "mo removing the repository", err, status.PermissionDenied)
+	e.must(ada, "rookery.sources", "Repositories.removeRepository", rid)
+	e.must(ada, "rookery.sources", "Repositories.removeRepository", rid)
+	_, err = e.call(mo, "rookery.sources", "Repositories.repository", rid)
+	wantCode(t, "the removed repository", err, status.NotFound)
+	if search(mo) != 0 {
+		t.Fatal("a removed repository's change requests are still found")
+	}
+}
