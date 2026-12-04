@@ -277,7 +277,7 @@ func Compatible(old map[string][]byte) error {
 			continue
 		}
 		cur := d.Interface()
-		if err := schema.Compatible(asFacet(prev.iface), asFacet(cur)); err != nil {
+		if err := schema.Compatible(asFacet(prev.iface, nil), asFacet(cur, d.Retired())); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", d.ID(), err))
 		}
 	}
@@ -320,8 +320,14 @@ func decodeFile(b []byte) (*decoded, error) {
 	return nil, fmt.Errorf("no interface vector")
 }
 
-func asFacet(i *schema.Interface) *schema.Facet {
-	return &schema.Facet{ID: schema.FirstFreeFacetID, Name: i.Name, Version: i.Version, Types: i.Types, Services: i.Services, Sigils: i.Sigils, Retired: []schema.Retired{}, Annotations: schema.Annotations{}}
+// asFacet is an interface as a facet, for core 6.7's compatibility check,
+// with the IDs it retired. An earlier document is given none: retired
+// only grows, so what the current one lists covers it.
+func asFacet(i *schema.Interface, retired []schema.Retired) *schema.Facet {
+	if retired == nil {
+		retired = []schema.Retired{}
+	}
+	return &schema.Facet{ID: schema.FirstFreeFacetID, Name: i.Name, Version: i.Version, Types: i.Types, Services: i.Services, Sigils: i.Sigils, Retired: retired, Annotations: schema.Annotations{}}
 }
 
 // PreviousPath holds the earlier documents of the interfaces hosts
@@ -359,7 +365,7 @@ func previousFile(extra []*schema.Interface) ([]byte, error) {
 		if bytes.Equal(h, d.Hash()) || seen[string(h)] {
 			continue
 		}
-		if schema.Compatible(asFacet(p), asFacet(d.Interface())) != nil {
+		if schema.Compatible(asFacet(p, nil), asFacet(d.Interface(), d.Retired())) != nil {
 			continue // a breaking change left it behind
 		}
 		seen[string(h)] = true

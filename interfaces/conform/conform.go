@@ -32,7 +32,7 @@ func Facet(d *interfaces.Def, name string) *schema.Facet {
 	f := &schema.Facet{
 		Name: name, Version: iface.Version,
 		Types: iface.Types, Services: iface.Services, Sigils: iface.Sigils,
-		Implements: d.Hash(), Retired: []schema.Retired{}, Annotations: schema.Annotations{},
+		Implements: d.Hash(), Retired: d.Retired(), Annotations: schema.Annotations{},
 	}
 	ts, ss := idl.ErrorDetailTypes()
 	for _, t := range ts {
