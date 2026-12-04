@@ -88,6 +88,8 @@ func pluginDefinitionLib(b *Builder) {
 		spaceKind := Named(585)
 		entity := Named(586)
 		port := Named(587)
+		service := Named(588)
+		ifaceDoc := Named(589)
 		b.Struct(576, "PluginDefinition", "What a plugin contributes, as its plugin.ts evaluates in the sandbox.",
 			F("features", List(feature), "The host features it brings."),
 			F("collections", List(collection), "The collections of rows it keeps."),
@@ -98,7 +100,8 @@ func pluginDefinitionLib(b *Builder) {
 			F("connections", List(connType), "The types of connection it brings."),
 			F("schedules", List(sched), "The schedules it starts jobs on."),
 			F("spaceKinds", List(spaceKind), "The kinds of space it brings."),
-			F("migratesData", Bool, "Whether plugin.ts exports migrateData, which an upgrade runs on its collections before it applies the new ones."))
+			F("migratesData", Bool, "Whether plugin.ts exports migrateData, which an upgrade runs on its collections before it applies the new ones."),
+			O("interfaces", List(ifaceDoc), "Sparrow interface documents that its features' services implement. The hub holds them while the plugin is installed and enabled, so it accepts the services' implements claims."))
 		b.Struct(577, "FeatureDefinition", "A host feature: what an apply installs and runs on a host that lists it, and the actions it brings.",
 			F("id", String, "Its id within the plugin, such as engine: lowercase letters, digits, - and _."),
 			F("label", String, "Its name for people."),
@@ -114,7 +117,15 @@ func pluginDefinitionLib(b *Builder) {
 			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."),
 			O("ports", List(port), "The ports on the host's loopback its services listen on, which callers with use on the host may reach through Network.connect."),
 			O("recommended", List(hostType), "The host types it is on by default for, in a new profile: some of hostTypes."),
-			O("terminalProfiles", List(String), "Terminal profiles the apply installs in /etc/rookery/tui.d: YAML files in the plugin's folder, each for a program whose screen rookeryd reads as a tree (Terminals.tree)."))
+			O("terminalProfiles", List(String), "Terminal profiles the apply installs in /etc/rookery/tui.d: YAML files in the plugin's folder, each for a program whose screen rookeryd reads as a tree (Terminals.tree)."),
+			O("service", service, "A program rookeryd keeps running on a host where the feature is applied. It speaks Sparrow on its standard input and output, and rookeryd publishes its facets under the host's node."))
+		b.Struct(588, "ServiceDefinition", "A feature's service: a program rookeryd starts as an account, restarts when it ends, and stops when the feature is no longer applied. It is the Sparrow client on its standard input and output.",
+			F("command", List(String), "The program and its arguments. The program is an absolute path, or a name looked up on the account's PATH."),
+			O("account", String, "The account it runs as: agent (the default) or root."),
+			F("facets", List(String), "The facets of its Hello that rookeryd publishes, by name: lowercase letters, digits, - and _. Each is published as host.<id>.svc.<plugin>.<feature>.<name>, and calls reach it with the caller's principal, groups and context as the hub set them."))
+		b.Struct(589, "InterfaceDocument", "A Sparrow interface document a plugin brings.",
+			F("file", String, "Its file in the plugin's folder: the document in Sparrow's canonical CBOR encoding."),
+			O("document", Bytes, "The document, read from file when the plugin is evaluated."))
 		b.Struct(578, "Offer", "A provisioner type a feature offers.",
 			F("type", String, "Its name within the plugin, such as vm: the provisioner type is plugin/type."),
 			F("label", String, "Its name for people."),

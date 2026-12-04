@@ -105,6 +105,9 @@ func (s Sandbox) Evaluate(ctx context.Context, dir string, m *plugindef.Manifest
 		return nil, fmt.Errorf("plugin %s: %s: %w", m.ID, m.Entry.Definition, err)
 	}
 	t, c := plugindef.SandboxTypes()
+	if out, err = plugindef.ReadInterfaces(t, out, os.DirFS(dir)); err != nil {
+		return nil, fmt.Errorf("plugin %s: %v: %w", m.ID, err, api.ErrInvalid)
+	}
 	b, err := c.Encode(plugindef.TypeOf(t, "PluginDefinition"), out)
 	if err != nil {
 		return nil, err
