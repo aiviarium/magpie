@@ -67,7 +67,7 @@ var (
 		"Values by key with revisions, for a namespace's own state, globally, per space or per person.",
 		storageDef)
 	// Settings is declared settings.
-	Settings = define("rookery.settings", "1.0.0", "rookery.settings on node rookery",
+	Settings = define("rookery.settings", "1.1.0", "rookery.settings on node rookery",
 		"Settings that plugins and Rookery declare, resolving from the person, the space, the installation and the default.",
 		settingsDef)
 	// Secrets is sealed secrets.

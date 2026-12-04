@@ -282,6 +282,96 @@ func TestSettingsFacet(t *testing.T) {
 	wantCode(t, "mo resetting the global value", err, status.PermissionDenied)
 }
 
+// A client keeps its own values under client., as a person's prefs on the
+// hub: the person's own (user), theirs in a space (member) and the space's
+// shared one (space), read with the layers and taken away with reset.
+func TestClientValuesFacet(t *testing.T) {
+	e, _ := newFacEnv(t)
+	st := e.ty("rookery.settings")
+	const fs, key = "rookery.settings", "client.atlas.home"
+	space := [16]byte{7}
+	sp := value.UUID(space)
+	where := func(in map[string]any, scope string, space any) map[string]any {
+		in["namespace"], in["key"] = "rookery", key
+		if scope != "" {
+			in["scope"] = st.Enum("Scope." + scope)
+		}
+		if space != nil {
+			in["space"] = space
+		}
+		return in
+	}
+	get := func(as string, space any) map[string]any {
+		t.Helper()
+		return e.fields(fs, "Setting", e.must(as, fs, "Settings.get", st.MustStruct("SettingKey", where(map[string]any{}, "", space))))
+	}
+	set := func(as, scope string, space any, v string) error {
+		_, err := e.call(as, fs, "Settings.set", st.MustStruct("SetSetting", where(map[string]any{"value": text(st, v)}, scope, space)))
+		return err
+	}
+	reset := func(as, scope string, space any) error {
+		_, err := e.call(as, fs, "Settings.reset", st.MustStruct("ResetSetting", where(map[string]any{}, scope, space)))
+		return err
+	}
+	valueOf := func(s map[string]any) any {
+		if u, ok := s["value"].(value.Union); ok {
+			return u.Value
+		}
+		return nil
+	}
+	shared := func(s map[string]any) any {
+		for _, l := range s["layers"].([]any) {
+			l := e.fields(fs, "SettingLayer", l)
+			if st.EnumName(l["scope"]) == "space" && l["space"] == sp && l["set"] == true {
+				return valueOf(l)
+			}
+		}
+		return nil
+	}
+	if s := get(mo, nil); valueOf(s) != nil {
+		t.Fatalf("nothing set: %v", s)
+	}
+	if err := set(mo, "user", nil, "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if s := get(mo, nil); valueOf(s) != "mine" || st.EnumName(s["from"]) != "user" {
+		t.Fatalf("mo: %v", s)
+	}
+	if s := get(ada, nil); valueOf(s) != nil {
+		t.Fatalf("ada reads mo's value: %v", s)
+	}
+	// In a space: mo's own there needs view, the shared one manage.
+	wantCode(t, "mo in a space it can't see", set(mo, "member", sp, "mine there"), status.PermissionDenied)
+	if _, err := e.p.Access().Grant(e.ctx, api.ResourceGrant{Resource: facets.SpaceURI(space), Principal: mo, Level: api.LevelView, CreatedBy: ada}); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(mo, "member", sp, "mine there"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "mo sharing in a space it views", set(mo, "space", sp, "ours"), status.PermissionDenied)
+	if err := set(ada, "space", sp, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	if s := get(mo, sp); valueOf(s) != "mine there" || shared(s) != "ours" {
+		t.Fatalf("mo in the space: %v", s)
+	}
+	if err := reset(mo, "member", sp); err != nil {
+		t.Fatal(err)
+	}
+	if s := get(mo, sp); valueOf(s) != "mine" {
+		t.Fatalf("mo's own covers the space's: %v", s)
+	}
+	if err := reset(mo, "user", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := get(mo, sp); valueOf(s) != "ours" || st.EnumName(s["from"]) != "space" {
+		t.Fatalf("the space's shows through: %v", s)
+	}
+	wantCode(t, "mo resetting the shared one", reset(mo, "space", sp), status.PermissionDenied)
+	wantCode(t, "a global value", set(ada, "global", nil, "all"), status.InvalidArgument)
+	wantCode(t, "a plugin's host half", set("plugin:notes@user:mo", "user", nil, "x"), status.PermissionDenied)
+}
+
 // A plugin calls only the facets its manifest's permissions grant.
 func TestPluginPermissions(t *testing.T) {
 	e, _ := newFacEnv(t)
