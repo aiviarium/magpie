@@ -40,24 +40,32 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	var days float64
+	// Whole days, at most a million, kept in an int64 and bounded before
+	// it becomes an int.
+	const most = 1_000_000
+	var days int64
 	switch v := r.Value.(type) {
 	case int64:
-		days = float64(v)
-	case uint64:
-		days = float64(v)
-	case float64:
 		days = v
+	case uint64:
+		days = most
+		if v < most {
+			days = int64(v)
+		}
+	case float64:
+		days = floatDays(v, most)
 	case json.Number:
-		days, _ = v.Float64()
+		if n, err := v.Int64(); err == nil {
+			days = n
+		} else if f, err := v.Float64(); err == nil {
+			days = floatDays(f, most)
+		}
 	}
-	if days <= 0 || math.IsNaN(days) {
+	if days <= 0 {
 		return 0, nil
 	}
-	// At most a million days, written as a comparison so the bound on the
-	// conversion is plain.
-	if days > 1e6 {
-		days = 1e6
+	if days > most {
+		days = most
 	}
 	return int(days), nil
 }
@@ -178,4 +186,16 @@ func (m *Messages) Run(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// floatDays is a number of days given as a float, as whole days within
+// [0, most]; NaN is none.
+func floatDays(f float64, most int64) int64 {
+	switch {
+	case math.IsNaN(f) || f <= 0:
+		return 0
+	case f >= float64(most):
+		return most
+	}
+	return int64(f)
 }
