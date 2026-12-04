@@ -216,6 +216,30 @@ func (s *Sources) RemoveSource(ctx context.Context, id [16]byte) error {
 	return err
 }
 
+// Host is a host, as far as a provider list needs it.
+type Host struct {
+	ID   [16]byte
+	Name string
+}
+
+// Hosts are the hosts Rookery keeps, by name.
+func (s *Sources) Hosts(ctx context.Context) ([]Host, error) {
+	rows, err := s.q(ctx).Query(ctx, "SELECT id, name FROM rookery.hosts ORDER BY name, id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Host
+	for rows.Next() {
+		var h Host
+		if err := rows.Scan(&h.ID, &h.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // HostName is a host's name, for a folder's title.
 func (s *Sources) HostName(ctx context.Context, id [16]byte) (string, error) {
 	var name string
