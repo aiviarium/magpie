@@ -55,6 +55,10 @@ func buildSources(d Deps) (*node.Facet, error) {
 		"Timeline.appendEvent":          f.appendEvent,
 		"Timeline.events":               f.events,
 		"Timeline.watchEvents":          f.watchEvents,
+		"Spaces.addSource":              f.addSource,
+		"Spaces.sources":                f.spaceSources,
+		"Spaces.updateSource":           f.updateSource,
+		"Spaces.removeSource":           f.removeSource,
 	})
 }
 
