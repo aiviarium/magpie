@@ -135,6 +135,10 @@ var (
 	Server = define("rookery.server", "1.0.0", "rookery.server on node rookery",
 		"The server itself: the version of the rookery program it runs, the newest release its release source offers, and whether it upgrades itself.",
 		serverDef)
+	// Web is the web build the hub serves.
+	Web = define("rookery.web", "1.0.0", "rookery.web on node rookery",
+		"The web build the hub serves in a browser: a source it is fetched from, which an admin checks and accepts, or an upload, kept in versions and switched atomically.",
+		webDef)
 	// Console is views for the console.
 	Console = define("rookery.console", "1.1.0", "rookery.console on node rookery",
 		"A sketch: views composed from several facets for the console's pages, one call each.",
