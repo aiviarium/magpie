@@ -21,6 +21,7 @@ import (
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/hooks"
 	"github.com/aiviarium/rookery/platform/issues"
+	"github.com/aiviarium/rookery/platform/messages"
 	"github.com/aiviarium/rookery/platform/plugins"
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
@@ -59,6 +60,7 @@ type Parts struct {
 	Blobs       *blobs.Blobs
 	Documents   *documents.Documents
 	Issues      *issues.Issues
+	Messages    *messages.Messages
 }
 
 // OpenParts builds every part. It starts nothing; Leader is their
@@ -127,7 +129,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Rookery), issues.Setting),
+		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Rookery), issues.Setting, messages.Setting),
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})
@@ -149,6 +151,11 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 			Documents: p.Documents, Signals: o.Signals, Log: log.With("part", "issues")})
 		return
 	})
+	step("messages", func() (e error) {
+		p.Messages, e = messages.New(messages.Options{Pool: o.Pool, Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
+			Signals: o.Signals, Log: log.With("part", "messages")})
+		return
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +166,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
 	d.Data, d.SQL, d.Entities, d.Schedules = p.Data, p.SQL, p.Entities, p.Schedules
 	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
-	d.Documents, d.Issues = p.Documents, p.Issues
+	d.Documents, d.Issues, d.Messages = p.Documents, p.Issues, p.Messages
 	return d
 }
 
@@ -180,5 +187,5 @@ func (p *Parts) Alter(ctx context.Context, plugin string, a exthost.Alter) error
 
 // Leader is the parts' background work, run only on the leader.
 func (p *Parts) Leader() []func(ctx context.Context) error {
-	return []func(ctx context.Context) error{p.Data.Run, p.Schedules.Run, p.Hooks.Run, p.Blobs.Run}
+	return []func(ctx context.Context) error{p.Data.Run, p.Schedules.Run, p.Hooks.Run, p.Blobs.Run, p.Messages.Run}
 }

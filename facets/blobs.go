@@ -19,7 +19,8 @@ import (
 )
 
 // rookery.blobs: whoever put a blob reads and deletes it, and so do
-// administrators. A plugin's host half reaches the blobs it put, for
+// administrators. Whoever may read a message reads the files attached to
+// it. A plugin's host half reaches the blobs it put, for
 // whomever it served.
 type blobsFacet struct{ base }
 
@@ -73,19 +74,25 @@ func (f *blobsFacet) readable(ctx context.Context, c caller, v any) (blobs.Blob,
 		return blobs.Blob{}, invalid("a blob's id is a UUID")
 	}
 	b, err := f.d.Blobs.Get(ctx, id)
-	if err == nil && !c.mayReadBlob(b) && !f.isAvatar(ctx, c, id) {
+	if err == nil && !f.mayRead(ctx, c, b) {
 		err = f.t.NotFound("blob", ids.Hex(id))
 	}
 	return b, err
 }
 
+// mayRead reports whether the caller may read a blob: one they put,
+// someone's picture, or a file attached to a message they may read.
+func (b base) mayRead(ctx context.Context, c caller, bl blobs.Blob) bool {
+	return c.mayReadBlob(bl) || b.isAvatar(ctx, c, bl.ID) || b.attachedReadable(ctx, c, bl.ID)
+}
+
 // isAvatar reports whether a blob is someone's picture, which the server's
 // people may see.
-func (f *blobsFacet) isAvatar(ctx context.Context, c caller, id [16]byte) bool {
+func (b base) isAvatar(ctx context.Context, c caller, id [16]byte) bool {
 	if c.Plugin != "" || !strings.HasPrefix(c.Principal, "user:") {
 		return false
 	}
-	ok, err := f.d.Platform.Users().IsAvatar(ctx, id)
+	ok, err := b.d.Platform.Users().IsAvatar(ctx, id)
 	return err == nil && ok
 }
 
