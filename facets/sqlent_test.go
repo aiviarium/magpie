@@ -252,6 +252,33 @@ func TestSchedulesFacet(t *testing.T) {
 	e.must(notesSelf, "rookery.schedules", "Schedules.remove", id)
 	_, err = e.call(notesSelf, "rookery.schedules", "Schedules.get", id)
 	wantCode(t, "removed", err, status.NotFound)
+
+	// A member's schedule requires LevelUse on any job subject it names.
+	if _, err := st.Users().Seen(e.ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Users().Seen(e.ctx, mo); err != nil {
+		t.Fatal(err)
+	}
+	moSpec := func(subj string) value.Struct {
+		m := map[string]any{"kind": "user.mo.tick", "params": map[string]any{}}
+		if subj != "" {
+			m["subject"] = subj
+		}
+		return ty.MustStruct("JobSpec", m)
+	}
+	_, err = e.call(mo, "rookery.schedules", "Schedules.create", ty.MustStruct("CreateSchedule",
+		map[string]any{"name": "denied", "when": cron, "job": moSpec("space://01010101010101010101010101010101")}))
+	wantCode(t, "schedule targeting ungranted subject", err, status.PermissionDenied)
+	if _, err := st.Access().Grant(e.ctx, api.ResourceGrant{Resource: "space://02020202020202020202020202020202", Principal: mo, Level: api.LevelUse}); err != nil {
+		t.Fatal(err)
+	}
+	created := e.fields("rookery.schedules", "ScheduleInfo", e.must(mo, "rookery.schedules", "Schedules.create", ty.MustStruct("CreateSchedule",
+		map[string]any{"name": "allowed", "when": cron, "job": moSpec("space://02020202020202020202020202020202")})))
+	_, err = e.call(mo, "rookery.schedules", "Schedules.update", ty.MustStruct("UpdateSchedule",
+		map[string]any{"id": created["id"], "job": moSpec("space://01010101010101010101010101010101")}))
+	wantCode(t, "updating schedule to ungranted subject", err, status.PermissionDenied)
+	e.must(mo, "rookery.schedules", "Schedules.remove", created["id"])
 }
 
 func TestSqlFacet(t *testing.T) {

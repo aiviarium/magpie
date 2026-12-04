@@ -10,6 +10,7 @@ import (
 
 	"github.com/aiviarium/rookery/interfaces"
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
+	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/schedules"
 )
 
@@ -169,6 +170,11 @@ func (f *schedulesFacet) create(ctx context.Context, call *session.ServerCall, c
 	if n.Job, err = f.jobIn(in["job"]); err != nil {
 		return nil, err
 	}
+	if n.Job.Subject != "" {
+		if err := f.need(ctx, c, n.Job.Subject, api.LevelUse); err != nil {
+			return nil, err
+		}
+	}
 	if e, ok := in["enabled"].(bool); ok {
 		n.Enabled = &e
 	}
@@ -207,6 +213,11 @@ func (f *schedulesFacet) update(ctx context.Context, call *session.ServerCall, c
 		j, err := f.jobIn(in["job"])
 		if err != nil {
 			return nil, err
+		}
+		if j.Subject != "" {
+			if err := f.need(ctx, c, j.Subject, api.LevelUse); err != nil {
+				return nil, err
+			}
 		}
 		ch.Job = &j
 	}
