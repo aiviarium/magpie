@@ -236,6 +236,14 @@ func (s *Sources) Register(ctx context.Context, n NewRepository) (Repository, er
 		return Repository{}, err
 	}
 	s.indexRepo(ctx, r)
+	if n.Space != nil {
+		// A repository registered in a space is one of its sources. A space
+		// already full of them keeps the repository, only not listed.
+		if _, err := s.AddSource(ctx, NewSource{Space: *n.Space, Kind: KindRepository, Repository: &id, By: n.By}); err != nil &&
+			!errors.Is(err, api.ErrExists) {
+			s.log.Warn("a registered repository is not among its space's sources", "repository", ids.Hex(id), "err", err)
+		}
+	}
 	return r, nil
 }
 

@@ -13,6 +13,9 @@ import . "github.com/aiviarium/rookery/interfaces/idl"
 // its own. View reads, use proposes and reviews changes, comments, posts
 // statuses and events and invokes actions, manage registers and changes
 // the repository and others' change requests.
+//
+// A space also lists what it works from, its sources: repositories,
+// folders on hosts and documents, in an order people set.
 func sourcesDef(b *Builder) {
 	repoId := b.Alias(128, "RepositoryId", "A registered repository's id, a UUIDv7.", UUID)
 	changeId := b.Alias(129, "ChangeId", "A change request's id, a UUIDv7.", UUID)
@@ -257,6 +260,37 @@ func sourcesDef(b *Builder) {
 	eventPage := b.Struct(163, "EventPage", "A page of a timeline.",
 		F("events", List(event), "Oldest first."),
 		F("more", Bool, "Whether more follow."))
+	sourceId := b.Alias(164, "SourceId", "A space's source's id, a UUIDv7.", UUID)
+	sourceKind := b.Enum(165, "SourceKind", "What a space's source is.",
+		E(156, "repository", "A registered repository: the space's code."),
+		E(157, "folder", "A folder on a host, read and written through the host's file methods."),
+		E(158, "document", "An entity, such as a document or a page a plugin keeps."))
+	source := b.Struct(166, "Source", "Something a space, such as a project, works from: code, files or documents.",
+		F("id", sourceId, "Its id."),
+		F("space", SpaceId, "Its space."),
+		F("kind", sourceKind, "What it is."),
+		O("label", String, "The name a member gave it in the space, which everyone who views the space sees."),
+		O("repository", repoId, "A repository's id, when visible."),
+		O("host", HostId, "A folder's host, when visible."),
+		O("node", String, "A folder's host's node, host.<hex>, whose Files methods serve it, when visible."),
+		O("path", String, "A folder's absolute path on its host, when visible."),
+		O("uri", Uri, "A document's entity URI, or a repository's, when visible."),
+		O("title", String, "The source's own name, when visible."),
+		F("visible", Bool, "Whether the caller may reach the source itself, not only the space: view on a repository or an entity, use on a folder's host. A source that isn't visible shows only its kind and label."),
+		F("createdAt", Time, "When it was added."),
+		F("createdBy", Principal, "Who added it."))
+	newSource := b.Struct(167, "AddSource", "A source to add to a space. A repository registered in a space is added to it by itself.",
+		F("space", SpaceId, "The space."),
+		F("kind", sourceKind, "What it is."),
+		O("label", String, "Its name in the space, for everyone who views it. Absent: none, and callers who may see the source see its own name."),
+		O("repository", repoId, "A repository, which the caller may view."),
+		O("host", HostId, "A folder's host, which the caller may use."),
+		O("path", String, "A folder's absolute path on its host."),
+		O("uri", Uri, "A document's entity URI, which the caller may view."))
+	updSource := b.Struct(168, "UpdateSource", "Changes to a space's source.",
+		F("id", sourceId, "The source."),
+		O("label", String, "A new label. Empty: none."),
+		O("position", Uint, "A new place in the space's list, from 0."))
 	b.Service(0, "Repositories", "Registered repositories.").
 		Method(0, "register", newRepo, repository, "Registers a repository. Needs use on its space.", errs(invalid, exists, notFound, denied)).
 		Method(1, "repository", repoId, repository, "One repository.", idem, errs(notFound)).
@@ -285,4 +319,9 @@ func sourcesDef(b *Builder) {
 		Method(80, "appendEvent", newEvent, event, "Adds an event of the caller's namespace. Needs use.", errs(invalid, notFound, denied)).
 		Method(81, "events", eventQuery, eventPage, "A timeline, oldest first.", idem, errs(invalid, notFound)).
 		Method(82, "watchEvents", eventQuery, Stream(event), "A timeline's events after a seq, then each new one, until the caller ends the call or loses access.", errs(invalid, notFound))
+	b.Service(5, "Spaces", "What spaces such as projects work from: repositories, folders on hosts and documents. View on the space reads the list; use changes it.").
+		Method(100, "addSource", newSource, source, "Adds a source to a space. Needs use on the space and access to the source.", errs(invalid, exists, notFound, denied)).
+		Method(101, "sources", SpaceId, List(source), "A space's sources, in the space's order.", idem, errs(notFound)).
+		Method(102, "updateSource", updSource, source, "Relabels or moves a source. Needs use on its space.", errs(invalid, notFound, denied)).
+		Method(103, "removeSource", sourceId, Unit, "Takes a source out of its space. The source itself stays. Needs use on its space.", idem, errs(denied))
 }
