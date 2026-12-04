@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/internal/plain"
 )
 
 // The kinds of notification issues send, which people can mute.
@@ -65,7 +66,7 @@ func (s *Issues) tellState(ctx context.Context, i Issue, by string, states []Sta
 }
 
 func (s *Issues) tellMentioned(ctx context.Context, i Issue, c Comment, people []string) {
-	s.tell(ctx, i, KindMention, c.CreatedBy, s.name(ctx, c.CreatedBy)+" mentioned you on "+i.Key(), c.Body, people,
+	s.tell(ctx, i, KindMention, c.CreatedBy, s.name(ctx, c.CreatedBy)+" mentioned you on "+i.Key(), plain.FromMarkdown(c.Body), people,
 		api.Values{"comment": uuidText(c.ID)})
 }
 
@@ -79,6 +80,6 @@ func (s *Issues) tellComment(ctx context.Context, i Issue, c Comment, mentioned 
 			rest = append(rest, p)
 		}
 	}
-	s.tell(ctx, i, KindComment, c.CreatedBy, s.name(ctx, c.CreatedBy)+" commented on "+i.Key(), c.Body, rest,
+	s.tell(ctx, i, KindComment, c.CreatedBy, s.name(ctx, c.CreatedBy)+" commented on "+i.Key(), plain.FromMarkdown(c.Body), rest,
 		api.Values{"comment": uuidText(c.ID)})
 }

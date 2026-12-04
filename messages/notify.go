@@ -6,6 +6,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/rookery/platform/internal/plain"
 )
 
 // The kinds of notification messages send, which people can mute.
@@ -22,7 +23,7 @@ func (m *Messages) tell(ctx context.Context, c Conversation, x Message, kind, ti
 	if x.Thread != nil {
 		data["thread"] = MessageURI(*x.Thread)
 	}
-	body := excerpt(x.Body, 280)
+	body := excerpt(plain.FromMarkdown(x.Body), 280)
 	if body == "" && len(x.Attachments) > 0 {
 		body = x.Attachments[0].Name
 	}

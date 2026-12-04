@@ -298,6 +298,11 @@ func TestMessagesChannels(t *testing.T) {
 	if got := e.told(ada); !slices.Equal(got, []string{messages.TellMention}) {
 		t.Fatalf("ada was told %v", got)
 	}
+	// What the notification says is plain text: the message's links read as their words.
+	if page, err := e.st.Notify().List(e.ctx, ada, api.NotifyQuery{Limit: 1}); err != nil || len(page.Notifications) != 1 ||
+		page.Notifications[0].Body != "Hello @Ada and @Kit, see issue://ROOK-1 or https://example.com." {
+		t.Fatalf("what ada's notification says: %v, %v", page.Notifications, err)
+	}
 	if got := e.told(kit); len(got) != 0 {
 		t.Fatalf("kit was told %v", got)
 	}
