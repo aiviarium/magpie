@@ -511,6 +511,11 @@ func TestMessagesDirect(t *testing.T) {
 	if !readable(mo) || readable(lu) {
 		t.Fatalf("after attaching: mo %v, lu %v", readable(mo), readable(lu))
 	}
+	// The direct conversation is mo's and kit's alone: ada, the
+	// administrator, doesn't read its files either.
+	if readable(ada) {
+		t.Fatal("ada reads a file of a direct conversation she isn't in")
+	}
 
 	// Groups: the unnamed one of the same people is the same; a name makes
 	// a new one.
