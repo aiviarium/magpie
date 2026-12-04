@@ -154,10 +154,22 @@ func (f *issuesFacet) priorityIn(v any) (int, error) {
 	return n, nil
 }
 
-func (f *issuesFacet) issueOut(i issues.Issue, l api.Level, c caller) value.Struct {
-	rels := make([]any, len(i.Relations))
-	for n, r := range i.Relations {
-		rels[n] = f.mustStruct("Relation", map[string]any{"kind": f.t.Enum("RelationKind." + r.Kind), "issue": value.UUID(r.Issue), "key": r.Key})
+// issueOut is an issue as the caller sees it, at their level l on its
+// space. Its relations to issues of spaces they don't see are left out,
+// so an issue's key doesn't reach those who may not view it.
+func (f *issuesFacet) issueOut(ctx context.Context, i issues.Issue, l api.Level, c caller) value.Struct {
+	sees := map[[16]byte]bool{i.Space: true}
+	rels := make([]any, 0, len(i.Relations))
+	for _, r := range i.Relations {
+		ok, known := sees[r.Space]
+		if !known {
+			ol, err := f.level(ctx, c, issues.SpaceURI(r.Space))
+			ok = err == nil && ol >= api.LevelView
+			sees[r.Space] = ok
+		}
+		if ok {
+			rels = append(rels, f.mustStruct("Relation", map[string]any{"kind": f.t.Enum("RelationKind." + r.Kind), "issue": value.UUID(r.Issue), "key": r.Key}))
+		}
 	}
 	category := i.Category
 	if !slices.Contains(issues.Categories, category) {
@@ -288,7 +300,7 @@ func (f *issuesFacet) create(ctx context.Context, call *session.ServerCall, c ca
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(i, l, c), nil
+	return f.issueOut(ctx, i, l, c), nil
 }
 
 func (f *issuesFacet) get(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -321,7 +333,7 @@ func (f *issuesFacet) get(ctx context.Context, call *session.ServerCall, c calle
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(i, l, c), nil
+	return f.issueOut(ctx, i, l, c), nil
 }
 
 func (f *issuesFacet) update(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -369,7 +381,7 @@ func (f *issuesFacet) update(ctx context.Context, call *session.ServerCall, c ca
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(out, l, c), nil
+	return f.issueOut(ctx, out, l, c), nil
 }
 
 func (f *issuesFacet) move(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -396,7 +408,7 @@ func (f *issuesFacet) move(ctx context.Context, call *session.ServerCall, c call
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(out, l, c), nil
+	return f.issueOut(ctx, out, l, c), nil
 }
 
 func (f *issuesFacet) delete(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -453,7 +465,7 @@ func (f *issuesFacet) pageOut(ctx context.Context, c caller, list []issues.Issue
 			}
 			levels[i.Space] = l
 		}
-		out[n] = f.issueOut(i, l, c)
+		out[n] = f.issueOut(ctx, i, l, c)
 	}
 	return f.mustStruct("IssuePage", map[string]any{"issues": out, "next": cursorOut(next)}), nil
 }
@@ -482,7 +494,7 @@ func (f *issuesFacet) watch(ctx context.Context, call *session.ServerCall, c cal
 			if err != nil {
 				return err
 			}
-			out = f.t.MustUnion("IssueEvent", "changed", f.issueOut(*ev.Changed, l, c))
+			out = f.t.MustUnion("IssueEvent", "changed", f.issueOut(ctx, *ev.Changed, l, c))
 		default:
 			out = f.t.MustUnion("IssueEvent", "removed", value.UUID(*ev.Removed))
 		}
@@ -517,7 +529,7 @@ func (f *issuesFacet) relation(ctx context.Context, call *session.ServerCall, c 
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(out, l, c), nil
+	return f.issueOut(ctx, out, l, c), nil
 }
 
 func (f *issuesFacet) relate(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -545,7 +557,7 @@ func (f *issuesFacet) subscription(ctx context.Context, call *session.ServerCall
 	if err != nil {
 		return nil, err
 	}
-	return f.issueOut(out, l, c), nil
+	return f.issueOut(ctx, out, l, c), nil
 }
 
 func (f *issuesFacet) subscribe(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

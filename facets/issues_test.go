@@ -67,6 +67,7 @@ func TestIssuesImplementsInterface(t *testing.T) {
 type issueEnv struct {
 	*env
 	st      *store.Store
+	d       *data.Data
 	is      *issues.Issues
 	set     *settings.Settings
 	ents    *entities.Entities
@@ -132,7 +133,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 		e.types[f.Def.Name] = sval.New(&f.Def)
 	}
 	e.seen()
-	ie := &issueEnv{env: e, st: st, is: is, set: set, ents: ents, it: e.ty("rookery.issues")}
+	ie := &issueEnv{env: e, st: st, d: d, is: is, set: set, ents: ents, it: e.ty("rookery.issues")}
 	admin := api.Actor{Principal: ada}
 	team, err := d.CreateSpace(ctx, admin, data.NewSpace{Name: "Platform", Kind: "team", Key: "PLAT"})
 	if err != nil {
@@ -385,6 +386,22 @@ func TestIssues(t *testing.T) {
 	if got := e.issue(e.must(mo, "rookery.issues", "Issues.unrelate", related)); len(got["relations"].([]any)) != 1 {
 		t.Fatalf("after unrelating: %v", got["relations"])
 	}
+	// A relation to an issue of a space mo doesn't see is left out of
+	// what mo gets, key and all; ada, who sees both, gets it.
+	sec, err := e.d.CreateSpace(e.ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Security", Kind: "project", Key: "SEC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := e.issue(e.must(ada, "rookery.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
+		"space": value.UUID(sec.ID), "title": "Rotate the keys", "assignees": []any{}, "labels": []any{}})))
+	e.must(ada, "rookery.issues", "Issues.relate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
+	if got := e.issue(e.must(mo, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 1 {
+		t.Fatalf("mo sees ROOK-3's relations %v", got["relations"])
+	}
+	if got := e.issue(e.must(ada, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 2 {
+		t.Fatalf("ada sees ROOK-3's relations %v", got["relations"])
+	}
+	e.must(ada, "rookery.issues", "Issues.unrelate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
 
 	// mo made ROOK-1, so mo hears of it until mo stops.
 	if got := e.issue(e.must(mo, "rookery.issues", "Issues.unsubscribe", one["id"])); got["subscribed"] != false {
