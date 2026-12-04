@@ -65,7 +65,7 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 		return 0, nil
 	}
 	if days > most {
-		days = most
+		return most, nil
 	}
 	return int(days), nil
 }
