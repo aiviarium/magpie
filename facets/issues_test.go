@@ -67,10 +67,11 @@ func TestIssuesImplementsInterface(t *testing.T) {
 type issueEnv struct {
 	*env
 	st      *store.Store
-	d       *data.Data
 	is      *issues.Issues
 	set     *settings.Settings
 	ents    *entities.Entities
+	docs    *documents.Documents
+	data    *data.Data
 	it      *sval.Types
 	team    [16]byte
 	project [16]byte
@@ -102,7 +103,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 	}
 	// Documents without a replica: issues get an empty description, and
 	// one with Markdown can't be made.
-	docs, err := documents.New(documents.Options{Pool: st.Pool(), Platform: st})
+	docs, err := documents.New(documents.Options{Pool: st.Pool(), Platform: st, Entities: ents})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 		e.types[f.Def.Name] = sval.New(&f.Def)
 	}
 	e.seen()
-	ie := &issueEnv{env: e, st: st, d: d, is: is, set: set, ents: ents, it: e.ty("rookery.issues")}
+	ie := &issueEnv{env: e, st: st, is: is, set: set, ents: ents, docs: docs, data: d, it: e.ty("rookery.issues")}
 	admin := api.Actor{Principal: ada}
 	team, err := d.CreateSpace(ctx, admin, data.NewSpace{Name: "Platform", Kind: "team", Key: "PLAT"})
 	if err != nil {
@@ -388,7 +389,7 @@ func TestIssues(t *testing.T) {
 	}
 	// A relation to an issue of a space mo doesn't see is left out of
 	// what mo gets, key and all; ada, who sees both, gets it.
-	sec, err := e.d.CreateSpace(e.ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Security", Kind: "project", Key: "SEC"})
+	sec, err := e.data.CreateSpace(e.ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Security", Kind: "project", Key: "SEC"})
 	if err != nil {
 		t.Fatal(err)
 	}

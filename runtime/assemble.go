@@ -104,7 +104,15 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return nil
 	})
 	step("entities", func() (e error) {
-		p.Entities, e = entities.New(entities.Options{Pool: o.Pool, Platform: o.Platform, Log: log.With("part", "entities")})
+		// A document's text is its whole plain text, not the part of it
+		// the index keeps; the documents are made after the entities.
+		text := func(ctx context.Context, uri string) (string, bool, error) {
+			if p.Documents == nil {
+				return "", false, nil
+			}
+			return p.Documents.EntityText(ctx, uri)
+		}
+		p.Entities, e = entities.New(entities.Options{Pool: o.Pool, Platform: o.Platform, Text: text, Log: log.With("part", "entities")})
 		return
 	})
 	step("schedules", func() (e error) {
@@ -132,7 +140,8 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return
 	})
 	step("documents", func() (e error) {
-		p.Documents, e = documents.New(documents.Options{Pool: o.Pool, Platform: o.Platform, Log: log.With("part", "documents")})
+		p.Documents, e = documents.New(documents.Options{Pool: o.Pool, Platform: o.Platform, Entities: p.Entities,
+			Log: log.With("part", "documents")})
 		return
 	})
 	step("issues", func() (e error) {

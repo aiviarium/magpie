@@ -1,4 +1,4 @@
-package issues
+package rank
 
 import (
 	"math/rand/v2"

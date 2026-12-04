@@ -36,11 +36,21 @@ const LISTS: Record<string, string> = {
   task_list: "task_item",
 }
 const INLINE_ATOMS = ["mention", "hard_break"]
+/**
+ * A toggle is a block that folds: its first child, a paragraph, is the line that stays shown, and the
+ * blocks after it fold away. `attrs.open` is whether it shows them.
+ */
+export const TOGGLE = "toggle"
 export const MARKS = ["strong", "em", "underline", "strike", "code", "link"]
 
 function isBlock(t: string): boolean {
   return (
-    TEXTBLOCKS.includes(t) || CONTAINERS.includes(t) || ATOM_BLOCKS.includes(t) || t in LISTS || t === "table"
+    TEXTBLOCKS.includes(t) ||
+    CONTAINERS.includes(t) ||
+    ATOM_BLOCKS.includes(t) ||
+    t in LISTS ||
+    t === "table" ||
+    t === TOGGLE
   )
 }
 
@@ -231,6 +241,11 @@ function normalizeBlock(n: PMNode): PMNode {
     const c = normalizeBlocks(contentOf(n))
     if (c.length === 0) c.push(paragraph())
     return withContent(n, c)
+  }
+  if (t === TOGGLE) {
+    const c = normalizeBlocks(contentOf(n))
+    if (nodeType(c[0]) !== "paragraph") c.unshift(paragraph())
+    return { type: TOGGLE, attrs: { open: n.attrs?.open === true }, content: c }
   }
   if (t in LISTS) {
     const item = LISTS[t]

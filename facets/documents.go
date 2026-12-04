@@ -59,7 +59,7 @@ const syncToken = 1
 const maxSyncMessage = 32 << 20
 
 func (f *documentsFacet) info(doc documents.Document, l api.Level) value.Struct {
-	m := map[string]any{"id": value.UUID(doc.ID), "uri": doc.URI(), "title": doc.Title, "parent": doc.Parent,
+	m := map[string]any{"id": value.UUID(doc.ID), "uri": doc.URI(), "title": doc.Title, "parent": doc.Parent, "rank": doc.Rank,
 		"createdAt": doc.CreatedAt, "createdBy": doc.CreatedBy, "updatedAt": doc.UpdatedAt, "level": f.levelOut(l)}
 	if doc.Space != nil {
 		m["space"] = value.UUID(*doc.Space)
@@ -189,12 +189,56 @@ func (f *documentsFacet) update(ctx context.Context, call *session.ServerCall, c
 	if err != nil {
 		return nil, err
 	}
+	var m documents.Move
+	if p, ok := in["parent"].(string); ok && p != doc.Parent {
+		if err := f.mayMove(ctx, c, doc, l, p); err != nil {
+			return nil, err
+		}
+		m.Parent = p
+	}
+	for k, to := range map[string]**[16]byte{"after": &m.After, "before": &m.Before} {
+		if in[k] == nil {
+			continue
+		}
+		id, ok := uuidIn(in[k])
+		if !ok {
+			return nil, invalid("a document's id is a UUID")
+		}
+		*to = &id
+	}
+	if m.Parent != "" || m.After != nil || m.Before != nil {
+		if doc, err = f.d.Documents.Move(ctx, doc.ID, m, c.by()); err != nil {
+			return nil, err
+		}
+	}
 	if t, ok := in["title"].(string); ok {
 		if doc, err = f.d.Documents.Rename(ctx, doc.ID, t, c.by()); err != nil {
 			return nil, err
 		}
 	}
 	return f.info(doc, l), nil
+}
+
+// mayMove checks the caller, who holds l on a page, may move it under
+// parent: use on the new parent, and manage on the page when that takes
+// it to another space, where other people's grants reach it.
+func (f *documentsFacet) mayMove(ctx context.Context, c caller, doc documents.Document, l api.Level, parent string) error {
+	if !documents.IsPage(doc.Parent) || !documents.IsPage(parent) {
+		return invalid("only a page moves to another parent: a document attached to a space or a document, to a space or a document")
+	}
+	if err := f.need(ctx, c, parent, api.LevelUse); err != nil {
+		return err
+	}
+	space, err := f.d.Documents.PageSpace(ctx, parent)
+	if err != nil {
+		return err
+	}
+	if (space == nil) != (doc.Space == nil) || (space != nil && *space != *doc.Space) {
+		if l < api.LevelManage {
+			return f.denied(doc.URI(), api.LevelManage)
+		}
+	}
+	return nil
 }
 
 func (f *documentsFacet) delete(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

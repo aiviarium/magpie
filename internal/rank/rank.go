@@ -1,11 +1,12 @@
-package issues
+// Package rank orders things by hand, such as issues on a board or the
+// pages under a page. A rank is a string of base-62 digits that compare
+// byte by byte (0-9, A-Z, a-z in ASCII order) and never ends in 0, so
+// there is always another between two: moving a thing writes only its own
+// rank.
+package rank
 
 import "strings"
 
-// Ranks order a space's issues by hand. A rank is a string of base-62
-// digits that compare byte by byte (0-9, A-Z, a-z in ASCII order) and
-// never ends in 0, so there is always another between two: moving an
-// issue writes only its own rank.
 const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 // Between is a rank after a and before b, where "" for a is the start and

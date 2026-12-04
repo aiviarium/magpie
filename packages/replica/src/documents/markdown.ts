@@ -5,9 +5,18 @@
 //   mailto or a relative path reads back as a mention.
 // - Callouts are GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!CAUTION]`).
 // - Task lists are `- [ ]` and `- [x]`; tables are GitHub tables with the first row as the header.
+// - Toggles are HTML `<details>`, with the line that stays shown as `<summary>`, which GitHub folds too.
 // - Plugin blocks render through their contribution's markdown (or text) template.
 import { Lexer, type Token, type Tokens } from "marked"
-import { type BlockText, contentOf, nodeType, normalizeBlocks, type PMMark, type PMNode } from "./schema"
+import {
+  type BlockText,
+  contentOf,
+  nodeType,
+  normalizeBlocks,
+  type PMMark,
+  type PMNode,
+  TOGGLE,
+} from "./schema"
 
 // ── Out ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -64,6 +73,19 @@ function writeBlock(b: PMNode, out: Out, prefix: string, blockMd: BlockText) {
     }
     case "horizontal_rule":
       return pushLines(out, prefix, "---")
+    case TOGGLE: {
+      const [summary, ...body] = contentOf(b)
+      pushLines(out, prefix, attr(b, "open") === true ? "<details open>" : "<details>")
+      // An HTML block is one run of lines, so the summary stays on one.
+      const line = inlineMd(contentOf(summary ?? { type: "paragraph" })).replaceAll("\\\n", " ")
+      pushLines(out, prefix, `<summary>${line}</summary>`)
+      if (body.length > 0) {
+        out.s += `${prefix.trimEnd()}\n`
+        writeBlocks(body, out, prefix, blockMd)
+      }
+      out.s += `${prefix.trimEnd()}\n`
+      return pushLines(out, prefix, "</details>")
+    }
     case "bullet_list":
     case "ordered_list":
     case "task_list": {
@@ -230,8 +252,58 @@ export function fromMarkdown(md: string): PMNode[] {
 
 function blocksOf(tokens: Token[]): PMNode[] {
   const out: PMNode[] = []
-  for (const t of tokens) out.push(...blockOf(t))
+  for (let i = 0; i < tokens.length; i++) {
+    const toggle = toggleAt(tokens, i)
+    if (toggle) {
+      out.push(toggle.node)
+      i = toggle.next - 1
+      continue
+    }
+    out.push(...blockOf(tokens[i]))
+  }
   return out
+}
+
+const DETAILS = /^\s*<details(\s+open)?\s*>\s*(?:<summary>([\s\S]*?)<\/summary>)?([\s\S]*)$/i
+const CLOSE = /<\/details>\s*$/i
+
+/**
+ * A toggle that starts at tokens[i], an HTML `<details>`: marked gives the opening tags, the Markdown
+ * blocks inside and the closing tag as tokens of their own. `next` is the token after it.
+ */
+function toggleAt(tokens: Token[], i: number): { node: PMNode; next: number } | undefined {
+  const t = tokens[i]
+  if (t.type !== "html") return undefined
+  const m = DETAILS.exec((t as Tokens.HTML).text)
+  if (!m) return undefined
+  const lex = (s: string) => new Lexer({ gfm: true }).lex(s)
+  const body: PMNode[] = []
+  let rest = m[3]
+  let next = i + 1
+  if (CLOSE.test(rest)) {
+    rest = rest.replace(CLOSE, "")
+    if (rest.trim()) body.push(...blocksOf(lex(rest)))
+  } else {
+    if (rest.trim()) body.push(...blocksOf(lex(rest)))
+    let depth = 1
+    const inner: Token[] = []
+    for (; next < tokens.length; next++) {
+      const x = tokens[next]
+      if (x.type === "html") {
+        const s = (x as Tokens.HTML).text
+        depth += (s.match(/<details[\s>]/gi) ?? []).length - (s.match(/<\/details>/gi) ?? []).length
+        if (depth <= 0) {
+          next++
+          break
+        }
+      }
+      inner.push(x)
+    }
+    body.push(...blocksOf(inner))
+  }
+  const summary = inlineOf(Lexer.lexInline((m[2] ?? "").trim(), { gfm: true }))
+  const head: PMNode = summary.length ? { type: "paragraph", content: summary } : { type: "paragraph" }
+  return { node: { type: TOGGLE, attrs: { open: m[1] !== undefined }, content: [head, ...body] }, next }
 }
 
 /** A paragraph, with its images lifted out into blocks of their own. */

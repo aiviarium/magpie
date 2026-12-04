@@ -150,6 +150,73 @@ describe("markdown", () => {
     expect(once).toContain("```js\nlet a = 1\n```")
   })
 
+  test("toggles are details", () => {
+    const toggle: PMNode = {
+      type: "toggle",
+      attrs: { open: true },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Why", marks: [{ type: "strong" }] }] },
+        { type: "paragraph", content: [{ type: "text", text: "Because." }] },
+        {
+          type: "toggle",
+          attrs: { open: false },
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "More" }] },
+            {
+              type: "bullet_list",
+              content: [
+                {
+                  type: "list_item",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "one" }] }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    const out = toMarkdown([toggle, { type: "paragraph", content: [{ type: "text", text: "After" }] }])
+    expect(out).toBe(
+      "<details open>\n<summary>**Why**</summary>\n\nBecause.\n\n<details>\n<summary>More</summary>\n\n- one\n\n</details>\n\n</details>\n\nAfter\n",
+    )
+    const back = fromMarkdown(out)
+    expect(back.map(nodeType)).toEqual(["toggle", "paragraph"])
+    expect(back[0]).toEqual(toggle)
+    expect(toMarkdown(back)).toBe(out)
+    expect(roundtrip(back).content?.[0]).toEqual(toggle)
+    expect(plainTextOf({ type: "doc", content: back })).toBe("Why\nBecause.\nMore\none\nAfter")
+    expect(titleOf(back)).toBe("Why")
+  })
+
+  test("toggles from outside", () => {
+    // On one line, inside a quote, and with no summary or end.
+    expect(fromMarkdown("<details><summary>Hi</summary>Body</details>\n")[0]).toEqual({
+      type: "toggle",
+      attrs: { open: false },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Hi" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Body" }] },
+      ],
+    })
+    const quoted = fromMarkdown("> <details>\n> <summary>In</summary>\n>\n> Deep\n>\n> </details>\n")
+    expect(nodeType(quoted[0])).toBe("blockquote")
+    expect(nodeType(contentOf(quoted[0])[0])).toBe("toggle")
+    const bare = fromMarkdown("<details>\n\nRest\n")
+    expect(bare[0]).toEqual({
+      type: "toggle",
+      attrs: { open: false },
+      content: [{ type: "paragraph" }, { type: "paragraph", content: [{ type: "text", text: "Rest" }] }],
+    })
+    // Content normalised: a toggle starts with its summary line.
+    expect(
+      normalizeContent([{ type: "toggle", content: [{ type: "heading", attrs: { level: 2 } }] }])[0],
+    ).toEqual({
+      type: "toggle",
+      attrs: { open: false },
+      content: [{ type: "paragraph" }, { type: "heading", attrs: { level: 2 } }],
+    })
+  })
+
   test("markdown round-trips through Yjs", () => {
     const src = "# Plan\n\nSome *em* and `code`, a [link](https://x.y).\n\n1. a\n2. b\n"
     const { f } = fragmentOf(src)
