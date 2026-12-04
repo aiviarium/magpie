@@ -692,7 +692,7 @@ func (s *Sources) indexChange(ctx context.Context, r Repository, c Change) {
 		return
 	}
 	if _, err := s.o.Entities.Register(context.WithoutCancel(ctx), "", entities.Record{URI: c.URI(),
-		Title: fmt.Sprintf("#%d %s", c.Number, c.Title), Subtitle: r.Name, Icon: "git-pull-request", Space: r.Space,
+		Title: fmt.Sprintf("#%d %s", c.Number, c.Title), Subtitle: r.Name, Icon: "change", Space: r.Space,
 		Parent: r.URI(), SearchText: c.Description}); err != nil {
 		s.log.Warn("cannot index a change request", "change", c.URI(), "err", err)
 	}
