@@ -17,7 +17,8 @@ func documentsDef(b *Builder) {
 		F("createdAt", Time, "When it was made."),
 		F("createdBy", Principal, "Who made it."),
 		F("updatedAt", Time, "When it last changed."),
-		F("level", LevelT, "The caller's level on it."))
+		F("level", LevelT, "The caller's level on it."),
+		O("rank", String, "Its place among the documents attached to the same entity, which lists sort by: compare ranks byte by byte. Rookery always sends it."))
 	content := b.Union(130, "Content", "A document's content in one format.",
 		V("markdown", String, "Markdown."),
 		V("prosemirror", ValueT, "ProseMirror JSON."),
@@ -31,9 +32,12 @@ func documentsDef(b *Builder) {
 		O("space", SpaceId, "Its space. The parent's by default."),
 		F("title", String, "Its title."),
 		O("content", content, "Its first content."))
-	update := b.Struct(133, "UpdateDocument", "Changes to a document's record.",
+	update := b.Struct(133, "UpdateDocument", "Changes to a document's record, and moves.",
 		F("id", docId, "The document."),
-		O("title", String, "A new title."))
+		O("title", String, "A new title."),
+		O("parent", Uri, "A space or document to move a page to. A page is a document attached to a space or a document; others stay with their entity."),
+		O("after", docId, "Puts it right after this document of the same parent."),
+		O("before", docId, "Puts it right before this document of the same parent. With after, between the two. With neither, a page moved to a new parent goes last."))
 	read := b.Struct(134, "ReadDocument", "A document's content to read.",
 		F("id", docId, "The document."),
 		F("format", format, "In this format."),
@@ -89,8 +93,8 @@ func documentsDef(b *Builder) {
 	b.Service(0, "Documents", "Documents and their content.").
 		Method(0, "create", create, info, "Makes a document attached to an entity.", errs(invalid, notFound, denied)).
 		Method(1, "get", docId, info, "A document's record and the caller's level on it.", idem, errs(notFound)).
-		Method(2, "list", Uri, List(info), "The documents attached to an entity.", idem).
-		Method(3, "update", update, info, "Changes a document's title. Needs use on it.", errs(notFound, denied)).
+		Method(2, "list", Uri, List(info), "The documents attached to an entity, in their order.", idem).
+		Method(3, "update", update, info, "Changes a document's title or place. Needs use on it; moving a page to another parent needs use there too, and manage on the page when the parent is in another space.", errs(notFound, invalid, denied)).
 		Method(4, "delete", docId, Unit, "Deletes a document. Needs manage on it.", idem, errs(denied)).
 		Method(5, "read", read, docContent, "A document's content as Markdown, ProseMirror JSON or text.", idem, errs(notFound)).
 		Method(6, "edit", edit, edited, "Edits a document on the server, merged with live edits.", errs(notFound, invalid, denied)).

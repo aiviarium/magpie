@@ -38,8 +38,10 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 
 	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/rookery/platform/internal/rank"
 )
 
 // Scheme is the URI scheme of documents.
@@ -56,6 +58,13 @@ type Link interface {
 	Session(ctx context.Context) (*session.Session, error)
 }
 
+// EntityIndex is the entity index documents are registered in;
+// *entities.Entities is one.
+type EntityIndex interface {
+	Register(ctx context.Context, namespace string, r entities.Record) (entities.Entity, error)
+	Remove(ctx context.Context, namespace, uri string) (bool, error)
+}
+
 // Options configure New.
 type Options struct {
 	Pool     *pgxpool.Pool
@@ -63,7 +72,10 @@ type Options struct {
 	// Link reaches the replica. Without one, the methods that need Yjs
 	// answer unavailable.
 	Link Link
-	Log  *slog.Logger
+	// Entities, if set, holds every document as an entity, with its
+	// mentions as references, so search finds it and backlinks work.
+	Entities EntityIndex
+	Log      *slog.Logger
 }
 
 // Documents are the documents on Postgres.
@@ -71,6 +83,7 @@ type Documents struct {
 	pool *pgxpool.Pool
 	fac  api.Facilities
 	link Link
+	ents EntityIndex
 	log  *slog.Logger
 }
 
@@ -82,7 +95,7 @@ func New(o Options) (*Documents, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Documents{pool: o.Pool, fac: o.Platform, link: o.Link, log: o.Log}, nil
+	return &Documents{pool: o.Pool, fac: o.Platform, link: o.Link, ents: o.Entities, log: o.Log}, nil
 }
 
 // SetLink sets the link to the replica, for wiring that makes the
@@ -96,6 +109,7 @@ type Document struct {
 	Parent    string // the entity it is attached to
 	Space     *[16]byte
 	Title     string // its title: the one given, else its content's first line, else Untitled
+	Rank      string // its place among the documents attached to the same parent
 	CreatedAt time.Time
 	CreatedBy string
 	UpdatedAt time.Time
@@ -121,12 +135,12 @@ const MaxTitle = 4096
 
 const docColumns = `id, coalesce(plugin, ''), parent, space_id,
 	CASE WHEN title <> '' THEN title WHEN content_title <> '' THEN content_title ELSE 'Untitled' END,
-	created_at, created_by, updated_at, coalesce(updated_by, '')`
+	rank, created_at, created_by, updated_at, coalesce(updated_by, '')`
 
 func scanDoc(r pgx.Row) (Document, error) {
 	var doc Document
 	var space *[16]byte
-	err := r.Scan(&doc.ID, &doc.Plugin, &doc.Parent, &space, &doc.Title, &doc.CreatedAt, &doc.CreatedBy, &doc.UpdatedAt, &doc.UpdatedBy)
+	err := r.Scan(&doc.ID, &doc.Plugin, &doc.Parent, &space, &doc.Title, &doc.Rank, &doc.CreatedAt, &doc.CreatedBy, &doc.UpdatedAt, &doc.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return doc, fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -177,9 +191,17 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 	if n.Space != nil {
 		space = *n.Space
 	}
-	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `INSERT INTO rookery.documents (id, plugin, parent, space_id, title, created_by, updated_by, snapshot)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $7) RETURNING `+docColumns,
-		id, plugin, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), n.CreatedBy, n.Initial))
+	var doc Document
+	err := dbtx.Begin(ctx, d.pool, func(ctx context.Context, tx pgx.Tx) error {
+		last, err := lastRank(ctx, tx, n.Parent, id)
+		if err != nil {
+			return err
+		}
+		doc, err = scanDoc(tx.QueryRow(ctx, `INSERT INTO rookery.documents (id, plugin, parent, space_id, title, rank, created_by, updated_by, snapshot)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING `+docColumns,
+			id, plugin, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), rank.Between(last, ""), n.CreatedBy, n.Initial))
+		return err
+	})
 	if err != nil {
 		return doc, err
 	}
@@ -193,6 +215,7 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 		_ = d.purge(ctx, id)
 		return Document{}, err
 	}
+	d.index(ctx, id)
 	return doc, nil
 }
 
@@ -201,9 +224,10 @@ func (d *Documents) Get(ctx context.Context, id [16]byte) (Document, error) {
 	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1", id))
 }
 
-// List is the documents attached to an entity, oldest first, at most 500.
+// List is the documents attached to an entity in their order, by rank,
+// at most 500.
 func (d *Documents) List(ctx context.Context, parent string) ([]Document, error) {
-	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE parent = $1 ORDER BY created_at, id LIMIT 500", parent)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE parent = $1 ORDER BY rank, id LIMIT 500", parent)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +236,12 @@ func (d *Documents) List(ctx context.Context, parent string) ([]Document, error)
 
 // Rename changes a document's given title.
 func (d *Documents) Rename(ctx context.Context, id [16]byte, title, by string) (Document, error) {
-	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents SET title = $2, updated_at = now(), updated_by = $3
+	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents SET title = $2, updated_at = now(), updated_by = $3
 		WHERE id = $1 RETURNING `+docColumns, id, truncate(strings.TrimSpace(title), MaxTitle), by))
+	if err == nil {
+		d.index(ctx, id)
+	}
+	return doc, err
 }
 
 // Delete removes a document with its updates, versions and grants. It
@@ -225,6 +253,11 @@ func (d *Documents) Delete(ctx context.Context, id [16]byte) (bool, error) {
 	}
 	if tag.RowsAffected() == 0 {
 		return false, nil
+	}
+	if d.ents != nil {
+		if _, err := d.ents.Remove(ctx, "", URI(id)); err != nil {
+			d.log.Warn("cannot take a deleted document out of the entities", "document", URI(id), "err", err)
+		}
 	}
 	return true, d.fac.Access().Forget(ctx, URI(id))
 }
@@ -379,6 +412,7 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 	if title == "" {
 		title = contentTitle
 	}
+	d.index(ctx, id)
 	d.mentioned(ctx, id, title, by, before, ix.Mentions)
 	return nil
 }

@@ -32,6 +32,7 @@ import (
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/dbtx"
 	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/rookery/platform/internal/rank"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
@@ -588,7 +589,7 @@ func (s *Issues) Create(ctx context.Context, n NewIssue) (Issue, error) {
 		if err := tx.QueryRow(ctx, `SELECT min(rank) FROM rookery.issues WHERE space_id = $1`, n.Space).Scan(&top); err != nil {
 			return err
 		}
-		rank := Between("", deref(top))
+		r := rank.Between("", deref(top))
 		var due any
 		if n.Due != "" {
 			due = n.Due
@@ -596,7 +597,7 @@ func (s *Issues) Create(ctx context.Context, n NewIssue) (Issue, error) {
 		if _, err := tx.Exec(ctx, `INSERT INTO rookery.issues (id, space_id, number, title, state, category, priority, estimate, due,
 			cycle, parent, rank, created_by, created_at, updated_at, started_at, completed_at, canceled_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13, $14, $14, $15, $16, $17)`,
-			id, n.Space, number, title, st.ID, st.Category, n.Priority, n.Estimate, due, n.Cycle, n.Parent, rank, n.By, now,
+			id, n.Space, number, title, st.ID, st.Category, n.Priority, n.Estimate, due, n.Cycle, n.Parent, r, n.By, now,
 			started, completed, canceled); err != nil {
 			return err
 		}
@@ -1020,9 +1021,9 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 				return err
 			}
 		}
-		rank := Between(deref(lo), deref(hi))
-		sets, args := []string{"rank = $2", "updated_at = now()"}, []any{id, rank}
-		if err := s.record(ctx, tx, id, old.Space, by, "moved", old.Rank, rank); err != nil {
+		r := rank.Between(deref(lo), deref(hi))
+		sets, args := []string{"rank = $2", "updated_at = now()"}, []any{id, r}
+		if err := s.record(ctx, tx, id, old.Space, by, "moved", old.Rank, r); err != nil {
 			return err
 		}
 		if state != nil && *state != old.State {
