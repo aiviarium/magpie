@@ -12,6 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
+	"sync"
 )
 
 // bundle is the host built by `bun run build` in host/ (make host-bundle);
@@ -24,8 +27,26 @@ var bundle embed.FS
 // $PATH: a server install puts it beside rookery.
 var BunPaths = []string{"/usr/lib/rookery/bun", "/usr/local/lib/rookery/bun"}
 
-// FindBun returns the bun to run the host with.
+// BunVersion is the Bun the host is built and run with, which rookery
+// server install puts in place. An older one cannot import a plugin's code
+// of some size from a data: URL (it fails with NameTooLong), so FindBun
+// refuses it.
+const BunVersion = "1.4.3"
+
+// FindBun returns the bun to run the host with: the first found of
+// $ROOKERY_BUN, BunPaths and $PATH, which has to be BunVersion or newer.
 func FindBun() (string, error) {
+	p, err := findBun()
+	if err != nil {
+		return "", err
+	}
+	if err := checkBun(p); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+func findBun() (string, error) {
 	if p := os.Getenv("ROOKERY_BUN"); p != "" {
 		if st, err := os.Stat(p); err != nil || st.IsDir() {
 			return "", fmt.Errorf("exthost: ROOKERY_BUN is %s, which is no bun", p)
@@ -42,6 +63,45 @@ func FindBun() (string, error) {
 		return "", errors.New("exthost: Bun is not installed; rookery server install puts it at /usr/lib/rookery/bun, or set ROOKERY_BUN")
 	}
 	return p, nil
+}
+
+var bunChecked sync.Map // path → error, as `bun --version` takes a moment
+
+func checkBun(p string) error {
+	if err, ok := bunChecked.Load(p); ok {
+		e, _ := err.(error)
+		return e
+	}
+	var err error
+	out, xerr := exec.Command(p, "--version").Output()
+	v := strings.TrimSpace(string(out))
+	switch {
+	case xerr != nil:
+		err = fmt.Errorf("exthost: %s --version: %v", p, xerr)
+	case olderVersion(v, BunVersion):
+		err = fmt.Errorf("exthost: %s is Bun %s, older than %s; set ROOKERY_BUN to Bun %s (rookery server install puts it at /usr/lib/rookery/bun)",
+			p, v, BunVersion, BunVersion)
+	}
+	bunChecked.Store(p, err)
+	return err
+}
+
+// olderVersion compares dotted versions number by number.
+func olderVersion(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(strings.TrimFunc(pa[i], func(r rune) bool { return r < '0' || r > '9' }))
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }
 
 // BundleHash names the embedded bundle's contents.
