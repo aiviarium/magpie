@@ -113,7 +113,8 @@ func pluginDefinitionLib(b *Builder) {
 			F("offers", List(offer), "The provisioner types a nest offers once the feature is applied."),
 			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."),
 			O("ports", List(port), "The ports on the host's loopback its services listen on, which callers with use on the host may reach through Network.connect."),
-			O("recommended", List(hostType), "The host types it is on by default for, in a new profile: some of hostTypes."))
+			O("recommended", List(hostType), "The host types it is on by default for, in a new profile: some of hostTypes."),
+			O("terminalProfiles", List(String), "Terminal profiles the apply installs in /etc/rookery/tui.d: YAML files in the plugin's folder, each for a program whose screen rookeryd reads as a tree (Terminals.tree)."))
 		b.Struct(578, "Offer", "A provisioner type a feature offers.",
 			F("type", String, "Its name within the plugin, such as vm: the provisioner type is plugin/type."),
 			F("label", String, "Its name for people."),

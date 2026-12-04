@@ -2,9 +2,11 @@ package plugindef
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/aiviarium/sparrow/go/cbor"
@@ -80,7 +82,10 @@ type Feature struct {
 	Script      string
 	Units       []string
 	Guide       string
-	Offers      []Offer
+	// TerminalProfiles are YAML files in the plugin's folder the apply
+	// installs in /etc/rookery/tui.d, for rookeryd's terminal trees.
+	TerminalProfiles []string
+	Offers           []Offer
 	// Ports are the ports on the host's loopback its services listen on,
 	// which Network.connect reaches.
 	Ports []Port
@@ -290,7 +295,13 @@ func FeatureIn(t *sval.Types, v any) (Feature, error) {
 	}
 	f := Feature{ID: sval.String(fm, "id"), Label: sval.String(fm, "label"), Description: sval.String(fm, "description"),
 		Requires: strs(sval.List(fm, "requires")), Packages: strs(sval.List(fm, "packages")), Tasks: sval.String(fm, "tasks"),
-		Script: sval.String(fm, "script"), Units: strs(sval.List(fm, "units")), Guide: sval.String(fm, "guide")}
+		Script: sval.String(fm, "script"), Units: strs(sval.List(fm, "units")), Guide: sval.String(fm, "guide"),
+		TerminalProfiles: strs(sval.List(fm, "terminalProfiles"))}
+	for _, p := range f.TerminalProfiles {
+		if p == "" || filepath.IsAbs(p) || strings.HasPrefix(filepath.Clean(p), "..") || !strings.HasSuffix(p, ".yaml") {
+			return Feature{}, fmt.Errorf("feature %s: the terminal profile %q is a .yaml file in the plugin's folder", f.ID, p)
+		}
+	}
 	if !featureID.MatchString(f.ID) {
 		return Feature{}, fmt.Errorf("the feature id %q is not lowercase letters, digits, - and _", f.ID)
 	}
@@ -389,6 +400,13 @@ func (f Feature) Value(t *sval.Types) (value.Struct, error) {
 		if v != "" {
 			fm[k] = v
 		}
+	}
+	if len(f.TerminalProfiles) > 0 {
+		ps := []any{}
+		for _, p := range f.TerminalProfiles {
+			ps = append(ps, p)
+		}
+		fm["terminalProfiles"] = ps
 	}
 	return t.Struct("FeatureDefinition", fm)
 }

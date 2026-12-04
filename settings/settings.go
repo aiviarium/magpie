@@ -95,6 +95,45 @@ var Rookery = []Declaration{
 		Enum: []string{"monday", "sunday", "saturday"}, Default: "monday"},
 }
 
+// ClientPrefix starts the keys, in namespace rookery, under which clients
+// keep their own values, such as how a person arranged an app: opaque
+// JSON under keys a client picks, such as client.<app>.<key>. Rookery
+// declares none of them and doesn't read the values. They are set at
+// user, space and member scope, resolve as any setting does, and aren't
+// listed with the declared settings.
+const ClientPrefix = "client."
+
+// ClientMaxBytes is the most a client's value may take, as JSON.
+const ClientMaxBytes = 64 << 10
+
+// clientKeyMax is the longest key under ClientPrefix.
+const clientKeyMax = 200
+
+// ClientDeclaration is what a key under ClientPrefix is: JSON at user,
+// space and member scope. The key is client.<name>.<name>..., each name
+// letters, digits, - and _.
+func ClientDeclaration(key string) (Declaration, error) {
+	rest, ok := strings.CutPrefix(key, ClientPrefix)
+	names := strings.Split(rest, ".")
+	if !ok || len(key) > clientKeyMax || len(names) < 2 {
+		return Declaration{}, fmt.Errorf("%w: a client's key is client.<app>.<name>, at most %d characters", api.ErrInvalid, clientKeyMax)
+	}
+	for _, n := range names {
+		if n == "" || strings.TrimFunc(n, func(r rune) bool {
+			return r < 0x80 && (r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+		}) != "" {
+			return Declaration{}, fmt.Errorf("%w: %q: the names of a client's key are letters, digits, - and _", api.ErrInvalid, key)
+		}
+	}
+	return Declaration{Namespace: "rookery", Key: key, Title: key, Type: "json", Scopes: []Scope{ScopeUser, ScopeSpace, ScopeMember},
+		Description: "A client's own value.", client: true}, nil
+}
+
+// clientKey reports whether a key is a client's.
+func clientKey(namespace, key string) bool {
+	return namespace == "rookery" && strings.HasPrefix(key, ClientPrefix)
+}
+
 // NameKey is the setting that names the hub in Sparrow's UI.
 const NameKey = "rookery.name"
 
@@ -114,7 +153,13 @@ type Declaration struct {
 	Unit     string   `json:"unit,omitempty"`
 	Minimum  *float64 `json:"minimum,omitempty"`
 	Maximum  *float64 `json:"maximum,omitempty"`
+	// client: a client's value (ClientDeclaration), at its scopes alone,
+	// with no default and of at most ClientMaxBytes.
+	client bool
 }
+
+// Client reports whether the setting is a client's own (ClientPrefix).
+func (d Declaration) Client() bool { return d.client }
 
 // Secret reports whether the setting's values are secret.
 func (d Declaration) Secret() bool { return d.Type == "secret" }
@@ -122,7 +167,7 @@ func (d Declaration) Secret() bool { return d.Type == "secret" }
 // Allows reports whether a value may be set at a scope. The default may
 // always be changed.
 func (d Declaration) Allows(s Scope) bool {
-	if s == ScopeDefault || s.fromConfig() {
+	if (s == ScopeDefault || s.fromConfig()) && !d.client {
 		return true
 	}
 	if len(d.Scopes) == 0 {
@@ -165,8 +210,12 @@ func (d Declaration) Check(v api.Value) error {
 			return bad("is one of %s", strings.Join(d.Enum, ", "))
 		}
 	case "json":
-		if _, err := dyn.Marshal(v); err != nil {
+		b, err := dyn.Marshal(v)
+		if err != nil {
 			return bad("is a JSON value")
+		}
+		if d.client && len(b) > ClientMaxBytes {
+			return bad("takes %d bytes; a client's value takes at most %d", len(b), ClientMaxBytes)
 		}
 	default:
 		return bad("has a type this server does not know, %q", d.Type)
@@ -298,6 +347,9 @@ func validDecl(d Declaration) error {
 	if d.Namespace == "" || d.Key == "" || d.Title == "" {
 		return fmt.Errorf("%w: a setting has a namespace, a key and a title", api.ErrInvalid)
 	}
+	if clientKey(d.Namespace, d.Key) {
+		return fmt.Errorf("%w: %s is a client's key, which is not declared", api.ErrInvalid, d.Key)
+	}
 	if !slices.Contains(Types, d.Type) {
 		return fmt.Errorf("%w: setting %s has an unknown type %q", api.ErrInvalid, d.Key, d.Type)
 	}
@@ -426,6 +478,9 @@ func mustJSON(v any) []byte {
 
 // Declaration returns one declaration.
 func (s *Settings) Declaration(ctx context.Context, namespace, key string) (Declaration, error) {
+	if clientKey(namespace, key) {
+		return ClientDeclaration(key)
+	}
 	ds, err := s.Declarations(ctx, namespace)
 	if err != nil {
 		return Declaration{}, err

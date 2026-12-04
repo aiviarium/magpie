@@ -3,7 +3,7 @@ package interfaces
 // The interfaces, in the order of the reference.
 var (
 	// Host is the host controller.
-	Host = define("rookery.host", "1.8.0", "host.<id>, published by rookeryd on every managed host",
+	Host = define("rookery.host", "1.9.0", "host.<id>, published by rookeryd on every managed host",
 		"The host controller: status, updates and power, sessions as byte streams, files, units, logs, processes, applying a bundle, the host's mesh configuration, port forwards, endpoint dialing, and Compose projects and volumes on its Docker engine. Methods at use act as the agent account; methods at manage act as root or change the host. Sessions of the agent account are shared; those of other accounts are their opener's. Lasting terminals run programs and coding agents that outlive rookeryd.",
 		hostDef)
 	// Provisioner is an engine adapter that makes things.
@@ -39,7 +39,7 @@ var (
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
-	Plugins = define("rookery.plugins", "1.2.0", "rookery.plugins on node rookery",
+	Plugins = define("rookery.plugins", "1.3.0", "rookery.plugins on node rookery",
 		"Plugin sources pinned by commit, reviewing plugins evaluated in the sandbox, installing and upgrading them as reviewed, the installed plugins with their stored definitions, and the webhooks they declare.",
 		pluginsDef)
 	// Access is grants on resources.
@@ -67,7 +67,7 @@ var (
 		"Values by key with revisions, for a namespace's own state, globally, per space or per person.",
 		storageDef)
 	// Settings is declared settings.
-	Settings = define("rookery.settings", "1.0.0", "rookery.settings on node rookery",
+	Settings = define("rookery.settings", "1.1.0", "rookery.settings on node rookery",
 		"Settings that plugins and Rookery declare, resolving from the person, the space, the installation and the default.",
 		settingsDef)
 	// Secrets is sealed secrets.

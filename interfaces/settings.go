@@ -14,6 +14,11 @@ import . "github.com/aiviarium/rookery/interfaces/idl"
 // fields of the struct its definition names in settings (rookery.plugins
 // PluginDefinition): the field <field> is the key <plugin>.<field>, and
 // its type and rookery.ui.* annotations are its declaration.
+//
+// Clients keep their own values in namespace rookery under keys that
+// start with client., such as client.<app>.<name>: JSON of up to 64 KiB
+// at user, space and member scope, which nothing declares and Rookery
+// doesn't read. List leaves them out.
 func settingsDef(b *Builder) {
 	scope := b.Enum(128, "Scope", "Where a setting's value is set.",
 		E(128, "default", "The declared default, which the namespace's owner or an administrator may change."),
@@ -26,7 +31,7 @@ func settingsDef(b *Builder) {
 		E(135, "fixed", "Fixed by the server's config file, over every other layer. Not set through the API."))
 	key := b.Struct(129, "SettingKey", "A setting.",
 		F("namespace", String, "The plugin, or rookery."),
-		F("key", String, "The setting: <plugin>.<field> for a plugin's."),
+		F("key", String, "The setting: <plugin>.<field> for a plugin's, or client.<app>.<name> for a client's own value in namespace rookery."),
 		O("space", SpaceId, "Resolve it for this space."),
 		O("host", String, "Resolve it for this machine, by the host's id."))
 	layer := b.Struct(134, "SettingLayer", "One layer of the chain a setting resolves through.",
@@ -78,9 +83,9 @@ func settingsDef(b *Builder) {
 		F("namespace", String, "The plugin, or rookery."),
 		F("count", Int, "How many settings it declares."))
 	b.Service(0, "Settings", "Settings.").
-		Method(0, "get", key, setting, "A setting as it resolves for the caller.", idem, errs(notFound)).
+		Method(0, "get", key, setting, "A setting as it resolves for the caller.", idem, errs(notFound, invalid)).
 		Method(1, "list", query, List(setting), "Every setting of a namespace as it resolves for the caller.", idem, errs(notFound)).
 		Method(2, "set", set, Unit, "Sets a value at a layer.", errs(notFound, invalid, denied)).
-		Method(3, "reset", reset, Unit, "Takes a value at a layer away.", idem, errs(notFound, denied)).
+		Method(3, "reset", reset, Unit, "Takes a value at a layer away.", idem, errs(notFound, invalid, denied)).
 		Method(4, "namespaces", Unit, List(ns), "The namespaces that declare settings, Rookery's first.", idem)
 }
