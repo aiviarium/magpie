@@ -89,6 +89,13 @@ func O(name string, t Ref, doc string) Field {
 	return Field{name: name, typ: t, flags: schema.FieldOptional, doc: doc}
 }
 
+// Gone is a field that was optional and is removed: a tombstone (flag
+// 0x4), which keeps its tag and type for good (core 6.7). Its doc says
+// what it was.
+func Gone(name string, t Ref, doc string) Field {
+	return Field{name: name, typ: t, flags: schema.FieldOptional | schema.FieldRemoved, doc: doc}
+}
+
 // V is a union variant.
 func V(name string, t Ref, doc string) Field { return Field{name: name, typ: t, doc: doc} }
 
@@ -151,6 +158,7 @@ type Builder struct {
 	libSigils     map[uint64]bool
 	inLib         bool
 	typeNames     map[string]uint64
+	retired       []schema.Retired
 	errs          []string
 }
 
@@ -322,8 +330,58 @@ func (s *Service) Method(id uint64, name string, in, out Ref, doc string, opts .
 	return s
 }
 
+// The spaces an ID belongs to, for Retire.
+const (
+	SpaceType    = schema.SpaceType
+	SpaceService = schema.SpaceService
+	SpaceMethod  = schema.SpaceMethod
+	SpaceSigil   = schema.SpaceSigil
+)
+
+// Retire records IDs the interface defined once and no longer does, such
+// as a method taken out: they are never used again. An interface document
+// has no place for them (core 6.5), so they live beside it, and the
+// generator counts them when it checks that a change is compatible, as
+// core 6.7 counts a facet's retired IDs.
+func (b *Builder) Retire(space schema.Space, ids ...uint64) {
+	for _, id := range ids {
+		b.retired = append(b.retired, schema.Retired{Space: space, ID: id})
+	}
+}
+
+// Retired are the IDs Retire recorded, sorted.
+func (b *Builder) Retired() []schema.Retired {
+	out := append([]schema.Retired{}, b.retired...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Space != out[j].Space {
+			return out[i].Space < out[j].Space
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
 // Build checks the definitions and returns the interface document.
 func (b *Builder) Build() (*schema.Interface, error) {
+	for _, r := range b.retired {
+		used := false
+		switch r.Space {
+		case schema.SpaceType:
+			_, used = b.types[r.ID]
+		case schema.SpaceSigil:
+			_, used = b.sigils[r.ID]
+		case schema.SpaceService, schema.SpaceMethod:
+			for _, s := range b.services {
+				used = used || r.Space == schema.SpaceService && s.id == r.ID
+				for _, m := range s.methods {
+					used = used || r.Space == schema.SpaceMethod && m.m.ID == r.ID
+				}
+			}
+		}
+		if used {
+			b.failf("retired ID %d of space %d is defined", r.ID, r.Space)
+		}
+	}
 	if len(b.errs) > 0 {
 		return nil, fmt.Errorf("%s: %s", b.name, strings.Join(b.errs, "; "))
 	}

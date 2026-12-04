@@ -31,11 +31,12 @@ type Def struct {
 	// Internal marks an interface between parts of Rookery (defineInternal).
 	Internal bool
 
-	define func(*idl.Builder)
-	once   sync.Once
-	iface  *schema.Interface
-	hash   []byte
-	err    error
+	define  func(*idl.Builder)
+	once    sync.Once
+	iface   *schema.Interface
+	retired []schema.Retired
+	hash    []byte
+	err     error
 }
 
 // ID is the name with its major version, such as rookery.host@1.
@@ -46,6 +47,7 @@ func (d *Def) build() {
 		b := idl.New(d.Name, d.Version)
 		d.define(b)
 		d.iface, d.err = b.Build()
+		d.retired = b.Retired()
 		if d.err == nil {
 			d.hash, d.err = d.iface.Hash()
 		}
@@ -69,6 +71,13 @@ func (d *Def) Hash() []byte {
 		panic(d.err)
 	}
 	return append([]byte{}, d.hash...)
+}
+
+// Retired are the IDs the interface no longer defines (idl.Builder.Retire),
+// which a facet implementing it lists in its retired.
+func (d *Def) Retired() []schema.Retired {
+	d.build()
+	return append([]schema.Retired{}, d.retired...)
 }
 
 // Err reports whether the definitions are valid.
