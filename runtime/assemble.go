@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/hooks"
+	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/plugins"
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
@@ -56,6 +58,7 @@ type Parts struct {
 	Connections *connections.Connections
 	Blobs       *blobs.Blobs
 	Documents   *documents.Documents
+	Issues      *issues.Issues
 }
 
 // OpenParts builds every part. It starts nothing; Leader is their
@@ -116,7 +119,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: settings.Rookery,
+		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Rookery), issues.Setting),
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})
@@ -132,6 +135,11 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 		p.Documents, e = documents.New(documents.Options{Pool: o.Pool, Platform: o.Platform, Log: log.With("part", "documents")})
 		return
 	})
+	step("issues", func() (e error) {
+		p.Issues, e = issues.New(issues.Options{Pool: o.Pool, Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
+			Documents: p.Documents, Signals: o.Signals, Log: log.With("part", "issues")})
+		return
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +150,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
 	d.Data, d.SQL, d.Entities, d.Schedules = p.Data, p.SQL, p.Entities, p.Schedules
 	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
-	d.Documents = p.Documents
+	d.Documents, d.Issues = p.Documents, p.Issues
 	return d
 }
 

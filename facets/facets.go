@@ -41,6 +41,7 @@ import (
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/codes"
+	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/settings"
@@ -69,6 +70,8 @@ type Deps struct {
 	Blobs       *blobs.Blobs
 	// Documents serves rookery.documents.
 	Documents *documents.Documents
+	// Issues serves rookery.issues.
+	Issues *issues.Issues
 	// Identity manages the identity provider's accounts (Directory of
 	// rookery.users) and gives people's records their names; nil when the
 	// provider is one Rookery does not set up.
@@ -96,6 +99,7 @@ var builders = []struct {
 	{"rookery.documents", buildDocuments},
 	{"rookery.entities", buildEntities},
 	{"rookery.events", buildEvents},
+	{"rookery.issues", buildIssues},
 	{"rookery.jobs", buildJobs},
 	{"rookery.notify", buildNotify},
 	{"rookery.schedules", buildSchedules},
@@ -176,6 +180,7 @@ var pluginNeeds = map[string]string{
 	"rookery.spaces":    "data",
 	"rookery.entities":  "data",
 	"rookery.documents": "data",
+	"rookery.issues":    "data",
 	"rookery.storage":   "storage",
 	"rookery.blobs":     "storage",
 	"rookery.jobs":      "jobs",

@@ -62,6 +62,10 @@ var (
 	Documents = define("rookery.documents", "1.0.0", "rookery.documents on node rookery",
 		"Documents people edit together: records, content as Markdown, ProseMirror JSON or text, server-side edits, live Yjs sync as byte streams, and saved versions.",
 		documentsDef)
+	// Issues is the issues of projects and teams.
+	Issues = define("rookery.issues", "1.0.0", "rookery.issues on node rookery",
+		"The issues of spaces with a key, such as projects and teams: numbered by the key, with workflow states from the space's settings, priorities, assignees, labels, estimates, due dates, cycles, sub-issues and relations, a manual order for boards, saved views, comments, activity, descriptions as documents, issue:// entities, notifications and a live watch.",
+		issuesDef)
 	// Storage is stored values by key.
 	Storage = define("rookery.storage", "1.0.0", "rookery.storage on node rookery",
 		"Values by key with revisions, for a namespace's own state, globally, per space or per person.",
@@ -128,7 +132,7 @@ var (
 // also serves on the extension host's pipe session, for plugins' server
 // halves.
 func Platform() []*Def {
-	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Jobs, Notify,
+	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Issues, Jobs, Notify,
 		Schedules, Secrets, Settings, Spaces, Storage, Topics, Users}
 }
 
