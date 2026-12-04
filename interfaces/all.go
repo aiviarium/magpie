@@ -19,7 +19,7 @@ var (
 		"The hosts Rookery keeps, by id: listing, watching, renaming, enrolling with an invite, removing, applying and roll-outs.",
 		hostsDef)
 	// Profiles is hosts' profiles.
-	Profiles = define("rookery.profiles", "1.1.0", "rookery.profiles on node rookery",
+	Profiles = define("rookery.profiles", "1.2.0", "rookery.profiles on node rookery",
 		"Hosts' profiles, with revisions: what an apply makes of a host. And the catalogue of host types, role settings and plugin features a profile can hold.",
 		profilesDef)
 	// Provisioners is the provisioner facets at the hub.
