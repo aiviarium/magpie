@@ -172,10 +172,21 @@ func (f *usersFacet) userOut(u api.User) value.Struct {
 		"lastSeenAt": optTime(u.LastSeenAt), "login": opt(u.Login), "handle": opt(u.Handle), "pronouns": opt(u.Pronouns), "avatar": avatarOut(u.Avatar)})
 }
 
-func (f *usersFacet) usersOut(us []api.User) []any {
+// userOutFor returns a person as c may see them: administrators and the
+// person themselves see everything; other callers see only public fields.
+func (f *usersFacet) userOutFor(c caller, u api.User) value.Struct {
+	if c.admin || u.Principal == c.Principal {
+		return f.userOut(u)
+	}
+	return f.mustStruct("User", map[string]any{"id": value.UUID(u.ID), "principal": u.Principal, "name": u.Name,
+		"disabled": u.Disabled, "groups": []any{}, "createdAt": u.CreatedAt,
+		"handle": opt(u.Handle), "pronouns": opt(u.Pronouns), "avatar": avatarOut(u.Avatar)})
+}
+
+func (f *usersFacet) usersOutFor(c caller, us []api.User) []any {
 	out := make([]any, len(us))
 	for i, u := range us {
-		out[i] = f.userOut(u)
+		out[i] = f.userOutFor(c, u)
 	}
 	return out
 }
@@ -198,17 +209,17 @@ func (f *usersFacet) me(ctx context.Context, _ *session.ServerCall, c caller) (a
 	return f.mustStruct("Me", map[string]any{"user": f.userOut(u), "admin": c.admin, "personalSpace": value.UUID(u.ID)}), nil
 }
 
-func (f *usersFacet) list(ctx context.Context, call *session.ServerCall, _ caller) (any, error) {
+func (f *usersFacet) list(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "UserQuery")
 	if err != nil {
 		return nil, err
 	}
-	page, err := f.d.Platform.Users().List(ctx, api.UserQuery{IncludeDisabled: in["includeDisabled"] == true,
+	page, err := f.d.Platform.Users().List(ctx, api.UserQuery{IncludeDisabled: c.admin && in["includeDisabled"] == true,
 		Limit: int(min(sval.Uint(in, "limit"), 500)), After: cursorIn(in["after"])})
 	if err != nil {
 		return nil, err
 	}
-	return f.mustStruct("UserPage", map[string]any{"users": f.usersOut(page.Users), "next": cursorOut(page.Next)}), nil
+	return f.mustStruct("UserPage", map[string]any{"users": f.usersOutFor(c, page.Users), "next": cursorOut(page.Next)}), nil
 }
 
 func (f *usersFacet) idInput(call *session.ServerCall, what string) ([16]byte, error) {
@@ -230,7 +241,7 @@ func (f *usersFacet) notFound(what string, id [16]byte, err error) error {
 	return err
 }
 
-func (f *usersFacet) get(ctx context.Context, call *session.ServerCall, _ caller) (any, error) {
+func (f *usersFacet) get(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	id, err := f.idInput(call, "person's")
 	if err != nil {
 		return nil, err
@@ -239,7 +250,28 @@ func (f *usersFacet) get(ctx context.Context, call *session.ServerCall, _ caller
 	if err != nil {
 		return nil, f.notFound("person", id, err)
 	}
-	return f.userOut(u), nil
+	return f.userOutFor(c, u), nil
+}
+
+// matchesPublic reports whether every search word appears in a person's
+// public name or handle, so non-admins do not probe email or login.
+func matchesPublic(u api.User, text string) bool {
+	text = strings.TrimPrefix(strings.TrimSpace(strings.ToLower(text)), "@")
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return false
+	}
+	name := u.Name
+	if name == "" {
+		name = strings.TrimPrefix(u.Principal, "user:")
+	}
+	hay := strings.ToLower(u.Handle + " " + name)
+	for _, w := range words {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -255,10 +287,10 @@ func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, c cal
 	if err != nil {
 		return nil, err
 	}
-	// A guest sees only the people of their spaces, so ask for more and
-	// keep those.
+	// Non-admins filter out email-only matches and guests filter to
+	// space members, so ask for more and keep those.
 	ask := limit
-	if c.guest {
+	if !c.admin {
 		ask = 100
 	}
 	us, err := f.d.Platform.Users().Search(ctx, text, ask)
@@ -270,8 +302,11 @@ func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, c cal
 		if len(out) == limit {
 			break
 		}
+		if !c.admin && !matchesPublic(u, text) {
+			continue
+		}
 		if !c.guest || members.has(u) {
-			out = append(out, f.userOut(u))
+			out = append(out, f.userOutFor(c, u))
 		}
 	}
 	for _, g := range members.guests(text) {
@@ -557,7 +592,7 @@ func (f *usersFacet) removeMember(ctx context.Context, call *session.ServerCall,
 	return nil, err
 }
 
-func (f *usersFacet) members(ctx context.Context, call *session.ServerCall, _ caller) (any, error) {
+func (f *usersFacet) members(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	id, err := f.idInput(call, "group")
 	if err != nil {
 		return nil, err
@@ -566,7 +601,7 @@ func (f *usersFacet) members(ctx context.Context, call *session.ServerCall, _ ca
 	if err != nil {
 		return nil, f.notFound("group", id, err)
 	}
-	return f.usersOut(us), nil
+	return f.usersOutFor(c, us), nil
 }
 
 // ---- access
