@@ -27,6 +27,7 @@ import (
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/rookery/platform/sources"
 )
 
 // PartsOptions configure OpenParts.
@@ -61,6 +62,7 @@ type Parts struct {
 	Documents   *documents.Documents
 	Issues      *issues.Issues
 	Messages    *messages.Messages
+	Sources     *sources.Sources
 }
 
 // OpenParts builds every part. It starts nothing; Leader is their
@@ -156,6 +158,11 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 			Signals: o.Signals, Log: log.With("part", "messages")})
 		return
 	})
+	step("sources", func() (e error) {
+		p.Sources, e = sources.New(sources.Options{Pool: o.Pool, Platform: o.Platform, Entities: p.Entities, Signals: o.Signals,
+			Log: log.With("part", "sources")})
+		return
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +173,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
 	d.Data, d.SQL, d.Entities, d.Schedules = p.Data, p.SQL, p.Entities, p.Schedules
 	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
-	d.Documents, d.Issues, d.Messages = p.Documents, p.Issues, p.Messages
+	d.Documents, d.Issues, d.Messages, d.Sources = p.Documents, p.Issues, p.Messages, p.Sources
 	return d
 }
 

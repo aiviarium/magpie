@@ -763,6 +763,26 @@ func access(t *testing.T, f api.Facilities) {
 	if gs, _ := a.Grants(c, "host://h2"); gs.Owner != "user:bob" {
 		t.Fatalf("owner: %+v", gs)
 	}
+	// A plugin is granted like a person, but isn't everyone signed in.
+	for _, bad := range []string{"plugin:", "plugin:Lint", "plugin:rookery"} {
+		_, err = a.Grant(c, api.ResourceGrant{Resource: "host://h1", Principal: bad, Level: api.LevelUse})
+		is(t, err, api.ErrInvalid, bad)
+	}
+	if level("plugin:lint", "host://h1") != api.LevelNone {
+		t.Fatal("a plugin holds the grant of everyone signed in")
+	}
+	_, err = a.Grant(c, api.ResourceGrant{Resource: "space://s", Principal: "plugin:lint", Level: api.LevelUse, CreatedBy: "user:root"})
+	must(t, err)
+	if level("plugin:lint", "host://h1") != api.LevelUse {
+		t.Fatal("a plugin's grant on a space doesn't reach what is in it")
+	}
+	if gs, _ := a.Grants(c, "space://s"); len(gs.Grants) != 2 || gs.Grants[1].Principal != "plugin:lint" {
+		t.Fatalf("the space's grants: %+v", gs)
+	}
+	must(t, a.Revoke(c, "space://s", "plugin:lint"))
+	if level("plugin:lint", "host://h1") != api.LevelNone {
+		t.Fatal("a revoked plugin keeps its level")
+	}
 	must(t, a.Revoke(c, "host://h1", "*"))
 	is(t, a.Revoke(c, "host://h1", "*"), api.ErrNotFound, "revoking twice")
 	// Deleting a group takes its grants away.

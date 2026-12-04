@@ -70,6 +70,15 @@ var (
 	Messages = define("rookery.messages", "1.0.0", "rookery.messages on node rookery",
 		"Conversations people write in: channels of spaces, direct and group conversations, threads, edits, deletes, reactions, mentions that notify, read state and unread counts, attachments as blobs, retention, message:// entities and a live watch.",
 		messagesDef)
+	// Sources is repositories, change requests, statuses, actions and
+	// timelines.
+	Sources = define("rookery.sources", "1.0.0", "rookery.sources on node rookery",
+		"What Rookery keeps about code, whichever provider holds it: repositories registered as a rookery.vcs@1 facet and a locator, change requests, statuses any plugin sets, actions plugins offer and people run, and a timeline of events. Workflows such as merge queues are plugins built on these.",
+		sourcesDef)
+	// Vcs is a version control provider.
+	Vcs = define("rookery.vcs", "1.0.0", "a provider's facet, such as host.<id>.vcs, published by rookeryd for the git checkouts on a host, or by a plugin",
+		"A version control provider: a repository's branches, tags, revisions, diffs, trees and files, and, as the provider's abilities allow, its working copy, staging, commits, pushes, branches, merges, rewriting, stacks, locks and sparse workspaces. Revisions and branches are opaque ids.",
+		vcsDef)
 	// Storage is stored values by key.
 	Storage = define("rookery.storage", "1.0.0", "rookery.storage on node rookery",
 		"Values by key with revisions, for a namespace's own state, globally, per space or per person.",
@@ -137,7 +146,7 @@ var (
 // halves.
 func Platform() []*Def {
 	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Issues, Jobs, Messages, Notify,
-		Schedules, Secrets, Settings, Spaces, Storage, Topics, Users}
+		Schedules, Secrets, Settings, Sources, Spaces, Storage, Topics, Users}
 }
 
 // PipeViews are the interfaces of node rookery's facets whose read-only

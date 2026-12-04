@@ -46,6 +46,7 @@ import (
 	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/rookery/platform/sources"
 )
 
 // Deps is what the facets use.
@@ -75,6 +76,8 @@ type Deps struct {
 	Issues *issues.Issues
 	// Messages serves rookery.messages.
 	Messages *messages.Messages
+	// Sources serves rookery.sources.
+	Sources *sources.Sources
 	// Identity manages the identity provider's accounts (Directory of
 	// rookery.users) and gives people's records their names; nil when the
 	// provider is one Rookery does not set up.
@@ -104,6 +107,7 @@ var builders = []struct {
 	{"rookery.events", buildEvents},
 	{"rookery.issues", buildIssues},
 	{"rookery.messages", buildMessages},
+	{"rookery.sources", buildSources},
 	{"rookery.jobs", buildJobs},
 	{"rookery.notify", buildNotify},
 	{"rookery.schedules", buildSchedules},
@@ -186,6 +190,7 @@ var pluginNeeds = map[string]string{
 	"rookery.documents": "data",
 	"rookery.issues":    "data",
 	"rookery.messages":  "data",
+	"rookery.sources":   "data",
 	"rookery.storage":   "storage",
 	"rookery.blobs":     "storage",
 	"rookery.jobs":      "jobs",
