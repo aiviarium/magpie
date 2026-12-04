@@ -76,8 +76,8 @@ var (
 		"What Rookery keeps about code, whichever provider holds it: repositories registered as a rookery.vcs@1 facet and a locator, change requests, statuses any plugin sets, actions plugins offer and people run, and a timeline of events. Workflows such as merge queues are plugins built on these.",
 		sourcesDef)
 	// Vcs is a version control provider.
-	Vcs = define("rookery.vcs", "1.0.0", "a provider's facet, such as host.<id>.vcs, published by rookeryd for the git checkouts on a host, or by a plugin",
-		"A version control provider: a repository's branches, tags, revisions, diffs, trees and files, and, as the provider's abilities allow, its working copy, staging, commits, pushes, branches, merges, rewriting, stacks, locks and sparse workspaces. Revisions and branches are opaque ids.",
+	Vcs = define("rookery.vcs", "1.1.0", "a provider's facet, such as host.<id>.vcs, published by rookeryd for the git checkouts on a host, or by a plugin",
+		"A version control provider: a repository's branches, tags, revisions, diffs, trees and files, and, as the provider's abilities allow, its working copy, staging, commits, pushes, branches, merges, rewriting, stacks, locks, sparse workspaces and linked working copies. Revisions and branches are opaque ids.",
 		vcsDef)
 	// Storage is stored values by key.
 	Storage = define("rookery.storage", "1.0.0", "rookery.storage on node rookery",

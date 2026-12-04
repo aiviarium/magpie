@@ -26,6 +26,9 @@ type Harness struct {
 	// Write puts a file in the working copy as an editor would; nil data
 	// deletes it.
 	Write func(path string, data []byte)
+	// WriteAt puts a file in another working copy's locator, when the
+	// provider supports linked working copies. Optional.
+	WriteAt func(repo, path string, data []byte)
 }
 
 type contract struct {
@@ -190,6 +193,59 @@ func Contract(t *testing.T, h Harness) {
 		}
 	}
 
+	// Linked working copies.
+	if c.has("worktrees") {
+		curHead := c.branches()[cur]
+		wts := c.worktrees()
+		if len(wts) != 1 || wts[0]["main"] != true || wts[0]["branch"] != cur || wts[0]["head"] != curHead {
+			t.Fatalf("the initial worktrees: %v", wts)
+		}
+		wt1Path := h.Repo + "-wt1"
+		wt1 := c.fields("Worktree", c.must("WorkingCopy.addWorktree", c.ty.MustStruct("NewWorktree", map[string]any{
+			"repo": h.Repo, "path": wt1Path, "branch": "wt-new", "create": true, "from": r1["id"],
+		})))
+		if wt1["path"] != wt1Path || wt1["branch"] != "wt-new" || wt1["head"] != r1["id"] || wt1["main"] != false {
+			t.Fatalf("added worktree: %v", wt1)
+		}
+		if got := c.worktrees(); len(got) != 2 {
+			t.Fatalf("worktrees after add: %v", got)
+		}
+		wtInfo := c.fields("RepoInfo", c.must("Repository.info", c.ty.MustStruct("Repo", map[string]any{"repo": wt1Path})))
+		if wtInfo["current"] != "wt-new" {
+			t.Fatalf("worktree info: %v", wtInfo)
+		}
+		if f := c.fields("FileContent", c.must("Repository.read", c.ty.MustStruct("ReadFile",
+			map[string]any{"repo": wt1Path, "path": "a.txt"}))); string(f["data"].([]byte)) != "one\n" {
+			t.Fatalf("a.txt in worktree: %v", f)
+		}
+		if h.WriteAt != nil {
+			h.WriteAt(wt1Path, "dirty.txt", []byte("dirty\n"))
+			_, err := h.Call("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{"repo": h.Repo, "path": wt1Path, "force": false}))
+			c.wantCode("removing a dirty worktree", err, status.FailedPrecondition)
+			c.must("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{"repo": h.Repo, "path": wt1Path, "force": true}))
+		} else {
+			c.must("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{"repo": h.Repo, "path": wt1Path, "force": false}))
+		}
+		if c.has("branches") {
+			c.must("WorkingCopy.createBranch", c.ty.MustStruct("NewBranch", map[string]any{"repo": h.Repo, "name": "wt-existing", "switch": false}))
+			wt2Path := h.Repo + "-wt2"
+			wt2 := c.fields("Worktree", c.must("WorkingCopy.addWorktree", c.ty.MustStruct("NewWorktree", map[string]any{
+				"repo": h.Repo, "path": wt2Path, "branch": "wt-existing", "create": false,
+			})))
+			if wt2["path"] != wt2Path || wt2["branch"] != "wt-existing" || wt2["head"] != curHead || wt2["main"] != false {
+				t.Fatalf("added worktree on existing branch: %v", wt2)
+			}
+			c.must("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{"repo": h.Repo, "path": wt2Path, "force": false}))
+			c.must("WorkingCopy.deleteBranch", c.ty.MustStruct("BranchRef", map[string]any{"repo": h.Repo, "branch": "wt-new"}))
+			c.must("WorkingCopy.deleteBranch", c.ty.MustStruct("BranchRef", map[string]any{"repo": h.Repo, "branch": "wt-existing"}))
+		}
+		_, err := h.Call("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{"repo": h.Repo, "path": h.Repo, "force": false}))
+		c.wantCode("removing the main worktree", err, status.FailedPrecondition)
+		if got := c.worktrees(); len(got) != 1 {
+			t.Fatalf("worktrees after remove: %v", got)
+		}
+	}
+
 	// What the provider cannot do, it refuses.
 	refuse := map[string]struct {
 		method string
@@ -200,12 +256,23 @@ func Contract(t *testing.T, h Harness) {
 		"stacks":       {"WorkingCopy.stack", c.repo()},
 		"locks":        {"WorkingCopy.locks", c.repo()},
 		"localCommits": {"WorkingCopy.push", c.ty.MustStruct("Push", map[string]any{"repo": h.Repo})},
+		"worktrees":    {"WorkingCopy.worktrees", c.repo()},
 	}
 	for ability, m := range refuse {
 		if !c.has(ability) {
 			_, err := h.Call(m.method, m.in)
 			c.wantCode("without "+ability+", "+m.method, err, status.FailedPrecondition)
 		}
+	}
+	if !c.has("worktrees") {
+		_, err := h.Call("WorkingCopy.addWorktree", c.ty.MustStruct("NewWorktree", map[string]any{
+			"repo": h.Repo, "path": h.Repo + "-wt", "branch": "wt", "create": true,
+		}))
+		c.wantCode("without worktrees, WorkingCopy.addWorktree", err, status.FailedPrecondition)
+		_, err = h.Call("WorkingCopy.removeWorktree", c.ty.MustStruct("RemoveWorktree", map[string]any{
+			"repo": h.Repo, "path": h.Repo + "-wt", "force": false,
+		}))
+		c.wantCode("without worktrees, WorkingCopy.removeWorktree", err, status.FailedPrecondition)
 	}
 }
 
@@ -341,6 +408,15 @@ func (c *contract) branches() map[string]string {
 	for _, x := range c.must("Repository.branches", c.repo()).([]any) {
 		b := c.fields("Branch", x)
 		out[b["name"].(string)] = b["head"].(string)
+	}
+	return out
+}
+
+func (c *contract) worktrees() []map[string]any {
+	c.t.Helper()
+	var out []map[string]any
+	for _, x := range c.must("WorkingCopy.worktrees", c.repo()).([]any) {
+		out = append(out, c.fields("Worktree", x))
 	}
 	return out
 }
