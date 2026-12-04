@@ -12,7 +12,7 @@ func notifyDef(b *Builder) {
 		F("to", Principal, "The person."),
 		F("kind", String, "Its kind, which people can mute, such as notes.mention."),
 		F("title", String, "Its title."),
-		O("body", String, "Its text."),
+		O("body", String, "Its text, plain: a client shows it as it is, so a sender gives no markup."),
 		O("link", Uri, "What it is about."),
 		F("data", ValueMap, "Data for the sender's own client."),
 		F("actions", List(action), "Answers it offers."))
@@ -20,7 +20,7 @@ func notifyDef(b *Builder) {
 		F("id", UUID, "Its id."),
 		F("kind", String, "Its kind."),
 		F("title", String, "Its title."),
-		O("body", String, "Its text."),
+		O("body", String, "Its text, plain: there is no markup to render."),
 		O("link", Uri, "What it is about."),
 		F("data", ValueMap, "The sender's data."),
 		F("actions", List(action), "Answers it offers."),
