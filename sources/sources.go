@@ -332,7 +332,7 @@ func (s *Sources) indexRepo(ctx context.Context, r Repository) {
 	if s.o.Entities == nil {
 		return
 	}
-	rec := entities.Record{URI: r.URI(), Title: r.Name, Subtitle: r.Description, Icon: "git-branch", Space: r.Space,
+	rec := entities.Record{URI: r.URI(), Title: r.Name, Subtitle: r.Description, Icon: "repository", Space: r.Space,
 		SearchText: r.Description}
 	if r.Space == nil {
 		rec.Owner = r.CreatedBy
