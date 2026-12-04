@@ -61,15 +61,12 @@ func TestSourcesImplementsInterface(t *testing.T) {
 
 // mq is a merge queue plugin's server half, serving no one. It is a test's
 // alone, made of statuses, actions and events.
-const (
-	mq  = "plugin:mq"
-	kit = "user:kit" // a person with no grant
-)
+const mq = "plugin:mq"
 
 // sourceEnv serves rookery.sources on a store, and rookery.p.depot.vcs, a fake
 // provider not modelled on git, with the repository depot/game. ada is the
-// administrator; mo holds use on the project; mq, a plugin acting alone,
-// holds use on every repository.
+// administrator; mo holds use on the project. mq, a plugin acting alone,
+// holds nothing until ada grants it.
 type sourceEnv struct {
 	*env
 	st      *store.Store
@@ -250,6 +247,32 @@ func TestSources(t *testing.T) {
 	_, err = e.call(kit, "rookery.sources", "Changes.change", cid)
 	wantCode(t, "kit reading the change request", err, status.NotFound)
 
+	// A plugin acting alone holds only what it was granted.
+	onChange := e.target(rid, "change", map[string]any{"change": cid})
+	queued := so.MustStruct("PostStatus", map[string]any{"target": onChange, "name": "queue", "state": so.Enum("StatusState.pending"),
+		"summary": "Waiting"})
+	_, err = e.call(mq, "rookery.sources", "Repositories.repository", rid)
+	wantCode(t, "an ungranted plugin reading the repository", err, status.NotFound)
+	_, err = e.call(mq, "rookery.sources", "Statuses.postStatus", queued)
+	wantCode(t, "an ungranted plugin posting a status", err, status.NotFound)
+	if list(mq) != 0 {
+		t.Fatal("an ungranted plugin lists the repository")
+	}
+	at := e.ty("rookery.access")
+	grant := func(l string) (any, error) {
+		return e.call(mo, "rookery.access", "Access.grant", at.MustStruct("GrantRequest", map[string]any{
+			"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level." + l)}))
+	}
+	_, err = grant("use")
+	wantCode(t, "mo granting the plugin without manage", err, status.PermissionDenied)
+	if _, err := e.call(ada, "rookery.access", "Access.grant", at.MustStruct("GrantRequest", map[string]any{
+		"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level.use")})); err != nil {
+		t.Fatal(err)
+	}
+	if list(mq) != 1 {
+		t.Fatal("a granted plugin doesn't list the repository")
+	}
+
 	// The merge queue offers an action on open change requests.
 	declare := so.MustStruct("DeclareAction", map[string]any{"id": "enqueue", "label": "Add to merge queue",
 		"appliesTo": []any{so.Enum("TargetKind.change")}, "repositories": []any{}, "categories": []any{so.Enum("ChangeCategory.open")},
@@ -259,7 +282,6 @@ func TestSources(t *testing.T) {
 	_, err = e.call(mo, "rookery.sources", "Actions.declareAction", declare)
 	wantCode(t, "a person declaring an action", err, status.PermissionDenied)
 	e.must(mq, "rookery.sources", "Actions.declareAction", declare)
-	onChange := e.target(rid, "change", map[string]any{"change": cid})
 	acts := e.must(mo, "rookery.sources", "Actions.actions", onChange).([]any)
 	if len(acts) != 1 || e.fields("rookery.sources", "Action", acts[0])["namespace"] != "mq" {
 		t.Fatalf("the actions on the change request: %v", acts)
@@ -299,6 +321,7 @@ func TestSources(t *testing.T) {
 		e.must(mq, "rookery.sources", "Statuses.postStatus", so.MustStruct("PostStatus", map[string]any{"target": onChange, "name": "queue",
 			"state": so.Enum("StatusState." + state), "summary": summary}))
 	}
+	e.must(mq, "rookery.sources", "Statuses.postStatus", queued)
 	status_("neutral", "Position 1 of 1")
 	until("rookery.status")
 	e.must(mq, "rookery.sources", "Timeline.appendEvent", so.MustStruct("AppendEvent", map[string]any{"target": onChange,
@@ -338,7 +361,7 @@ func TestSources(t *testing.T) {
 	for _, x := range sval.List(evs, "events") {
 		got = append(got, e.fields("rookery.sources", "Event", x)["kind"].(string))
 	}
-	want := []string{"rookery.change.opened", "rookery.change.reviewed", "rookery.change.commented", "rookery.action.invoked",
+	want := []string{"rookery.change.opened", "rookery.change.reviewed", "rookery.change.commented", "rookery.action.invoked", "rookery.status",
 		"rookery.status", "queue.entered", "rookery.change.updated", "rookery.status", "rookery.action.resolved"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the change request's timeline:\n got %v\nwant %v", got, want)

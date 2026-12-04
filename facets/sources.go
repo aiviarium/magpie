@@ -72,18 +72,6 @@ func (c caller) sourceNamespace() string {
 
 // ---- access
 
-// sourceLevel is the caller's level on a repository or space. A plugin
-// acting alone holds use on all of them: a person can't grant a plugin, and
-// one that posts statuses or runs a queue has to reach every repository it
-// was installed for.
-func (f *sourcesFacet) sourceLevel(ctx context.Context, c caller, uri string) (api.Level, error) {
-	l, err := f.level(ctx, c, uri)
-	if err != nil || c.Plugin == "" || c.Principal != "" {
-		return l, err
-	}
-	return max(l, api.LevelUse), nil
-}
-
 // repo is a repository the caller holds at least need on, with their
 // level; one they may not view is not found.
 func (f *sourcesFacet) repo(ctx context.Context, c caller, id [16]byte, need api.Level) (sources.Repository, api.Level, error) {
@@ -94,7 +82,7 @@ func (f *sourcesFacet) repo(ctx context.Context, c caller, id [16]byte, need api
 	if err != nil {
 		return r, 0, err
 	}
-	l, err := f.sourceLevel(ctx, c, r.URI())
+	l, err := f.level(ctx, c, r.URI())
 	if err != nil {
 		return r, 0, err
 	}
@@ -272,7 +260,7 @@ func (f *sourcesFacet) register(ctx context.Context, call *session.ServerCall, c
 		Description: sval.String(in, "description"), By: c.by()}
 	if sp, ok := uuidIn(in["space"]); ok {
 		uri := sources.SpaceURI(sp)
-		l, err := f.sourceLevel(ctx, c, uri)
+		l, err := f.level(ctx, c, uri)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +314,7 @@ func (f *sourcesFacet) repositories(ctx context.Context, call *session.ServerCal
 	}
 	out := make([]any, 0, len(list))
 	for _, r := range list {
-		l, err := f.sourceLevel(ctx, c, r.URI())
+		l, err := f.level(ctx, c, r.URI())
 		if err != nil {
 			return nil, err
 		}

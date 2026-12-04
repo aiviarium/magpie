@@ -10,7 +10,7 @@ import . "github.com/aiviarium/rookery/interfaces/idl"
 func accessDef(b *Builder) {
 	grantReq := b.Struct(128, "GrantRequest", "A level to grant.",
 		F("resource", Uri, "The resource, such as host://<hex> or provisioner://<hex>."),
-		F("principal", Principal, "Who gets it: a user, a group, a node, or * for everyone signed in."),
+		F("principal", Principal, "Who gets it: a user, a group, a node, a plugin as plugin:<id>, or * for everyone signed in."),
 		F("level", LevelT, "The level. It replaces a level the principal held there."))
 	revokeReq := b.Struct(129, "RevokeRequest", "A grant to take away.",
 		F("resource", Uri, "The resource."),
