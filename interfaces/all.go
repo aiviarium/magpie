@@ -39,7 +39,7 @@ var (
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
-	Plugins = define("rookery.plugins", "1.3.0", "rookery.plugins on node rookery",
+	Plugins = define("rookery.plugins", "1.4.0", "rookery.plugins on node rookery",
 		"Plugin sources pinned by commit, reviewing plugins evaluated in the sandbox, installing and upgrading them as reviewed, the installed plugins with their stored definitions, and the webhooks they declare.",
 		pluginsDef)
 	// Access is grants on resources.
