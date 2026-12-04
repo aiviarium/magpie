@@ -29,6 +29,9 @@ type Relation struct {
 	Kind  string
 	Issue [16]byte
 	Key   string
+	// Space is the other issue's, which may be one the caller of a
+	// facet does not see.
+	Space [16]byte
 }
 
 // stored turns a relation seen from a into the row that keeps it.
@@ -50,7 +53,7 @@ func stored(a, b [16]byte, kind string) (from, to [16]byte, k string, err error)
 }
 
 func (s *Issues) fillRelations(ctx context.Context, list []Issue, at map[[16]byte]int, idList [][16]byte) error {
-	rows, err := s.q(ctx).Query(ctx, `SELECT r.issue, r.other, r.kind, coalesce(sa.key, ''), a.number, coalesce(sb.key, ''), b.number
+	rows, err := s.q(ctx).Query(ctx, `SELECT r.issue, r.other, r.kind, coalesce(sa.key, ''), a.number, a.space_id, coalesce(sb.key, ''), b.number, b.space_id
 		FROM rookery.issue_relations r
 		JOIN rookery.issues a ON a.id = r.issue JOIN rookery.spaces sa ON sa.id = a.space_id
 		JOIN rookery.issues b ON b.id = r.other JOIN rookery.spaces sb ON sb.id = b.space_id
@@ -60,18 +63,18 @@ func (s *Issues) fillRelations(ctx context.Context, list []Issue, at map[[16]byt
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var from, to [16]byte
+		var from, to, fromSpace, toSpace [16]byte
 		var kind, fromKey, toKey string
 		var fromN, toN int64
-		if err := rows.Scan(&from, &to, &kind, &fromKey, &fromN, &toKey, &toN); err != nil {
+		if err := rows.Scan(&from, &to, &kind, &fromKey, &fromN, &fromSpace, &toKey, &toN, &toSpace); err != nil {
 			return err
 		}
 		if n, ok := at[from]; ok {
-			list[n].Relations = append(list[n].Relations, Relation{Kind: kind, Issue: to, Key: Issue{SpaceKey: toKey, Number: toN}.Key()})
+			list[n].Relations = append(list[n].Relations, Relation{Kind: kind, Issue: to, Key: Issue{SpaceKey: toKey, Number: toN}.Key(), Space: toSpace})
 		}
 		if n, ok := at[to]; ok {
 			back := map[string]string{Blocks: BlockedBy, Duplicates: DuplicatedBy, Related: Related}[kind]
-			list[n].Relations = append(list[n].Relations, Relation{Kind: back, Issue: from, Key: Issue{SpaceKey: fromKey, Number: fromN}.Key()})
+			list[n].Relations = append(list[n].Relations, Relation{Kind: back, Issue: from, Key: Issue{SpaceKey: fromKey, Number: fromN}.Key(), Space: fromSpace})
 		}
 	}
 	return rows.Err()
