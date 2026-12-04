@@ -37,6 +37,9 @@ type Definition struct {
 	SpaceKinds  []SpaceKindDef
 	// MigratesData is whether plugin.ts exports migrateData.
 	MigratesData bool
+	// Interfaces are the interface documents its services implement,
+	// which the hub holds while the plugin is installed and enabled.
+	Interfaces []InterfaceDoc
 
 	Encoded []byte
 }
@@ -92,6 +95,8 @@ type Feature struct {
 	// Facet is the feature's facet document: the struct type Config and
 	// the service Actions.
 	Facet *schema.Facet
+	// Service is the program rookeryd keeps running for it, or nil.
+	Service *Service
 }
 
 // Offer is a provisioner type a feature offers.
@@ -262,6 +267,9 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 		}
 		d.Schedules = append(d.Schedules, sd)
 	}
+	if d.Interfaces, err = interfacesIn(t, sval.List(m, "interfaces")); err != nil {
+		return nil, err
+	}
 	for _, x := range sval.List(m, "spaceKinds") {
 		km, err := t.Fields("SpaceKindDefinition", x)
 		if err != nil {
@@ -354,6 +362,9 @@ func FeatureIn(t *sval.Types, v any) (Feature, error) {
 	if ConfigType(fac) == nil {
 		return Feature{}, fmt.Errorf("feature %s: its facet has no struct Config", f.ID)
 	}
+	if f.Service, err = serviceIn(t, f.ID, fm["service"]); err != nil {
+		return Feature{}, err
+	}
 	return f, nil
 }
 
@@ -400,6 +411,13 @@ func (f Feature) Value(t *sval.Types) (value.Struct, error) {
 		if v != "" {
 			fm[k] = v
 		}
+	}
+	if f.Service != nil {
+		sv, err := f.Service.value(t)
+		if err != nil {
+			return nil, fmt.Errorf("feature %s: %w", f.ID, err)
+		}
+		fm["service"] = sv
 	}
 	if len(f.TerminalProfiles) > 0 {
 		ps := []any{}
@@ -594,6 +612,13 @@ func (d *Definition) Encode() ([]byte, error) {
 			return nil, err
 		}
 		m["types"] = b
+	}
+	if len(d.Interfaces) > 0 {
+		docs := []any{}
+		for _, i := range d.Interfaces {
+			docs = append(docs, t.MustStruct("InterfaceDocument", map[string]any{"file": i.File, "document": i.Document}))
+		}
+		m["interfaces"] = docs
 	}
 	v, err := t.Struct("PluginDefinition", m)
 	if err != nil {

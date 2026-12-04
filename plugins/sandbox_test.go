@@ -1,6 +1,7 @@
 package plugins_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiviarium/rookery/interfaces/idl"
 	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/plugins"
@@ -127,5 +129,50 @@ func TestSandboxChecksPermissions(t *testing.T) {
 	}
 	if _, _, err := s.Read(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "machines:apply") {
 		t.Fatal(err)
+	}
+}
+
+// A plugin.ts names its interface documents' files; Rookery reads them
+// after it, so they are kept and reviewed with the definition.
+func TestSandboxReadsInterfaceDocuments(t *testing.T) {
+	s := sandbox(t)
+	b := idl.New("demo.agents", "1.0.0")
+	b.Service(0, "Agents", "Agents on a host.").Method(0, "list", idl.Unit, idl.List(idl.String), "The agents' names.")
+	i, err := b.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := i.CanonicalBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writePlugin(t, `import { definePlugin, feature } from "@rookery/sdk"
+export default definePlugin({
+  features: [feature("agents", { label: "Agents", service: { command: ["demo-agents", "--stdio"], facets: ["agents"] } })],
+  interfaces: ["interfaces/agents.cbor"],
+})`)
+	if err := os.MkdirAll(filepath.Join(dir, "interfaces"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "interfaces", "agents.cbor"), doc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, d, err := s.Read(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Interfaces) != 1 || !bytes.Equal(d.Interfaces[0].Document, doc) {
+		t.Fatalf("interfaces %+v", d.Interfaces)
+	}
+	if svc := d.Features[0].Service; svc == nil || svc.Account != "agent" || svc.Facets[0] != "agents" {
+		t.Fatalf("service %+v", svc)
+	}
+
+	// A file that is not a document is refused.
+	if err := os.WriteFile(filepath.Join(dir, "interfaces", "agents.cbor"), []byte("not a document"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Read(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "agents.cbor") {
+		t.Fatalf("got %v", err)
 	}
 }

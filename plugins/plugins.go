@@ -750,3 +750,34 @@ func (m *Manager) WebExtension(ctx context.Context) ([]byte, error) {
 	}
 	return m.o.Signer.WebExtension(ctx, ids)
 }
+
+// Interfaces are the interface documents the enabled plugins bring, each
+// once, in the plugins' order. The hub holds them beside Rookery's own,
+// so it accepts the implements claims of the plugins' services.
+func (m *Manager) Interfaces(ctx context.Context) ([][]byte, error) {
+	recs, err := m.o.Store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
+	var out [][]byte
+	seen := map[string]bool{}
+	for _, r := range recs {
+		if !r.Enabled {
+			continue
+		}
+		_, def, err := r.Decode()
+		if err != nil {
+			m.log.Warn("a plugin's record does not decode; its interfaces are left out", "plugin", r.ID, "err", err)
+			continue
+		}
+		for _, d := range def.Interfaces {
+			if seen[string(d.Document)] {
+				continue
+			}
+			seen[string(d.Document)] = true
+			out = append(out, d.Document)
+		}
+	}
+	return out, nil
+}
