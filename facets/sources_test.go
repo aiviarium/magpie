@@ -499,10 +499,28 @@ func TestSpaceSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A host is a provider to register repositories with where the person may use it.
+	providers := func(as string) []map[string]any {
+		var out []map[string]any
+		for _, p := range e.must(as, "rookery.sources", "Repositories.providers", nil).([]any) {
+			out = append(out, e.fields("rookery.sources", "Provider", p))
+		}
+		return out
+	}
+	if got := providers(mo); len(got) != 0 {
+		t.Fatalf("the providers mo may use before any grant: %v", got)
+	}
 	grantHost(api.LevelView)
 	_, err = add(mo, folder)
 	wantCode(t, "a folder on a host mo only views", err, status.PermissionDenied)
+	if got := providers(mo); len(got) != 0 {
+		t.Fatalf("the providers mo may use with view on the host: %v", got)
+	}
 	grantHost(api.LevelUse)
+	if got := providers(mo); len(got) != 1 || got[0]["id"] != "host."+hex.EncodeToString(host.ID[:])+".vcs" || got[0]["label"] != "studio" ||
+		got[0]["locator"] != "Folder" {
+		t.Fatalf("the providers mo may use: %v", got)
+	}
 	f, err := add(mo, folder)
 	if err != nil {
 		t.Fatal(err)

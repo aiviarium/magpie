@@ -72,7 +72,7 @@ var (
 		messagesDef)
 	// Sources is repositories, change requests, statuses, actions and
 	// timelines.
-	Sources = define("rookery.sources", "1.1.0", "rookery.sources on node rookery",
+	Sources = define("rookery.sources", "1.2.0", "rookery.sources on node rookery",
 		"What Rookery keeps about code, whichever provider holds it: repositories registered as a rookery.vcs@1 facet and a locator, change requests, statuses any plugin sets, actions plugins offer and people run, and a timeline of events. Workflows such as merge queues are plugins built on these.",
 		sourcesDef)
 	// Vcs is a version control provider.

@@ -291,12 +291,18 @@ func sourcesDef(b *Builder) {
 		F("id", sourceId, "The source."),
 		O("label", String, "A new label. Empty: none."),
 		O("position", Uint, "A new place in the space's list, from 0."))
+	provider := b.Struct(169, "Provider", "A version control provider a repository can be registered with.",
+		F("id", String, "Its rookery.vcs@1 facet, which RegisterRepository takes as provider."),
+		F("label", String, "What people call it, such as a host's name."),
+		O("help", String, "What it holds, and where."),
+		F("locator", String, "What its locators are, as a label for the field that takes one, such as Folder."))
 	b.Service(0, "Repositories", "Registered repositories.").
 		Method(0, "register", newRepo, repository, "Registers a repository. Needs use on its space.", errs(invalid, exists, notFound, denied)).
 		Method(1, "repository", repoId, repository, "One repository.", idem, errs(notFound)).
 		Method(2, "repositories", repoQuery, List(repository), "The repositories the caller may view, by name.", idem, errs(invalid)).
 		Method(3, "updateRepository", updRepo, repository, "Changes a repository. Needs manage on it.", errs(invalid, notFound, denied)).
-		Method(4, "removeRepository", repoId, Unit, "Forgets a repository, with its change requests, statuses and timeline. The provider keeps the repository. Needs manage on it.", idem, errs(denied))
+		Method(4, "removeRepository", repoId, Unit, "Forgets a repository, with its change requests, statuses and timeline. The provider keeps the repository. Needs manage on it.", idem, errs(denied)).
+		Method(5, "providers", Unit, List(provider), "The providers the caller may register a repository with: each host whose version control the caller may use, by name.", idem)
 	b.Service(1, "Changes", "Change requests.").
 		Method(20, "createChange", newChange, change, "Proposes a change, or updates the one mirrored from the same external place. Needs use.", errs(invalid, notFound, denied)).
 		Method(21, "change", changeId, change, "One change request.", idem, errs(notFound)).

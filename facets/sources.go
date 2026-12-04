@@ -35,6 +35,7 @@ func buildSources(d Deps) (*node.Facet, error) {
 		"Repositories.register":         f.register,
 		"Repositories.repository":       f.repository,
 		"Repositories.repositories":     f.repositories,
+		"Repositories.providers":        f.providers,
 		"Repositories.updateRepository": f.updateRepository,
 		"Repositories.removeRepository": f.removeRepository,
 		"Changes.createChange":          f.createChange,
@@ -297,6 +298,24 @@ func (f *sourcesFacet) repository(ctx context.Context, call *session.ServerCall,
 		return nil, err
 	}
 	return f.repoOut(r, l), nil
+}
+
+// providers are what a repository can be registered with. Each host serves the version control of its files, which a
+// person may use where they may use the host, as the file methods need; the list holds those, by name.
+func (f *sourcesFacet) providers(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	hosts, err := f.d.Sources.Hosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []any{}
+	for _, h := range hosts {
+		if l, err := f.level(ctx, c, hostURI(h.ID)); err != nil || l < api.LevelUse {
+			continue
+		}
+		out = append(out, f.mustStruct("Provider", map[string]any{"id": hostNode(h.ID) + ".vcs", "label": h.Name,
+			"help": "Working copies in the files of " + h.Name + ".", "locator": "Folder"}))
+	}
+	return out, nil
 }
 
 func (f *sourcesFacet) repositories(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
