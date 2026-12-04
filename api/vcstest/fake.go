@@ -465,6 +465,9 @@ func (f *Fake) Facet(name string) (*node.Facet, error) {
 			r.sparse = strings_(sval.List(in, "paths"))
 			return f.info(t, r), nil
 		}),
+		"WorkingCopy.worktrees":      unable("Repo", "worktrees"),
+		"WorkingCopy.addWorktree":    unable("NewWorktree", "worktrees"),
+		"WorkingCopy.removeWorktree": unable("RemoveWorktree", "worktrees"),
 	})
 }
 
