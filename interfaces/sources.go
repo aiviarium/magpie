@@ -320,7 +320,8 @@ func sourcesDef(b *Builder) {
 		Method(62, "actions", target, List(action), "The actions offered on a target, as far as Rookery can tell: a client still checks abilities against the provider.", idem, errs(invalid, notFound)).
 		Method(63, "invoke", invoke, invocation, "Runs an action: records the run for its plugin, which answers with resolve. Needs use on the repository.", errs(invalid, notFound, denied)).
 		Method(64, "invocations", Unit, Stream(invocation), "The runs of the caller's actions waiting for an answer, then each new one, until the caller ends the call.").
-		Method(65, "resolve", resolve, invocation, "Answers a run of one of the caller's actions.", idem, errs(notFound, precondition))
+		Method(65, "resolve", resolve, invocation, "Answers a run of one of the caller's actions.", idem, errs(notFound, precondition)).
+		Method(66, "get", UUID, invocation, "One run of an action, by its id. Needs view on the repository it ran on.", idem, errs(notFound))
 	b.Service(4, "Timeline", "What happened, as Rookery and plugins record it.").
 		Method(80, "appendEvent", newEvent, event, "Adds an event of the caller's namespace. Needs use.", errs(invalid, notFound, denied)).
 		Method(81, "events", eventQuery, eventPage, "A timeline, oldest first.", idem, errs(invalid, notFound)).

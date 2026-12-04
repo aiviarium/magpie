@@ -51,6 +51,7 @@ func buildSources(d Deps) (*node.Facet, error) {
 		"Actions.removeAction":          f.removeAction,
 		"Actions.actions":               f.actions,
 		"Actions.invoke":                f.invoke,
+		"Actions.get":                   f.run,
 		"Actions.invocations":           f.invocations,
 		"Actions.resolve":               f.resolve,
 		"Timeline.appendEvent":          f.appendEvent,
@@ -309,7 +310,11 @@ func (f *sourcesFacet) providers(ctx context.Context, call *session.ServerCall, 
 	}
 	out := []any{}
 	for _, h := range hosts {
-		if l, err := f.level(ctx, c, hostURI(h.ID)); err != nil || l < api.LevelUse {
+		l, err := f.level(ctx, c, hostURI(h.ID))
+		if err != nil {
+			return nil, err
+		}
+		if l < api.LevelUse {
 			continue
 		}
 		out = append(out, f.mustStruct("Provider", map[string]any{"id": hostNode(h.ID) + ".vcs", "label": h.Name,
@@ -708,6 +713,37 @@ func (f *sourcesFacet) invoke(ctx context.Context, call *session.ServerCall, c c
 	v, err := f.d.Sources.Invoke(ctx, sval.String(in, "namespace"), sval.String(in, "action"), t, input, c.by())
 	if err != nil {
 		return nil, err
+	}
+	return f.invocationOut(v), nil
+}
+
+// run is one run of an action. It is found by its id only where the caller may view the repository it ran on:
+// anywhere else it is not found.
+func (f *sourcesFacet) run(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	in, err := call.Input()
+	if err != nil {
+		return nil, err
+	}
+	id, ok := uuidIn(in)
+	if !ok {
+		return nil, invalid("a run's id is a UUID")
+	}
+	v, err := f.d.Sources.Invocation(ctx, id)
+	if errors.Is(err, api.ErrNotFound) {
+		return nil, f.t.NotFound("invocation", ids.Hex(id))
+	}
+	if err != nil {
+		return nil, err
+	}
+	r, err := f.d.Sources.Repository(ctx, v.Target.Repository)
+	if err != nil {
+		return nil, err
+	}
+	// A repository the caller can't view is not named: the run is not found.
+	if l, err := f.level(ctx, c, r.URI()); err != nil {
+		return nil, err
+	} else if l < api.LevelView {
+		return nil, f.t.NotFound("invocation", ids.Hex(id))
 	}
 	return f.invocationOut(v), nil
 }

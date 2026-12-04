@@ -346,6 +346,16 @@ func TestSources(t *testing.T) {
 	_, err = e.call(mq, "rookery.sources", "Actions.resolve", so.MustStruct("Resolve", map[string]any{"invocation": run["id"], "succeeded": false}))
 	wantCode(t, "answering a run twice", err, status.FailedPrecondition)
 
+	// A run is read by its id, by whoever may view its repository.
+	again := e.fields("rookery.sources", "Invocation", e.must(mo, "rookery.sources", "Actions.get", run["id"]))
+	if again["id"] != run["id"] || again["state"] != so.Enum("InvocationState.succeeded") || again["by"] != mo {
+		t.Fatalf("the run by its id: %v", again)
+	}
+	_, err = e.call(mo, "rookery.sources", "Actions.get", value.UUID{1})
+	wantCode(t, "a run that doesn't exist", err, status.NotFound)
+	_, err = e.call(kit, "rookery.sources", "Actions.get", run["id"])
+	wantCode(t, "a person who can't view the repository reading its run", err, status.NotFound)
+
 	sts := e.must(mo, "rookery.sources", "Statuses.statuses", onChange).([]any)
 	if len(sts) != 1 {
 		t.Fatalf("statuses: %v", sts)
