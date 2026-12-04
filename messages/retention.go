@@ -54,7 +54,12 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 	if days <= 0 || math.IsNaN(days) {
 		return 0, nil
 	}
-	return int(min(days, 1e6)), nil
+	// At most a million days, written as a comparison so the bound on the
+	// conversion is plain.
+	if days > 1e6 {
+		days = 1e6
+	}
+	return int(days), nil
 }
 
 // Prune removes the messages that retention no longer keeps, as of now,
