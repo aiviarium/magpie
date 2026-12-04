@@ -108,6 +108,10 @@ func messagesDef(b *Builder) {
 		V("message", message, "A message posted, edited, deleted or reacted to."),
 		V("conversation", conv, "The conversation changed, or how far the caller has read it."),
 		V("removed", msgId, "A message removed for good, by retention."))
+	inboxEvent := b.Union(148, "InboxEvent", "A change in the caller's conversations.",
+		V("snapshot", List(conv), "Every conversation the caller may read when the stream starts."),
+		V("changed", conv, "A conversation that changed, is new, or whose read state moved."),
+		V("removed", convId, "A conversation that was deleted, or that the caller may no longer read."))
 	b.Service(0, "Conversations", "Channels, and direct and group conversations.").
 		Method(0, "createChannel", newChannel, conv, "Makes a channel in a space. Needs use on it.", errs(invalid, exists, notFound, denied)).
 		Method(1, "open", open, conv, "The direct conversation, or the unnamed group, of the caller and these people, made if it is new.", errs(invalid, notFound)).
@@ -126,5 +130,6 @@ func messagesDef(b *Builder) {
 		Method(24, "unreact", react, message, "Takes the caller's reaction away.", idem, errs(notFound)).
 		Method(25, "messages", msgQuery, page, "A conversation's messages, a page at a time.", idem, errs(invalid, notFound)).
 		Method(26, "message", msgId, message, "One message.", idem, errs(notFound)).
-		Method(27, "watch", List(cursor), Stream(event), "Each change in up to 50 conversations, until the caller ends the call or loses access to one of them.", errs(invalid, notFound))
+		Method(27, "watch", List(cursor), Stream(event), "Each change in up to 50 conversations, until the caller ends the call or loses access to one of them.", errs(invalid, notFound)).
+		Method(28, "inbox", Unit, Stream(inboxEvent), "Every conversation the caller may read, then each summary change and removal, until the caller ends the call.")
 }

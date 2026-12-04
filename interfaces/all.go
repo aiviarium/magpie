@@ -67,8 +67,8 @@ var (
 		"The issues of spaces with a key, such as projects and teams: numbered by the key, with workflow states from the space's settings, priorities, assignees, labels, estimates, due dates, cycles, sub-issues and relations, a manual order for boards, saved views, comments, activity, descriptions as documents, issue:// entities, notifications and a live watch.",
 		issuesDef)
 	// Messages is channels and conversations.
-	Messages = define("rookery.messages", "1.0.0", "rookery.messages on node rookery",
-		"Conversations people write in: channels of spaces, direct and group conversations, threads, edits, deletes, reactions, mentions that notify, read state and unread counts, attachments as blobs, retention, message:// entities and a live watch.",
+	Messages = define("rookery.messages", "1.1.0", "rookery.messages on node rookery",
+		"Conversations people write in: channels of spaces, direct and group conversations, threads, edits, deletes, reactions, mentions that notify, read state and unread counts, attachments as blobs, retention, message:// entities, a conversation inbox stream and a live watch.",
 		messagesDef)
 	// Sources is repositories, change requests, statuses, actions and
 	// timelines.

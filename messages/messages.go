@@ -93,6 +93,9 @@ type Options struct {
 	Entities *entities.Entities
 	// Signals wakes watches; nil polls.
 	Signals Signals
+	// Changes wakes inbox streams when access changes; when nil and
+	// Platform implements Changes(), that is used.
+	Changes api.Changes
 	// Poll is how often a watch looks for changes without a signal
 	// (default 2 s; 200 ms without Signals).
 	Poll time.Duration
@@ -103,8 +106,9 @@ type Options struct {
 
 // Messages are the conversations on Postgres.
 type Messages struct {
-	o   Options
-	log *slog.Logger
+	o     Options
+	log   *slog.Logger
+	inbox inboxHub
 }
 
 // New makes the conversations. It starts nothing; Run is their
@@ -160,6 +164,26 @@ func scanConv(row pgx.Row) (Conversation, error) {
 // Get is a conversation.
 func (m *Messages) Get(ctx context.Context, id [16]byte) (Conversation, error) {
 	return scanConv(m.q(ctx).QueryRow(ctx, "SELECT "+convColumns+" FROM rookery.conversations c WHERE c.id = $1", id))
+}
+
+func (m *Messages) getMany(ctx context.Context, idl [][16]byte) (map[[16]byte]Conversation, error) {
+	out := make(map[[16]byte]Conversation, len(idl))
+	if len(idl) == 0 {
+		return out, nil
+	}
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+" FROM rookery.conversations c WHERE c.id = ANY ($1)", idl)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c, err := scanConv(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[c.ID] = c
+	}
+	return out, rows.Err()
 }
 
 // Level is a principal's level on a conversation: on a channel, theirs on

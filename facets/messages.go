@@ -51,6 +51,7 @@ func buildMessages(d Deps) (*node.Facet, error) {
 		"Messages.messages": f.messages,
 		"Messages.message":  f.message,
 		"Messages.watch":    f.watch,
+		"Messages.inbox":    f.inbox,
 	})
 }
 
@@ -644,6 +645,33 @@ func (f *messagesFacet) watch(ctx context.Context, call *session.ServerCall, c c
 			out = f.t.MustUnion("ConversationEvent", "conversation", conv)
 		default:
 			out = f.t.MustUnion("ConversationEvent", "removed", value.UUID(*ev.Removed))
+		}
+		return call.Send(ctx, out)
+	})
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return nil, nil
+	}
+	return nil, err
+}
+
+func (f *messagesFacet) inbox(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	viewable := func(ctx context.Context) ([][16]byte, error) { return f.viewable(ctx, c, nil) }
+	spaceLevel := func(ctx context.Context, space [16]byte) (api.Level, error) {
+		return f.level(ctx, c, messages.SpaceURI(space))
+	}
+	err := f.d.Messages.Inbox(ctx, c.by(), viewable, spaceLevel, func(ev messages.InboxEvent) error {
+		var out value.Union
+		switch {
+		case ev.Snapshot != nil:
+			list := make([]any, len(ev.Snapshot))
+			for n, ic := range ev.Snapshot {
+				list[n] = f.convOut(ic.Conversation, ic.Seen, ic.Level)
+			}
+			out = f.t.MustUnion("InboxEvent", "snapshot", list)
+		case ev.Changed != nil:
+			out = f.t.MustUnion("InboxEvent", "changed", f.convOut(ev.Changed.Conversation, ev.Changed.Seen, ev.Changed.Level))
+		default:
+			out = f.t.MustUnion("InboxEvent", "removed", value.UUID(*ev.Removed))
 		}
 		return call.Send(ctx, out)
 	})

@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -622,5 +624,301 @@ func TestMessagesWatch(t *testing.T) {
 	e.mustPost(ada, id, "After the revoke", nil)
 	if _, err := cc.Recv(ctx); code(err) != status.NotFound {
 		t.Fatalf("the watch after the revoke: %v", err)
+	}
+}
+
+func TestMessagesInbox(t *testing.T) {
+	e := newMessageEnv(t)
+	mt := e.mt
+
+	mkChannel := func(name string) map[string]any {
+		return e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))
+	}
+	general := mkChannel("general")
+	archived := mkChannel("archived")
+	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+		mt.MustStruct("UpdateConversation", map[string]any{"id": archived["id"], "archived": true}))
+
+	firstMsg := e.mustPost(ada, general["id"], "Welcome [Mo]("+e.userURI(mo)+")", nil)
+	dm := e.open(mo, "", kit)
+	secretDM := e.open(ada, "", lu)
+
+	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
+	defer cancel()
+
+	moInbox := e.env.open(mo, "rookery.messages", "Messages.inbox", nil)
+	kitInbox := e.env.open(kit, "rookery.messages", "Messages.inbox", nil)
+
+	recv := func(cc *session.ClientCall) (string, any) {
+		t.Helper()
+		v, err := cc.Recv(ctx)
+		if err != nil {
+			t.Fatalf("inbox recv: %v", err)
+		}
+		return mt.Variant("InboxEvent", v)
+	}
+	byID := func(list []any) map[any]map[string]any {
+		out := make(map[any]map[string]any, len(list))
+		for _, x := range list {
+			c := e.conv(x)
+			out[c["id"]] = c
+		}
+		return out
+	}
+
+	// Initial snapshots: mo sees general, archived (as archived), and dm;
+	// kit sees only dm; neither sees secretDM.
+	kind, v := recv(moInbox)
+	if kind != "snapshot" {
+		t.Fatalf("mo first event = %s, want snapshot", kind)
+	}
+	moSnap := byID(v.([]any))
+	if len(moSnap) != 3 {
+		t.Fatalf("mo snapshot count = %d, want 3: %v", len(moSnap), moSnap)
+	}
+	if moSnap[general["id"]]["unread"] != uint64(1) || moSnap[general["id"]]["mentions"] != uint64(1) {
+		t.Fatalf("mo general in snapshot: %v", moSnap[general["id"]])
+	}
+	if moSnap[archived["id"]]["archived"] != true {
+		t.Fatalf("archived channel in snapshot: %v", moSnap[archived["id"]])
+	}
+	if _, ok := moSnap[secretDM["id"]]; ok {
+		t.Fatal("mo snapshot leaked ada-lu DM")
+	}
+
+	kind, v = recv(kitInbox)
+	if kind != "snapshot" {
+		t.Fatalf("kit first event = %s, want snapshot", kind)
+	}
+	kitSnap := byID(v.([]any))
+	if len(kitSnap) != 1 || kitSnap[dm["id"]] == nil {
+		t.Fatalf("kit snapshot = %v, want only dm", kitSnap)
+	}
+
+	// Someone else posts in a DM: both members get the updated summary.
+	e.mustPost(kit, dm["id"], "Hi Mo", nil)
+	if k, ev := recv(moInbox); k != "changed" {
+		t.Fatalf("mo after dm post = %s", k)
+	} else if c := e.conv(ev); c["id"] != dm["id"] || c["lastSeq"] != uint64(1) || c["lastMessageAt"] == nil || c["unread"] != uint64(1) {
+		t.Fatalf("mo dm summary: %v", c)
+	}
+	if k, ev := recv(kitInbox); k != "changed" {
+		t.Fatalf("kit after dm post = %s", k)
+	} else if c := e.conv(ev); c["id"] != dm["id"] || c["lastSeq"] != uint64(1) || c["unread"] != uint64(0) {
+		t.Fatalf("kit dm summary: %v", c)
+	}
+
+	// Non-member never sees posts in conversations they can't view, even if mentioned.
+	e.mustPost(ada, secretDM["id"], "Private", nil)
+	e.mustPost(ada, general["id"], "Ping [Mo]("+e.userURI(mo)+") and [Kit]("+e.userURI(kit)+")", nil)
+	if k, ev := recv(moInbox); k != "changed" {
+		t.Fatalf("mo after channel mention = %s", k)
+	} else if c := e.conv(ev); c["id"] != general["id"] || c["lastSeq"] != uint64(2) || c["unread"] != uint64(2) || c["mentions"] != uint64(2) {
+		t.Fatalf("mo channel after mention: %v", c)
+	}
+
+	// Thread mention increases mentions without increasing unread.
+	e.mustPost(ada, general["id"], "Thread ping [Mo]("+e.userURI(mo)+")", map[string]any{"thread": firstMsg["id"]})
+	if k, ev := recv(moInbox); k != "changed" {
+		t.Fatalf("mo after thread mention = %s", k)
+	} else if c := e.conv(ev); c["id"] != general["id"] || c["lastSeq"] != uint64(3) || c["unread"] != uint64(2) || c["mentions"] != uint64(3) {
+		t.Fatalf("mo channel after thread mention: %v", c)
+	}
+
+	// Post in dm next: kit's very next event must be dm, proving kit never
+	// received secretDM or general before it.
+	e.mustPost(mo, dm["id"], "Got it", nil)
+	if k, ev := recv(moInbox); k != "changed" || e.conv(ev)["id"] != dm["id"] {
+		t.Fatalf("mo after reply in dm: %s %v", k, ev)
+	}
+	if k, ev := recv(kitInbox); k != "changed" {
+		t.Fatalf("kit after mo reply = %s", k)
+	} else if c := e.conv(ev); c["id"] != dm["id"] || c["lastSeq"] != uint64(2) || c["unread"] != uint64(1) {
+		t.Fatalf("kit next event was %v, want dm unread=1", c)
+	}
+
+	// markRead drops unread and mentions for the caller only.
+	e.must(ada, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
+	e.must(mo, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
+	if k, ev := recv(moInbox); k != "changed" {
+		t.Fatalf("mo after markRead = %s", k)
+	} else if c := e.conv(ev); c["id"] != general["id"] || c["readSeq"] != uint64(3) || c["unread"] != uint64(0) || c["mentions"] != uint64(0) {
+		t.Fatalf("mo channel after markRead: %v", c)
+	}
+
+	// Archiving shows up as archived=true.
+	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+		mt.MustStruct("UpdateConversation", map[string]any{"id": general["id"], "archived": true}))
+	if k, ev := recv(moInbox); k != "changed" {
+		t.Fatalf("mo after archive = %s", k)
+	} else if c := e.conv(ev); c["id"] != general["id"] || c["archived"] != true {
+		t.Fatalf("mo channel after archive: %v", c)
+	}
+
+	// Losing access to a space sends removed for its channels and stops further events.
+	if err := e.st.Access().Revoke(e.ctx, messages.SpaceURI(e.project), mo); err != nil {
+		t.Fatal(err)
+	}
+	removed := map[any]bool{}
+	for range 2 {
+		k, ev := recv(moInbox)
+		if k != "removed" {
+			t.Fatalf("mo after revoke = %s %v, want removed", k, ev)
+		}
+		removed[ev] = true
+	}
+	if !removed[general["id"]] || !removed[archived["id"]] {
+		t.Fatalf("mo removed = %v, want general and archived", removed)
+	}
+
+	// Posts in the revoked space never reach mo; confirm by observing the next group event.
+	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+		mt.MustStruct("UpdateConversation", map[string]any{"id": general["id"], "archived": false}))
+	e.mustPost(ada, general["id"], "Secret after revoke", nil)
+
+	grp := e.open(mo, "Team", kit)
+	if k, ev := recv(moInbox); k != "changed" || e.conv(ev)["id"] != grp["id"] {
+		t.Fatalf("mo after opening group = %s %v, want group", k, ev)
+	}
+	if k, ev := recv(kitInbox); k != "changed" || e.conv(ev)["id"] != grp["id"] {
+		t.Fatalf("kit after opening group = %s %v, want group", k, ev)
+	}
+
+	// Removing a member from a group sends removed to them.
+	e.must(mo, "rookery.messages", "Conversations.removeMembers",
+		mt.MustStruct("Members", map[string]any{"conversation": grp["id"], "members": []any{kit}}))
+	if k, ev := recv(moInbox); k != "changed" || len(e.conv(ev)["members"].([]any)) != 1 {
+		t.Fatalf("mo after removing kit = %s %v", k, ev)
+	}
+	if k, ev := recv(kitInbox); k != "removed" || ev != grp["id"] {
+		t.Fatalf("kit after removal = %s %v, want removed group", k, ev)
+	}
+
+	// Deleting a conversation sends removed to remaining members.
+	e.must(mo, "rookery.messages", "Conversations.deleteConversation", grp["id"])
+	if k, ev := recv(moInbox); k != "removed" || ev != grp["id"] {
+		t.Fatalf("mo after delete = %s %v, want removed group", k, ev)
+	}
+
+	// Granting access to a space sends changed for its channels.
+	if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{
+		Resource: messages.SpaceURI(e.project), Principal: kit, Level: api.LevelView, CreatedBy: ada,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seenGranted := map[any]bool{}
+	for range 2 {
+		k, ev := recv(kitInbox)
+		if k != "changed" {
+			t.Fatalf("kit after grant = %s %v, want changed", k, ev)
+		}
+		seenGranted[e.conv(ev)["id"]] = true
+	}
+	if !seenGranted[general["id"]] || !seenGranted[archived["id"]] {
+		t.Fatalf("kit granted channels = %v, want general and archived", seenGranted)
+	}
+}
+
+func TestMessagesInboxFanout(t *testing.T) {
+	e := newMessageEnv(t)
+	mt := e.mt
+
+	// Create many conversations and three subscribers; a post in one DM
+	// must only fan out one event per affected member, never O(conversations^2).
+	for i := range 25 {
+		e.must(ada, "rookery.messages", "Conversations.createChannel",
+			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": "chan-" + string(rune('a'+i))}))
+	}
+	dm := e.open(mo, "", kit)
+	_ = e.open(ada, "", lu)
+
+	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	var spaceCalls atomic.Int64
+	var moEvents, kitEvents, luEvents []messages.InboxEvent
+	moReady, kitReady, luReady := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	moChanged, kitChanged := make(chan messages.InboxEvent, 4), make(chan messages.InboxEvent, 4)
+
+	runInbox := func(who string, ready chan struct{}, out *[]messages.InboxEvent, changed chan messages.InboxEvent) {
+		viewable := func(ctx context.Context) ([][16]byte, error) {
+			spaceCalls.Add(1)
+			all, err := e.ms.ChannelSpaces(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var okSpaces [][16]byte
+			for _, sp := range all {
+				l, err := e.st.Access().Level(ctx, who, messages.SpaceURI(sp))
+				if err != nil {
+					return nil, err
+				}
+				if l >= api.LevelView {
+					okSpaces = append(okSpaces, sp)
+				}
+			}
+			return okSpaces, nil
+		}
+		spaceLevel := func(ctx context.Context, sp [16]byte) (api.Level, error) {
+			spaceCalls.Add(1)
+			return e.st.Access().Level(ctx, who, messages.SpaceURI(sp))
+		}
+		first := true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = e.ms.Inbox(ctx, who, viewable, spaceLevel, func(ev messages.InboxEvent) error {
+				*out = append(*out, ev)
+				if first && ev.Snapshot != nil {
+					first = false
+					close(ready)
+					return nil
+				}
+				if changed != nil {
+					changed <- ev
+				}
+				return nil
+			})
+		}()
+	}
+
+	runInbox(mo, moReady, &moEvents, moChanged)
+	runInbox(kit, kitReady, &kitEvents, kitChanged)
+	runInbox(lu, luReady, &luEvents, nil)
+	<-moReady
+	<-kitReady
+	<-luReady
+
+	beforePost := spaceCalls.Load()
+	e.mustPost(mo, dm["id"], "Hello Kit", nil)
+
+	select {
+	case ev := <-moChanged:
+		if ev.Changed == nil || ev.Changed.Seen.Unread != 0 || ev.Changed.LastSeq != 1 {
+			t.Fatalf("mo event: %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("mo did not receive dm event")
+	}
+	select {
+	case ev := <-kitChanged:
+		if ev.Changed == nil || ev.Changed.Seen.Unread != 1 || ev.Changed.LastSeq != 1 {
+			t.Fatalf("kit event: %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("kit did not receive dm event")
+	}
+
+	// One snapshot + one changed for mo and kit; only snapshot for lu, and
+	// zero extra space access calls on a DM post.
+	cancel()
+	wg.Wait()
+	if got := spaceCalls.Load() - beforePost; got != 0 {
+		t.Fatalf("space access calls during dm post = %d, want 0", got)
+	}
+	if len(moEvents) != 2 || len(kitEvents) != 2 || len(luEvents) != 1 {
+		t.Fatalf("event counts mo=%d kit=%d lu=%d, want 2, 2, 1", len(moEvents), len(kitEvents), len(luEvents))
 	}
 }
