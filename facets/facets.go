@@ -74,7 +74,7 @@ type Deps struct {
 	// Messages serves magpie.messages.
 	Messages *messages.Messages
 	// Sources serves magpie.sources.
-	Sources *sources.Sources
+	Sources sources.Storage
 	// Accounts serves magpie.accounts: Magpie's own sign-in, while it is
 	// on.
 	Accounts *signin.Issuer

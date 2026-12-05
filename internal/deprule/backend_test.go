@@ -11,12 +11,9 @@ const module = "github.com/aiviarium/magpie/"
 
 // waiting are the packages that reach Postgres themselves still, and why.
 var waiting = map[string]string{
-	"documents":  "mono#95 moves the apps onto the primitives",
-	"issues":     "mono#95 moves the apps onto the primitives",
-	"messages":   "mono#95 moves the apps onto the primitives",
-	"sources":    "mono#92's second step",
-	"parts":      "mono#92's second step: it hands the pool to the parts above",
-	"cmd/devhub": "mono#92's second step",
+	"documents": "mono#95 moves the apps onto the primitives",
+	"issues":    "mono#95 moves the apps onto the primitives",
+	"messages":  "mono#95 moves the apps onto the primitives",
 }
 
 // database reports whether p is a package of Postgres's.

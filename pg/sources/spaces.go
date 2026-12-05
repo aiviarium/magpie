@@ -4,102 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
-	"time"
+
+	"github.com/aiviarium/magpie/sources"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/entities"
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
-// What a space's source is.
-const (
-	KindRepository = "repository"
-	KindFolder     = "folder"
-	KindDocument   = "document"
-)
-
-// Limits of a space's sources.
-const (
-	MaxSources = 200
-	MaxPath    = 4096
-)
-
-// Source is something a space works from: a repository, a folder at a
-// facet that serves files, or a document, which is any entity. Magpie
-// never resolves a folder's facet: a client calls it.
-type Source struct {
-	ID    [16]byte
-	Space [16]byte
-	Kind  string
-	// Label is what a member named it for the space, or "".
-	Label      string
-	Repository *[16]byte
-	Facet      string
-	Path       string
-	URI        string
-	Position   int
-	CreatedAt  time.Time
-	CreatedBy  string
-}
-
-// NewSource is a source to add. The caller has checked the actor may use
-// the space and reach the source.
-type NewSource struct {
-	Space      [16]byte
-	Kind       string
-	Label      string
-	Repository *[16]byte
-	Facet      string
-	Path       string
-	URI        string
-	By         string
-}
-
-func (n NewSource) check() (NewSource, error) {
-	label, err := line("label", n.Label, MaxName, false)
-	if err != nil {
-		return n, err
-	}
-	n.Label = label
-	switch n.Kind {
-	case KindRepository:
-		if n.Repository == nil || n.Facet != "" || n.Path != "" || n.URI != "" {
-			return n, fmt.Errorf("a repository source names a repository, and only that: %w", api.ErrInvalid)
-		}
-	case KindFolder:
-		if n.Facet == "" || n.Repository != nil || n.URI != "" {
-			return n, fmt.Errorf("a folder source names a facet and a path, and only those: %w", api.ErrInvalid)
-		}
-		if !facetName.MatchString(n.Facet) || len(n.Facet) > 200 {
-			return n, fmt.Errorf("a folder's facet %q is not a facet's name: %w", n.Facet, api.ErrInvalid)
-		}
-		if !strings.HasPrefix(n.Path, "/") || path.Clean(n.Path) != n.Path || strings.ContainsRune(n.Path, 0) || len(n.Path) > MaxPath {
-			return n, fmt.Errorf("a folder's path is absolute and clean, such as /srv/assets: %w", api.ErrInvalid)
-		}
-	case KindDocument:
-		if n.Repository != nil || n.Facet != "" || n.Path != "" {
-			return n, fmt.Errorf("a document source names an entity's URI, and only that: %w", api.ErrInvalid)
-		}
-		if _, _, err := entities.ParseURI(n.URI); err != nil {
-			return n, err
-		}
-	default:
-		return n, fmt.Errorf("a source is a repository, a folder or a document, not %q: %w", n.Kind, api.ErrInvalid)
-	}
-	return n, nil
-}
-
 const sourceColumns = "id, space_id, kind, coalesce(label, ''), repository_id, coalesce(facet, ''), coalesce(path, ''), coalesce(uri, ''), position, created_at, created_by"
 
-func scanSource(row pgx.Row) (Source, error) {
-	var x Source
+func scanSource(row pgx.Row) (sources.Source, error) {
+	var x sources.Source
 	err := row.Scan(&x.ID, &x.Space, &x.Kind, &x.Label, &x.Repository, &x.Facet, &x.Path, &x.URI, &x.Position, &x.CreatedAt, &x.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return x, fmt.Errorf("no such source: %w", api.ErrNotFound)
@@ -108,10 +28,10 @@ func scanSource(row pgx.Row) (Source, error) {
 }
 
 // AddSource adds a source at the end of its space's list.
-func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
-	n, err := n.check()
+func (s *Sources) AddSource(ctx context.Context, n sources.NewSource) (sources.Source, error) {
+	n, err := n.Check()
 	if err != nil {
-		return Source{}, err
+		return sources.Source{}, err
 	}
 	id := ids.New()
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -129,8 +49,8 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 			n.Space).Scan(&count, &next); err != nil {
 			return err
 		}
-		if count >= MaxSources {
-			return fmt.Errorf("a space holds at most %d sources: %w", MaxSources, api.ErrInvalid)
+		if count >= sources.MaxSources {
+			return fmt.Errorf("a space holds at most %d sources: %w", sources.MaxSources, api.ErrInvalid)
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO magpie.space_sources (id, space_id, kind, label, repository_id, facet, path, uri, position, created_by)
 			VALUES ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), nullif($7, ''), nullif($8, ''), $9, $10)`,
@@ -145,33 +65,33 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 		return err
 	})
 	if err != nil {
-		return Source{}, err
+		return sources.Source{}, err
 	}
 	return s.SpaceSource(ctx, id)
 }
 
 // SpaceSource is one source.
-func (s *Sources) SpaceSource(ctx context.Context, id [16]byte) (Source, error) {
+func (s *Sources) SpaceSource(ctx context.Context, id [16]byte) (sources.Source, error) {
 	return scanSource(s.q(ctx).QueryRow(ctx, "SELECT "+sourceColumns+" FROM magpie.space_sources WHERE id = $1", id))
 }
 
 // SpaceSources are a space's sources, in its order.
-func (s *Sources) SpaceSources(ctx context.Context, space [16]byte) ([]Source, error) {
+func (s *Sources) SpaceSources(ctx context.Context, space [16]byte) ([]sources.Source, error) {
 	rows, err := s.q(ctx).Query(ctx, "SELECT "+sourceColumns+` FROM magpie.space_sources WHERE space_id = $1
 		ORDER BY position, created_at, id`, space)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Source, error) { return scanSource(r) })
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (sources.Source, error) { return scanSource(r) })
 }
 
 // UpdateSource relabels a source, "" taking its label away, or moves it
 // to a place in its space's list, from 0; nil leaves either.
-func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, position *int) (Source, error) {
+func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, position *int) (sources.Source, error) {
 	if label != nil {
-		l, err := line("label", *label, MaxName, false)
+		l, err := sources.Line("label", *label, sources.MaxName, false)
 		if err != nil {
-			return Source{}, err
+			return sources.Source{}, err
 		}
 		label = &l
 	}
@@ -208,7 +128,7 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 		return nil
 	})
 	if err != nil {
-		return Source{}, err
+		return sources.Source{}, err
 	}
 	return s.SpaceSource(ctx, id)
 }

@@ -273,7 +273,7 @@ func (f *sourcesFacet) register(ctx context.Context, call *session.ServerCall, c
 	n := sources.NewRepository{Name: sval.String(in, "name"), Provider: sval.String(in, "provider"), Locator: sval.String(in, "locator"),
 		Description: sval.String(in, "description"), By: c.by()}
 	if sp, ok := uuidIn(in["space"]); ok {
-		uri := sources.SpaceURI(sp)
+		uri := SpaceURI(sp)
 		l, err := f.level(ctx, c, uri)
 		if err != nil {
 			return nil, err

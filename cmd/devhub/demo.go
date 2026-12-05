@@ -42,7 +42,7 @@ var demoCheck = sources.Action{
 
 // startDemo declares the demo's action and answers the runs of it until ctx
 // ends. Without sources it does nothing.
-func startDemo(ctx context.Context, src *sources.Sources, log *slog.Logger) error {
+func startDemo(ctx context.Context, src sources.Storage, log *slog.Logger) error {
 	if src == nil {
 		return nil
 	}

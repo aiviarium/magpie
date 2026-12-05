@@ -10,6 +10,8 @@
 package pgtest
 
 import (
+	"net/url"
+
 	"github.com/aiviarium/magpie/pg/migrations"
 
 	"context"
@@ -141,4 +143,30 @@ func ensureTemplate(base string) (string, error) {
 	}
 	_, _ = conn.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s WITH IS_TEMPLATE true", name))
 	return name, nil
+}
+
+// Fresh creates a database on server, for a dev host rather than a test,
+// and returns its URL and the function that drops it.
+func Fresh(ctx context.Context, server string) (string, func(), error) {
+	u, err := url.Parse(server)
+	if err != nil {
+		return "", nil, fmt.Errorf("the Postgres address: %w", err)
+	}
+	conn, err := pgx.Connect(ctx, server)
+	if err != nil {
+		return "", nil, fmt.Errorf("cannot reach Postgres at %s (is make pg-up running?): %w", u.Redacted(), err)
+	}
+	name := "magpie_devhub_" + randHex(6)
+	if _, err := conn.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		conn.Close(ctx)
+		return "", nil, err
+	}
+	db := *u
+	db.Path = "/" + name
+	return db.String(), func() {
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(c, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+		conn.Close(c)
+	}, nil
 }
