@@ -8,10 +8,11 @@ import (
 	"github.com/aiviarium/magpie/parts"
 	"github.com/aiviarium/magpie/pg/apps"
 	"github.com/aiviarium/magpie/pg/blobs"
+	"github.com/aiviarium/magpie/pg/entities"
 	"github.com/aiviarium/magpie/pg/settings"
 )
 
 // Storages are the parts' storage in pool.
 func Storages(pool *pgxpool.Pool) parts.Storages {
-	return parts.Storages{Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool}}
+	return parts.Storages{Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool}}
 }

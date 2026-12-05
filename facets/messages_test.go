@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	pgblobs "github.com/aiviarium/magpie/pg/blobs"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"io"
 	"slices"
@@ -108,7 +109,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ents, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
+	ents, err := entities.New(entities.Options{Storage: pgentities.Storage{Pool: st.Pool()}, Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}

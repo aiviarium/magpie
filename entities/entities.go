@@ -22,11 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Limits.
@@ -46,9 +42,59 @@ const (
 // as a document's; ok false falls back to the entity's own text.
 type TextFunc func(ctx context.Context, uri string) (text string, ok bool, err error)
 
+// Find is a scan of the index in its order: by score when Words are given
+// (each a prefix), then newest first, then by URI.
+type Find struct {
+	Words   []string
+	Schemes []string
+	Spaces  [][16]byte
+	Offset  int
+	Limit   int
+	// NoScore orders by recency alone, as when counting.
+	NoScore bool
+}
+
+// Found is an entity a Find matched, with its score and the start of its
+// text.
+type Found struct {
+	Entity
+	Score   float64
+	Snippet string
+}
+
+// Ref is a reference as it is kept.
+type Ref struct{ From, Field, To string }
+
+// Storage keeps the index: entities, their references and aliases.
+type Storage interface {
+	// Put registers x, or replaces it, with its text and references, and
+	// answers when it was updated. When namespace is not "" and x is
+	// another namespace's, it changes nothing and answers api.ErrDenied.
+	Put(ctx context.Context, namespace string, x Entity, text string, refs []string) (time.Time, error)
+	// Namespace answers whose an entity is; ok false when there is none.
+	Namespace(ctx context.Context, uri string) (ns string, ok bool, err error)
+	// Delete removes an entity and the references it makes.
+	Delete(ctx context.Context, uri string) error
+	// SetRefs replaces the references of src in field.
+	SetRefs(ctx context.Context, src, field string, targets []string) error
+	// PutAlias makes uri resolve to target, replacing what it resolved to.
+	PutAlias(ctx context.Context, uri, target, namespace string) error
+	// Aliases answers the targets of those of uris that are aliases.
+	Aliases(ctx context.Context, uris []string) (map[string]string, error)
+	// Load answers the entities of uris that exist, by URI.
+	Load(ctx context.Context, uris []string) (map[string]Entity, error)
+	// Find answers a page of the entities that match, in order.
+	Find(ctx context.Context, f Find) ([]Found, error)
+	// Text answers an entity's own text.
+	Text(ctx context.Context, uri string) (string, error)
+	// Refs answers what an entity refers to, or with to what refers to it
+	// or to an alias of it, oldest first.
+	Refs(ctx context.Context, uri string, to bool) ([]Ref, error)
+}
+
 // Options configure New.
 type Options struct {
-	Pool     *pgxpool.Pool
+	Storage  Storage
 	Platform api.Facilities
 	// Text, if set, is asked first for an entity's text.
 	Text TextFunc
@@ -65,8 +111,8 @@ type Entities struct {
 
 // New makes the index.
 func New(o Options) (*Entities, error) {
-	if o.Pool == nil || o.Platform == nil {
-		return nil, errors.New("entities: a pool and the platform are required")
+	if o.Storage == nil || o.Platform == nil {
+		return nil, errors.New("entities: the storage and the platform are required")
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -191,39 +237,9 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 	if ns == "" {
 		ns = "magpie"
 	}
-	tx, err := dbtx.On(ctx, e.o.Pool).Begin(ctx)
-	if err != nil {
-		return Entity{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var have string
-	err = tx.QueryRow(ctx, "SELECT namespace FROM magpie.entities WHERE uri = $1 FOR UPDATE", r.URI).Scan(&have)
-	if err == nil && namespace != "" && have != ns {
-		return Entity{}, fmt.Errorf("%w: %s is %s's entity", api.ErrDenied, r.URI, have)
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Entity{}, err
-	}
-	var space any
-	if r.Space != nil {
-		space = *r.Space
-	}
-	var updated time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO magpie.entities (scheme, id, namespace, title, subtitle, icon, space_id, parent, private, owner, search_text, search, updated_at)
-		VALUES ($1, $2, $3, $4, nullif($5, ''), nullif($6, ''), $7, nullif($8, ''), $9, nullif($10, ''), $11,
-		  setweight(to_tsvector('simple', $4), 'A') || setweight(to_tsvector('simple', $5), 'B') || setweight(to_tsvector('simple', $11), 'C'), now())
-		ON CONFLICT (scheme, id) DO UPDATE SET namespace = EXCLUDED.namespace, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
-		  icon = EXCLUDED.icon, space_id = EXCLUDED.space_id, parent = EXCLUDED.parent, private = EXCLUDED.private, owner = EXCLUDED.owner,
-		  search_text = EXCLUDED.search_text, search = EXCLUDED.search, updated_at = now()
-		RETURNING updated_at`,
-		scheme, id, ns, r.Title, r.Subtitle, r.Icon, space, r.Parent, r.Private, r.Owner, text).Scan(&updated)
-	if err != nil {
-		return Entity{}, err
-	}
-	if err := setRefs(ctx, tx, r.URI, "", r.Refs); err != nil {
-		return Entity{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+	x := Entity{URI: r.URI, Scheme: scheme, ID: id, Namespace: ns, Title: r.Title, Subtitle: r.Subtitle, Icon: r.Icon,
+		Space: r.Space, Parent: r.Parent, Private: r.Private, Owner: r.Owner}
+	if x.UpdatedAt, err = e.o.Storage.Put(ctx, namespace, x, text, r.Refs); err != nil {
 		return Entity{}, err
 	}
 	// Access: the owner, and the place grants are inherited from.
@@ -241,28 +257,14 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 	if err := acc.SetParent(ctx, r.URI, parent); err != nil {
 		return Entity{}, fmt.Errorf("entities: the parent of %s: %w", r.URI, err)
 	}
-	return Entity{URI: r.URI, Scheme: scheme, ID: id, Namespace: ns, Title: r.Title, Subtitle: r.Subtitle, Icon: r.Icon,
-		Space: r.Space, Parent: r.Parent, Private: r.Private, Owner: r.Owner, UpdatedAt: updated}, nil
-}
-
-// setRefs replaces the references of src in field.
-func setRefs(ctx context.Context, tx pgx.Tx, src, field string, targets []string) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM magpie.refs WHERE src = $1 AND field = $2 AND NOT (dst = ANY ($3))", src, field, targets); err != nil {
-		return err
-	}
-	for _, t := range targets {
-		if _, err := tx.Exec(ctx, "INSERT INTO magpie.refs (src, field, dst) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", src, field, t); err != nil {
-			return err
-		}
-	}
-	return nil
+	return x, nil
 }
 
 // SetRefs replaces the references of an entity in one field, for things
 // that keep references of their own (a row's ref fields, links in a
 // document). The source need not be registered.
 func (e *Entities) SetRefs(ctx context.Context, src, field string, targets []string) error {
-	return dbtx.Begin(ctx, e.o.Pool, func(ctx context.Context, tx pgx.Tx) error { return setRefs(ctx, tx, src, field, targets) })
+	return e.o.Storage.SetRefs(ctx, src, field, targets)
 }
 
 // Remove takes an entity out of the index, with its grants and the
@@ -270,25 +272,14 @@ func (e *Entities) SetRefs(ctx context.Context, src, field string, targets []str
 // whether there was one; a namespace removes only its own.
 func (e *Entities) Remove(ctx context.Context, namespace, uri string) (bool, error) {
 	ns := namespace
-	var have string
-	err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT namespace FROM magpie.entities WHERE uri = $1", uri).Scan(&have)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
+	have, ok, err := e.o.Storage.Namespace(ctx, uri)
+	if err != nil || !ok {
 		return false, err
 	}
 	if ns != "" && have != ns {
 		return false, fmt.Errorf("%w: %s is %s's entity", api.ErrDenied, uri, have)
 	}
-	err = dbtx.Begin(ctx, e.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.entities WHERE uri = $1", uri); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "DELETE FROM magpie.refs WHERE src = $1", uri)
-		return err
-	})
-	if err != nil {
+	if err := e.o.Storage.Delete(ctx, uri); err != nil {
 		return false, err
 	}
 	return true, e.o.Platform.Access().Forget(ctx, uri)
@@ -310,20 +301,16 @@ func (e *Entities) Alias(ctx context.Context, namespace, uri, target string) err
 	if uri == target {
 		return fmt.Errorf("%w: an alias names another entity", api.ErrInvalid)
 	}
-	var exists bool
-	if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.entities WHERE uri = $1)", target).Scan(&exists); err != nil {
+	if _, exists, err := e.o.Storage.Namespace(ctx, target); err != nil {
 		return err
-	}
-	if !exists {
+	} else if !exists {
 		return fmt.Errorf("%w: no entity %s", api.ErrNotFound, target)
 	}
 	ns := namespace
 	if ns == "" {
 		ns = "magpie"
 	}
-	_, err = dbtx.On(ctx, e.o.Pool).Exec(ctx, `INSERT INTO magpie.entity_aliases (uri, target, namespace) VALUES ($1, $2, $3)
-		ON CONFLICT (uri) DO UPDATE SET target = EXCLUDED.target, namespace = EXCLUDED.namespace, created_at = now()`, uri, target, ns)
-	return err
+	return e.o.Storage.PutAlias(ctx, uri, target, ns)
 }
 
 // resolve follows aliases: the entity URIs the given ones name, in order.
@@ -332,46 +319,18 @@ func (e *Entities) resolve(ctx context.Context, uris []string) (map[string]strin
 	for _, u := range uris {
 		out[u] = u
 	}
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT uri, target FROM magpie.entity_aliases WHERE uri = ANY ($1)", uris)
+	al, err := e.o.Storage.Aliases(ctx, uris)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var u, t string
-		if err := rows.Scan(&u, &t); err != nil {
-			return nil, err
-		}
+	for u, t := range al {
 		out[u] = t
 	}
-	return out, rows.Err()
-}
-
-const entityCols = "uri, scheme, id, namespace, title, coalesce(subtitle, ''), coalesce(icon, ''), space_id, coalesce(parent, ''), private, coalesce(owner, ''), updated_at"
-
-func scanEntity(row pgx.Row) (Entity, error) {
-	var x Entity
-	var space *[16]byte
-	err := row.Scan(&x.URI, &x.Scheme, &x.ID, &x.Namespace, &x.Title, &x.Subtitle, &x.Icon, &space, &x.Parent, &x.Private, &x.Owner, &x.UpdatedAt)
-	x.Space = space
-	return x, err
+	return out, nil
 }
 
 func (e *Entities) load(ctx context.Context, uris []string) (map[string]Entity, error) {
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM magpie.entities WHERE uri = ANY ($1)", uris)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]Entity{}
-	for rows.Next() {
-		x, err := scanEntity(rows)
-		if err != nil {
-			return nil, err
-		}
-		out[x.URI] = x
-	}
-	return out, rows.Err()
+	return e.o.Storage.Load(ctx, uris)
 }
 
 // visible keeps the entities the viewer may view, in their order.
@@ -470,17 +429,16 @@ type Result struct {
 	Next   string
 }
 
-// tsQuery is a prefix query, word:* & word:*, from free text; "" when it
-// has no words.
-func tsQuery(text string) string {
-	var words []string
+// words are the words of free text, lower case, at most 16.
+func words(text string) []string {
+	var out []string
 	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		words = append(words, strings.ToLower(w)+":*")
-		if len(words) == 16 {
+		out = append(out, strings.ToLower(w))
+		if len(out) == 16 {
 			break
 		}
 	}
-	return strings.Join(words, " & ")
+	return out
 }
 
 // Search finds the entities the viewer may view whose title, subtitle or
@@ -500,63 +458,24 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		}
 		offset = n
 	}
-	tsq := tsQuery(q.Text)
-	if strings.TrimSpace(q.Text) != "" && tsq == "" {
+	ws := words(q.Text)
+	if strings.TrimSpace(q.Text) != "" && len(ws) == 0 {
 		return Result{Counts: map[string]uint64{}}, nil
 	}
-	spaces := make([]any, len(q.Spaces))
-	for i, s := range q.Spaces {
-		spaces[i] = s
-	}
-	where := []string{"true"}
-	args := []any{}
-	arg := func(x any) string { args = append(args, x); return "$" + strconv.Itoa(len(args)) }
-	score := "0::float8"
-	order := "updated_at DESC, uri"
-	if tsq != "" {
-		p := arg(tsq)
-		where = append(where, "search @@ to_tsquery('simple', "+p+")")
-		score = "ts_rank(search, to_tsquery('simple', " + p + "))::float8"
-		order = "score DESC, updated_at DESC, uri"
-	}
-	if len(q.Spaces) > 0 {
-		where = append(where, "space_id = ANY ("+arg(q.Spaces)+")")
-	}
-	base := strings.Join(where, " AND ")
-	schemeWhere := base
-	if len(q.Schemes) > 0 {
-		schemeWhere += " AND scheme = ANY (" + arg(q.Schemes) + ")"
-	}
+	f := Find{Words: ws, Schemes: q.Schemes, Spaces: q.Spaces}
 	res := Result{Counts: map[string]uint64{}}
 	// The page: scan candidates in order until enough are visible.
 	pos := offset
 	batch := max(limit*4, 50)
 	for len(res.Hits) < limit {
-		rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+", "+score+" AS score, "+
-			"left(coalesce(nullif(search_text, ''), coalesce(subtitle, '')), 200) FROM magpie.entities WHERE "+schemeWhere+
-			" ORDER BY "+order+" OFFSET "+strconv.Itoa(pos)+" LIMIT "+strconv.Itoa(batch), args...)
+		f.Offset, f.Limit = pos, batch
+		found, err := e.o.Storage.Find(ctx, f)
 		if err != nil {
 			return Result{}, err
 		}
-		var cand []Entity
-		scores := map[string]float64{}
-		snippets := map[string]string{}
-		for rows.Next() {
-			var x Entity
-			var space *[16]byte
-			var sc float64
-			var snip string
-			if err := rows.Scan(&x.URI, &x.Scheme, &x.ID, &x.Namespace, &x.Title, &x.Subtitle, &x.Icon, &space, &x.Parent, &x.Private, &x.Owner, &x.UpdatedAt, &sc, &snip); err != nil {
-				rows.Close()
-				return Result{}, err
-			}
-			x.Space = space
-			cand = append(cand, x)
-			scores[x.URI], snippets[x.URI] = sc, snip
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return Result{}, err
+		cand := make([]Entity, len(found))
+		for i, x := range found {
+			cand[i] = x.Entity
 		}
 		vis, err := e.visible(ctx, v, cand)
 		if err != nil {
@@ -566,14 +485,14 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		for _, x := range vis {
 			ok[x.URI] = true
 		}
-		for i, x := range cand {
+		for i, x := range found {
 			if !ok[x.URI] {
 				continue
 			}
-			res.Hits = append(res.Hits, Hit{Entity: x, Score: scores[x.URI], Snippet: snippets[x.URI]})
+			res.Hits = append(res.Hits, Hit{Entity: x.Entity, Score: x.Score, Snippet: x.Snippet})
 			if len(res.Hits) == limit {
 				pos += i + 1
-				if i+1 < len(cand) || len(cand) == batch {
+				if i+1 < len(found) || len(found) == batch {
 					res.Next = strconv.Itoa(pos)
 				}
 				break
@@ -582,36 +501,28 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		if len(res.Hits) == limit {
 			break
 		}
-		pos += len(cand)
-		if len(cand) < batch {
+		pos += len(found)
+		if len(found) < batch {
 			break
 		}
 	}
 	if res.Next != "" {
-		// Is there a visible one after? Only say so when there is a
-		// candidate; a last empty page is acceptable.
-		var more bool
-		if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.entities WHERE "+schemeWhere+" ORDER BY 1 OFFSET "+res.Next+")", args...).Scan(&more); err == nil && !more {
+		// Is there a candidate after? A last empty page is acceptable.
+		f.Offset, f.Limit = pos, 1
+		if more, err := e.o.Storage.Find(ctx, f); err == nil && len(more) == 0 {
 			res.Next = ""
 		}
 	}
 	// Counts by scheme over what the viewer may view.
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM magpie.entities WHERE "+base+" ORDER BY "+strings.ReplaceAll(order, "score DESC, ", "")+
-		" LIMIT "+strconv.Itoa(countScan), args[:countArgs(args, len(q.Schemes) > 0)]...)
+	all, err := e.o.Storage.Find(ctx, Find{Words: ws, Spaces: q.Spaces, Limit: countScan, NoScore: true})
 	if err != nil {
 		return Result{}, err
 	}
-	var all []Entity
-	for rows.Next() {
-		x, err := scanEntity(rows)
-		if err != nil {
-			rows.Close()
-			return Result{}, err
-		}
-		all = append(all, x)
+	cand := make([]Entity, len(all))
+	for i, x := range all {
+		cand[i] = x.Entity
 	}
-	rows.Close()
-	vis, err := e.visible(ctx, v, all)
+	vis, err := e.visible(ctx, v, cand)
 	if err != nil {
 		return Result{}, err
 	}
@@ -619,15 +530,6 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		res.Counts[x.Scheme]++
 	}
 	return res, nil
-}
-
-// countArgs is how many of the arguments the base condition uses: all but
-// the schemes', which come last.
-func countArgs(args []any, schemes bool) int {
-	if schemes {
-		return len(args) - 1
-	}
-	return len(args)
 }
 
 // Text is an entity's text.
@@ -667,8 +569,8 @@ func (e *Entities) Text(ctx context.Context, v Viewer, uris []string, maxChars i
 			}
 		}
 		if !found {
-			var st string
-			if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT search_text FROM magpie.entities WHERE uri = $1", x.URI).Scan(&st); err != nil {
+			st, err := e.o.Storage.Text(ctx, x.URI)
+			if err != nil {
 				return nil, nil, err
 			}
 			parts := []string{x.Title}
@@ -706,34 +608,19 @@ func (e *Entities) References(ctx context.Context, v Viewer, uri string, to bool
 	if err != nil {
 		return nil, err
 	}
-	var rows pgx.Rows
-	if to {
-		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, `SELECT src, field, dst FROM magpie.refs
-			WHERE dst = $1 OR dst IN (SELECT uri FROM magpie.entity_aliases WHERE target = $1) ORDER BY created_at, src`, self.URI)
-	} else {
-		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT src, field, dst FROM magpie.refs WHERE src = $1 ORDER BY created_at, dst", self.URI)
-	}
+	kept, err := e.o.Storage.Refs(ctx, self.URI, to)
 	if err != nil {
 		return nil, err
 	}
-	var refs []Reference
-	var others []string
-	for rows.Next() {
-		var r Reference
-		if err := rows.Scan(&r.From, &r.Field, &r.To); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		refs = append(refs, r)
+	refs := make([]Reference, len(kept))
+	others := make([]string, len(kept))
+	for i, r := range kept {
+		refs[i] = Reference{From: r.From, Field: r.Field, To: r.To}
 		if to {
-			others = append(others, r.From)
+			others[i] = r.From
 		} else {
-			others = append(others, r.To)
+			others[i] = r.To
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	if len(refs) == 0 {
 		return []Reference{}, nil

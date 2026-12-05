@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func open(t *testing.T, text entities.TextFunc) (context.Context, *store.Store, 
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	e, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st, Text: text})
+	e, err := entities.New(entities.Options{Storage: pgentities.Storage{Pool: st.Pool()}, Platform: st, Text: text})
 	if err != nil {
 		t.Fatal(err)
 	}
