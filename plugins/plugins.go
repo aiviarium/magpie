@@ -72,22 +72,42 @@ type Options struct {
 	Sandbox Sandbox
 	// Caller says who a call that came through the hub acts for.
 	Caller func(ctx context.Context, call *session.ServerCall) api.Actor
-	Log    *slog.Logger
+	// Now is the clock; time.Now by default.
+	Now func() time.Time
+	// RestartWindow bounds the sliding window within which host-half
+	// exits count toward the restart limit; DefaultRestartWindow by default.
+	RestartWindow time.Duration
+	Log           *slog.Logger
+}
+
+// DefaultRestartWindow is how long recent plugin crashes stay counted
+// toward the five-restart limit.
+const DefaultRestartWindow = 10 * time.Minute
+
+type timer interface {
+	Stop() bool
 }
 
 // Manager runs the installed plugins.
 type Manager struct {
-	o   Options
-	log *slog.Logger
+	o         Options
+	log       *slog.Logger
+	now       func() time.Time
+	window    time.Duration
+	afterFunc func(time.Duration, func()) timer
 
 	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	closed   bool
 	active   map[string]*running // by plugin id
 	facets   map[string]*published
 	modules  map[string]*Module         // signed client halves, by plugin id
 	kinds    map[string]map[string]bool // the job kinds each plugin handles, by plugin id
 	session  *session.Session           // the host session the plugins were activated on
 	changed  chan struct{}
-	restarts map[string]int
+	restarts map[string][]time.Time
+	timers   map[string]timer
 
 	refreshing sync.Mutex // one refresh at a time
 }
@@ -104,13 +124,64 @@ type published struct {
 	facet *node.Facet
 }
 
-// New makes a manager; Run starts it.
+// New makes a manager; Run starts it and Close stops its restart timers.
 func New(o Options) *Manager {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Manager{o: o, log: o.Log, active: map[string]*running{}, facets: map[string]*published{},
-		modules: map[string]*Module{}, kinds: map[string]map[string]bool{}, changed: make(chan struct{}), restarts: map[string]int{}}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	win := o.RestartWindow
+	if win <= 0 {
+		win = DefaultRestartWindow
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Manager{
+		o:         o,
+		log:       o.Log,
+		now:       now,
+		window:    win,
+		afterFunc: func(d time.Duration, fn func()) timer { return time.AfterFunc(d, fn) },
+		ctx:       ctx,
+		cancel:    cancel,
+		active:    map[string]*running{},
+		facets:    map[string]*published{},
+		modules:   map[string]*Module{},
+		kinds:     map[string]map[string]bool{},
+		changed:   make(chan struct{}),
+		restarts:  map[string][]time.Time{},
+		timers:    map[string]timer{},
+	}
+}
+
+// Close cancels pending restarts and stops the manager's restart timers.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.stopTimersLocked()
+	cancel := m.cancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (m *Manager) stopTimerLocked(plugin string) {
+	if t := m.timers[plugin]; t != nil {
+		t.Stop()
+		delete(m.timers, plugin)
+	}
+}
+
+func (m *Manager) stopTimersLocked() {
+	for id, t := range m.timers {
+		if t != nil {
+			t.Stop()
+		}
+		delete(m.timers, id)
+	}
 }
 
 // Changed is closed when the facets or ref.web change.
@@ -155,14 +226,13 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	if err := man.CheckRookery(); err != nil {
 		return Record{}, err
 	}
+	var mod *Module
 	if man.Entry.Client != "" {
-		mod, err := m.buildClient(ctx, man, dir)
+		var err error
+		mod, err = m.buildClient(ctx, man, dir)
 		if err != nil {
 			return Record{}, fmt.Errorf("plugin %s: the client half: %w", man.ID, err)
 		}
-		m.mu.Lock()
-		m.modules[man.ID] = mod
-		m.mu.Unlock()
 	}
 	inst := Installing{Plugin: man.ID, Manifest: man, Definition: in.Definition, Dir: dir}
 	old, oldErr := m.o.Store.Get(ctx, man.ID)
@@ -198,6 +268,15 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	if err := m.o.Store.Save(ctx, rec, docs); err != nil {
 		return Record{}, err
 	}
+	m.mu.Lock()
+	if mod != nil {
+		m.modules[man.ID] = mod
+	} else {
+		delete(m.modules, man.ID)
+	}
+	delete(m.restarts, man.ID)
+	m.stopTimerLocked(man.ID)
+	m.mu.Unlock()
 	// Run activates every enabled plugin on a new host session; once it
 	// took this one, a plugin installed now starts here.
 	if m.o.Host != nil {
@@ -241,6 +320,8 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	}
 	m.mu.Lock()
 	delete(m.modules, id)
+	delete(m.restarts, id)
+	m.stopTimerLocked(id)
 	m.mu.Unlock()
 	m.signal()
 	return nil
@@ -259,6 +340,12 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, on bool) (Record, e
 	if err := m.o.Store.Put(ctx, rec); err != nil {
 		return Record{}, err
 	}
+	m.mu.Lock()
+	m.stopTimerLocked(id)
+	if on {
+		delete(m.restarts, id)
+	}
+	m.mu.Unlock()
 	if m.o.Host != nil {
 		if s := m.o.Host.Current(); s != nil {
 			if on {
@@ -314,6 +401,9 @@ func (m *Manager) FacetsOf(id string) []string {
 // the published facets in step with what the host publishes. Run it on
 // the leader, beside the Host's own Run.
 func (m *Manager) Run(ctx context.Context) error {
+	stopOnCancel := context.AfterFunc(ctx, m.Close)
+	defer stopOnCancel()
+	defer m.Close()
 	recs, err := m.o.Store.List(ctx)
 	if err != nil {
 		return err
@@ -343,6 +433,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		if other {
 			m.session = s
 			m.active = map[string]*running{}
+			m.stopTimersLocked()
 			for p := range m.kinds {
 				stale = append(stale, p)
 			}
@@ -477,36 +568,67 @@ func (m *Manager) deactivate(ctx context.Context, s *session.Session, id string)
 }
 
 // Exited is told when a plugin's worker ended by itself: it starts the
-// plugin again after a wait, up to five times in a row.
+// plugin again after a wait, up to five times within RestartWindow.
 func (m *Manager) Exited(plugin, message string) {
+	now := m.now()
+	cutoff := now.Add(-m.window)
 	m.mu.Lock()
 	r := m.active[plugin]
 	delete(m.active, plugin)
-	m.restarts[plugin]++
-	n := m.restarts[plugin]
+	if m.closed {
+		m.mu.Unlock()
+		m.unhandleAll(plugin)
+		m.signal()
+		return
+	}
+	recent := m.restarts[plugin][:0]
+	for _, ts := range m.restarts[plugin] {
+		if ts.After(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	recent = append(recent, now)
+	m.restarts[plugin] = recent
+	n := len(recent)
 	s := m.session
+	rctx := m.ctx
+	m.stopTimerLocked(plugin)
+	if r == nil || s == nil {
+		m.mu.Unlock()
+		m.unhandleAll(plugin)
+		m.signal()
+		return
+	}
+	if n > 5 {
+		m.mu.Unlock()
+		m.unhandleAll(plugin)
+		m.signal()
+		m.fail(rctx, plugin, fmt.Errorf("its host half ended %d times in %s: %s", n-1, m.window, message))
+		return
+	}
+	var t timer
+	t = m.afterFunc(time.Duration(n)*time.Second, func() {
+		m.mu.Lock()
+		if m.closed || rctx.Err() != nil || m.timers[plugin] != t || (m.o.Host != nil && m.o.Host.Current() != s) {
+			if m.timers[plugin] == t {
+				delete(m.timers, plugin)
+			}
+			m.mu.Unlock()
+			return
+		}
+		delete(m.timers, plugin)
+		m.mu.Unlock()
+		rec, err := m.o.Store.Get(rctx, plugin)
+		if err != nil || !rec.Enabled || rctx.Err() != nil {
+			return
+		}
+		m.activate(rctx, s, rec)
+		m.signal()
+	})
+	m.timers[plugin] = t
 	m.mu.Unlock()
 	m.unhandleAll(plugin)
 	m.signal()
-	if r == nil || s == nil {
-		return
-	}
-	ctx := context.Background()
-	if n > 5 {
-		m.fail(ctx, plugin, fmt.Errorf("its host half ended %d times in a row: %s", n-1, message))
-		return
-	}
-	time.AfterFunc(time.Duration(n)*time.Second, func() {
-		if m.o.Host.Current() != s {
-			return
-		}
-		rec, err := m.o.Store.Get(ctx, plugin)
-		if err != nil || !rec.Enabled {
-			return
-		}
-		m.activate(ctx, s, rec)
-		m.signal()
-	})
 }
 
 // migrateData runs plugin.ts's migrateData in the extension host, with
