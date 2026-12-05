@@ -38,7 +38,7 @@ func Read(root string) (map[string][]byte, error) {
 			return nil, err
 		}
 	}
-	for _, p := range []string{SDKFile, APIFile} {
+	for _, p := range []string{APIFile} {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
 		if os.IsNotExist(err) {
 			continue

@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.spaces@1: spaces, the shared places rows, documents and entities
 // live in. A person's personal space is made at first sign-in.

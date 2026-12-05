@@ -7,9 +7,9 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/data"
+	"github.com/aiviarium/magpie/data"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
 // rookery.spaces: the spaces rows and documents live in (platform/data).

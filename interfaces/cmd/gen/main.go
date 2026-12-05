@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/aiviarium/rookery/interfaces/internal/gen"
+	"github.com/aiviarium/magpie/interfaces/internal/gen"
 )
 
 func main() {

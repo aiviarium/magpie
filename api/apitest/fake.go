@@ -11,13 +11,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/events"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/names"
-	"github.com/aiviarium/rookery/platform/internal/signal"
-	"github.com/aiviarium/rookery/platform/jobs"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/events"
+	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/internal/names"
+	"github.com/aiviarium/magpie/internal/signal"
+	"github.com/aiviarium/magpie/jobs"
 )
 
 // FakeBackend is api.Facilities in memory, for the domain's tests: one

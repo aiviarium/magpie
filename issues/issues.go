@@ -27,13 +27,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/documents"
-	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/rank"
-	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/documents"
+	"github.com/aiviarium/magpie/entities"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/internal/rank"
+	"github.com/aiviarium/magpie/settings"
 )
 
 // Scheme is the URI scheme of issues.

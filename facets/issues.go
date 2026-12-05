@@ -10,11 +10,11 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/issues"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/issues"
 )
 
 // rookery.issues: an issue's access is its space's. View reads issues,

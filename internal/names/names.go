@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // Rune reports whether r is a lowercase letter, a digit, or one of extra.

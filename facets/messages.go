@@ -10,11 +10,11 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/messages"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/messages"
 )
 
 // rookery.messages: a channel's access is its space's. View reads and

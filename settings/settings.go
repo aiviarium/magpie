@@ -36,10 +36,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
-	"github.com/aiviarium/rookery/platform/seal"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/seal"
 )
 
 // Scope is where a value is set.

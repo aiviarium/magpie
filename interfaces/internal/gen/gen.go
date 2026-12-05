@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/value"

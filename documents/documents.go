@@ -37,11 +37,11 @@ import (
 
 	"github.com/aiviarium/sparrow/go/session"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/rank"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/entities"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/internal/rank"
 )
 
 // Scheme is the URI scheme of documents.

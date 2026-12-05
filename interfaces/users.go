@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.users@1: the people who sign in to Rookery and the groups that
 // grants can name. Sign-in itself is the hub's, not an interface. The

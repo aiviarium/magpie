@@ -11,10 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/settings"
 )
 
 func f64(v float64) *float64 { return &v }

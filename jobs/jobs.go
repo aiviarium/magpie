@@ -25,9 +25,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/codes"
-	"github.com/aiviarium/rookery/platform/internal/names"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/codes"
+	"github.com/aiviarium/magpie/internal/names"
 )
 
 // Queue is what a store keeps for jobs. Every method that names a fence

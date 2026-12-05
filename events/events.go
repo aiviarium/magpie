@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // Buffer is how many events a subscriber may fall behind by.

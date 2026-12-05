@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.jobs@1: jobs and leases. Every method
 // that starts long work anywhere in Rookery returns a JobRef, and watch is

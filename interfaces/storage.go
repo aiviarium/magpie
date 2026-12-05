@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.storage@1: values by key with revisions, for a namespace's own
 // state, globally, per space or per person.

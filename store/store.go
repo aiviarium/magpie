@@ -17,12 +17,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/events"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/signal"
-	"github.com/aiviarium/rookery/platform/jobs"
-	"github.com/aiviarium/rookery/platform/seal"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/events"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/signal"
+	"github.com/aiviarium/magpie/jobs"
+	"github.com/aiviarium/magpie/seal"
 )
 
 // Options configure Open.

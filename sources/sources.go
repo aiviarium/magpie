@@ -28,10 +28,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/entities"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/ids"
 )
 
 // The URI schemes of repositories and change requests.

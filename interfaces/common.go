@@ -1,7 +1,7 @@
 package interfaces
 
 import (
-	. "github.com/aiviarium/rookery/interfaces/idl"
+	. "github.com/aiviarium/magpie/interfaces/idl"
 	"github.com/aiviarium/sparrow/go/status"
 )
 

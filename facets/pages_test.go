@@ -7,12 +7,12 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/data"
-	"github.com/aiviarium/rookery/platform/documents"
-	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/issues"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
+	"github.com/aiviarium/magpie/documents"
+	"github.com/aiviarium/magpie/entities"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/issues"
 )
 
 // Documents as pages: ordered by rank, moved between spaces and pages,

@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/plain"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/internal/plain"
 )
 
 // The kinds of notification messages send, which people can mute.

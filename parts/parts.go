@@ -13,17 +13,17 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/data"
-	"github.com/aiviarium/rookery/platform/documents"
-	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/issues"
-	"github.com/aiviarium/rookery/platform/messages"
-	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/settings"
-	"github.com/aiviarium/rookery/platform/sources"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/blobs"
+	"github.com/aiviarium/magpie/data"
+	"github.com/aiviarium/magpie/documents"
+	"github.com/aiviarium/magpie/entities"
+	"github.com/aiviarium/magpie/facets"
+	"github.com/aiviarium/magpie/issues"
+	"github.com/aiviarium/magpie/messages"
+	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/settings"
+	"github.com/aiviarium/magpie/sources"
 )
 
 // Options configure Open.

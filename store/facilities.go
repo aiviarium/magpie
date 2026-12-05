@@ -12,13 +12,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/internal/names"
-	"github.com/aiviarium/rookery/platform/internal/signal"
-	"github.com/aiviarium/rookery/platform/jobs"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/internal/names"
+	"github.com/aiviarium/magpie/internal/signal"
+	"github.com/aiviarium/magpie/jobs"
 )
 
 func (s *Store) Jobs() api.Jobs       { return s.jobs }

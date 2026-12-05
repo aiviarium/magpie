@@ -8,12 +8,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/apitest"
-	"github.com/aiviarium/rookery/platform/jobs"
-	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/store"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/jobs"
+	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/store"
 )
 
 func open(t *testing.T, url string, key *seal.Key) *store.Store {

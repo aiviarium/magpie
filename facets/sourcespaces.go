@@ -8,10 +8,10 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/sources"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/sources"
 )
 
 // The Spaces service of rookery.sources: what a space works from. View on

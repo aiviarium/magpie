@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.blobs@1: files kept by id and hash, sent and read as byte
 // streams.

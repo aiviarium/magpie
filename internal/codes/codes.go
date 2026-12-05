@@ -9,7 +9,7 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // Of returns the core status code of an error.

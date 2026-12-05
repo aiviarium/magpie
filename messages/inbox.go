@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // SignalAccessKey is the store's signal of a change to grants, owners,

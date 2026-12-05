@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.settings@1: settings that plugins and Rookery declare. A value
 // is set at a layer: the namespace's changed default, the installation

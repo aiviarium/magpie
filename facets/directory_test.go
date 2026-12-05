@@ -6,9 +6,9 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/apitest"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
 const users = "rookery.users"

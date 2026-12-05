@@ -12,8 +12,8 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/wire"
 
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/internal/ids"
 )
 
 // ReplicaName is the facet the extension host's documents built-in

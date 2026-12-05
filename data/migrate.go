@@ -6,8 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/dbtx"
 )
 
 // Step is a change to a plugin's collection that a new definition cannot

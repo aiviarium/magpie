@@ -9,10 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/apitest"
-	"github.com/aiviarium/rookery/platform/documents"
-	"github.com/aiviarium/rookery/platform/pgtest"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/documents"
+	"github.com/aiviarium/magpie/pgtest"
 )
 
 func TestTables(t *testing.T) {

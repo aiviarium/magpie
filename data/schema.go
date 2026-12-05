@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/filter"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/filter"
 )
 
 // Scope is whom a collection's rows belong to.

@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.documents@1: documents people edit together. The live replica is
 // Yjs; sync carries the Yjs sync protocol as byte streams in both

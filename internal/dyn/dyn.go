@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // Marshal encodes a value.

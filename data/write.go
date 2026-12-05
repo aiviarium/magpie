@@ -14,12 +14,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/filter"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
-	"github.com/aiviarium/rookery/platform/internal/ids"
-	"github.com/aiviarium/rookery/platform/jobs"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/filter"
+	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/jobs"
 )
 
 // FieldOp is a change to one field that needs no old value from the

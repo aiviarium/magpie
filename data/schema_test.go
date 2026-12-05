@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // manifestOf reads collections as JSON, unchecked: Install checks them.

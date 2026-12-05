@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/store"
+	"github.com/aiviarium/magpie/store"
 )
 
 // Env is the variable that names the test server.

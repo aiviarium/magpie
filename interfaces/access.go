@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.access@1: grants of view, use and manage on resources, with
 // inheritance, for the domain's resources and the platform's records.

@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.audit@1: the record of what was done, by whom, to what. Rookery
 // records its own calls at manage level; plugins and nodes record what

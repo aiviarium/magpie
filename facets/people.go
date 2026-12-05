@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/entities"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/entities"
 )
 
 // PeopleURI is the resource every person's user:// entity sits under:

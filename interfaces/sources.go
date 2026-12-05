@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.sources@1: what Rookery keeps about code, whichever provider
 // holds it. A repository is registered as a rookery.vcs@1 facet and the

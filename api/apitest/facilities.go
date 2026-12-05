@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // FacilitiesBacking makes a fresh backend for one test and returns a

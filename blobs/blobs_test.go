@@ -13,9 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/pgtest"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/blobs"
+	"github.com/aiviarium/magpie/pgtest"
 )
 
 func TestBlobs(t *testing.T) {

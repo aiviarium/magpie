@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // FakeIdentity is an identity provider in memory, for tests of what

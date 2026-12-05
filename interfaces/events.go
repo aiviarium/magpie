@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.events@1: events delivered at most once to whoever listens now.
 // Nothing is kept: use rookery.topics when delivery matters.

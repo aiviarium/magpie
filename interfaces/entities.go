@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.entities@1: the things plugins register so others can find,
 // reference and search them, each by a URI of its plugin's scheme.

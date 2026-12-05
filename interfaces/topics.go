@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.topics@1: durable topics. A message is kept for every
 // subscription until it is acknowledged; one that keeps failing becomes a

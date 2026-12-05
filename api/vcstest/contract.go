@@ -10,9 +10,9 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform"
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
 // Harness is a provider under test: an empty repository with a working

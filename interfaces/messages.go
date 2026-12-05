@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.messages@1: conversations people write in. A channel belongs to
 // a space and follows its grants: view reads, use writes, manage

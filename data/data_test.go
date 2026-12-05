@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/filter"
-	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/store"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/filter"
+	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/store"
 )
 
 const tasksManifest = `{

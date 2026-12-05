@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aiviarium/rookery/interfaces"
+	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/schema"
 )
@@ -116,14 +116,14 @@ func TestVectorsCheck(t *testing.T) {
 
 // An interface that takes a method out lists its ID as retired, and its
 // earlier documents stay compatible predecessors, so hosts that implement
-// them still link: an earlier rookery.host@1 that had one more method (ID
-// 420, retired now) is one.
+// them still link: an earlier rookery.data@2 that had one more method (ID
+// 30, retired now) is one.
 func TestRetiredIDsKeepPredecessors(t *testing.T) {
-	cur := interfaces.Host
+	cur := interfaces.Data
 	old := cur.Interface().Clone()
-	old.Version = "1.0.0"
+	old.Version = "2.0.0"
 	svc := &old.Services[0]
-	svc.Methods = append(svc.Methods, schema.Method{ID: 420, Name: "gone", Input: schema.Named(schema.TypeUnit), Output: schema.Named(schema.TypeUnit), Annotations: schema.Annotations{}})
+	svc.Methods = append(svc.Methods, schema.Method{ID: 30, Name: "gone", Input: schema.Named(schema.TypeUnit), Output: schema.Named(schema.TypeUnit), Annotations: schema.Annotations{}})
 	if err := schema.Compatible(asFacet(old, nil), asFacet(cur.Interface(), cur.Retired())); err != nil {
 		t.Fatalf("with its retired IDs: %v", err)
 	}

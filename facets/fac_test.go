@@ -17,16 +17,16 @@ import (
 	"github.com/aiviarium/sparrow/go/transport/mem"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform"
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/apitest"
-	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/seal"
-	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/blobs"
+	"github.com/aiviarium/magpie/facets"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/settings"
 )
 
 // The facilities' facets: settings, secrets and

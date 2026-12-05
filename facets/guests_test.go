@@ -7,8 +7,8 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
-	"github.com/aiviarium/rookery/interfaces/conform/sval"
-	"github.com/aiviarium/rookery/platform/facets"
+	"github.com/aiviarium/magpie/facets"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
 // A guest from another hub, let into one space: they find its people and

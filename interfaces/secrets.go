@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.secrets@1: secrets sealed at rest, globally for a namespace or
 // for one person. Values are only ever returned by get, never listed.

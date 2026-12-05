@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/settings"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/settings"
 )
 
 // Clients keep their own values under client.: opaque JSON that Rookery

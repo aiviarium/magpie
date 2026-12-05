@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.issues@1: the issues of spaces with a key, such as projects and
 // teams, numbered by the space's key (ROOK-12). Access follows the

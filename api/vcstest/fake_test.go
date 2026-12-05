@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/interfaces"
-	"github.com/aiviarium/rookery/interfaces/conform"
-	"github.com/aiviarium/rookery/platform/api/vcstest"
+	"github.com/aiviarium/magpie/api/vcstest"
+	"github.com/aiviarium/magpie/interfaces"
+	"github.com/aiviarium/magpie/interfaces/conform"
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {

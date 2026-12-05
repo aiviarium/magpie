@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 // NoOne in a filter's assignees matches issues assigned to no one.

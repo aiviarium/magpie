@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/apitest"
-	"github.com/aiviarium/rookery/platform/jobs"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/jobs"
 )
 
 func TestFakeFacilities(t *testing.T) {

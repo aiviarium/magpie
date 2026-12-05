@@ -11,7 +11,7 @@ package interfaces
 import (
 	"sync"
 
-	"github.com/aiviarium/rookery/interfaces/idl"
+	"github.com/aiviarium/magpie/interfaces/idl"
 	"github.com/aiviarium/sparrow/go/schema"
 )
 
@@ -86,20 +86,14 @@ func (d *Def) Err() error {
 	return d.err
 }
 
+// registry is the published interfaces; internal, the interfaces between
+// parts that ship together, which have no vectors or reference page (none
+// yet).
 var registry, internal []*Def
 
 func define(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
 	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f}
 	registry = append(registry, d)
-	return d
-}
-
-// defineInternal defines an interface between parts of Rookery that ship
-// together, such as rookery serve and its extension host. It has no
-// vectors or reference page, and may change in any release.
-func defineInternal(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
-	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f, Internal: true}
-	internal = append(internal, d)
 	return d
 }
 

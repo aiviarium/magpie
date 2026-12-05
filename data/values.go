@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/filter"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/filter"
+	"github.com/aiviarium/magpie/internal/dyn"
 )
 
 // quote is a SQL identifier.

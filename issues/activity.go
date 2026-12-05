@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/dyn"
 )
 
 // SignalKey is the store's signal a write to issues sends, at commit.

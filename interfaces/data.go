@@ -1,6 +1,6 @@
 package interfaces
 
-import . "github.com/aiviarium/rookery/interfaces/idl"
+import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // rookery.data@2: collections that plugins and applications declare, with
 // the structured filter of FILTER.md, live queries and the change feed as

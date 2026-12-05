@@ -3,7 +3,7 @@ package api_test
 import (
 	"testing"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 func TestPersonSubject(t *testing.T) {

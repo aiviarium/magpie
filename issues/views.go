@@ -10,9 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/internal/dyn"
-	"github.com/aiviarium/rookery/platform/internal/ids"
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/internal/ids"
 )
 
 // View is a saved filter of a space's issues.

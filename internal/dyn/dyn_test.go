@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/magpie/api"
 )
 
 func TestRoundTrip(t *testing.T) {
