@@ -1,0 +1,703 @@
+package data
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/aiviarium/rookery/platform/api"
+	"github.com/aiviarium/rookery/platform/filter"
+	"github.com/aiviarium/rookery/platform/internal/dbtx"
+	"github.com/aiviarium/rookery/platform/internal/dyn"
+)
+
+// Ref names a collection.
+type Ref struct {
+	Namespace string // the plugin
+	Name      string
+}
+
+func (r Ref) String() string { return r.Namespace + "." + r.Name }
+
+// Row is a row of a collection.
+type Row struct {
+	ID        [16]byte
+	Rev       uint64 // 0 in a log
+	Space     *[16]byte
+	User      *[16]byte
+	Seq       uint64 // in a log
+	CreatedAt time.Time
+	CreatedBy string
+	UpdatedAt *time.Time
+	UpdatedBy string
+	DeletedAt *time.Time
+	Values    api.Values
+}
+
+// Order is an ordering by one field.
+type Order struct {
+	Field      string
+	Descending bool
+}
+
+// Query selects rows.
+type Query struct {
+	Collection Ref
+	Spaces     [][16]byte
+	// Where is the filter in its JSON shape (FILTER.md), nil for all.
+	Where   any
+	Search  string
+	OrderBy []Order
+	Select  []string
+	Include []string
+	Trashed bool
+	Limit   int
+	After   string
+}
+
+// Included is a row a reference field points at.
+type Included struct {
+	Collection Ref
+	Row        Row
+}
+
+// Page is a page of rows.
+type Page struct {
+	Rows     []Row
+	Included []Included
+	Next     string
+}
+
+// Limits.
+const (
+	DefaultLimit = 50
+	MaxLimit     = 1000
+	MaxIDs       = 1000
+)
+
+// columns is the select list of a collection's rows.
+func (c *Collection) columns(alias string) string {
+	p := ""
+	if alias != "" {
+		p = alias + "."
+	}
+	var cols []string
+	if c.Def.IsLog() {
+		cols = []string{p + "id", "0::bigint", p + "space_id", p + "user_id", p + "seq", p + "created_at", p + "created_by",
+			"NULL::timestamptz", "''::text", "NULL::timestamptz"}
+	} else {
+		cols = []string{p + "id", p + "rev", p + "space_id", p + "user_id", "0::bigint", p + "created_at", p + "created_by",
+			p + "updated_at", p + "updated_by", p + "deleted_at"}
+	}
+	for i := range c.Def.Fields {
+		cols = append(cols, c.Def.Fields[i].selectSQL(alias))
+	}
+	return strings.Join(cols, ", ")
+}
+
+// scan reads rows selected with columns.
+func (c *Collection) scan(rows pgx.Rows) ([]Row, error) {
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		vs, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		r, err := c.rowOf(vs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (c *Collection) rowOf(vs []any) (Row, error) {
+	var r Row
+	r.ID = vs[0].([16]byte)
+	r.Rev = uint64(vs[1].(int64))
+	if x, ok := vs[2].([16]byte); ok {
+		r.Space = &x
+	}
+	if x, ok := vs[3].([16]byte); ok {
+		r.User = &x
+	}
+	if c.Def.IsLog() {
+		r.Seq = uint64(vs[4].(int64))
+	}
+	r.CreatedAt = vs[5].(time.Time).UTC()
+	r.CreatedBy, _ = vs[6].(string)
+	if x, ok := vs[7].(time.Time); ok {
+		x = x.UTC()
+		r.UpdatedAt = &x
+	}
+	r.UpdatedBy, _ = vs[8].(string)
+	if x, ok := vs[9].(time.Time); ok {
+		x = x.UTC()
+		r.DeletedAt = &x
+	}
+	r.Values = api.Values{}
+	for i := range c.Def.Fields {
+		f := &c.Def.Fields[i]
+		v, err := f.valueOut(vs[10+i])
+		if err != nil {
+			return r, err
+		}
+		r.Values[f.Name] = v
+	}
+	return r, nil
+}
+
+// prepare finds the collection of a query and who reads it.
+func (d *Data) prepare(ctx context.Context, a api.Actor, ref Ref) (*Collection, who, error) {
+	if err := ValidPlugin(ref.Namespace); err != nil && ref.Namespace != Rookery {
+		return nil, who{}, err
+	}
+	c, err := d.Collection(ctx, ref.Namespace, ref.Name)
+	if err != nil {
+		return nil, who{}, err
+	}
+	w, err := d.resolve(ctx, a, ref.Namespace)
+	if err != nil {
+		return nil, who{}, err
+	}
+	if err := d.checkCollection(c, w); err != nil {
+		return nil, who{}, err
+	}
+	return c, w, nil
+}
+
+// where builds the conditions of a query: scope, trash, filter and
+// search.
+func (d *Data) where(ctx context.Context, c *Collection, w who, q *Query, a *args, alias string) (string, error) {
+	scope, err := d.scopeSQL(ctx, c, w, q.Spaces, level(c.Def.access().Read), a, alias)
+	if err != nil {
+		return "", err
+	}
+	conds := []string{scope}
+	if !c.Def.IsLog() {
+		del := c.column("deletedAt", alias)
+		if q.Trashed {
+			if !c.Def.Trash {
+				return "", fmt.Errorf("%s has no trash: %w", q.Collection, api.ErrInvalid)
+			}
+			conds = append(conds, del+" IS NOT NULL")
+		} else {
+			conds = append(conds, del+" IS NULL")
+		}
+	}
+	if q.Where != nil {
+		f, err := filter.Parse(c, q.Where)
+		if err != nil {
+			return "", fmt.Errorf("%v: %w", err, api.ErrInvalid)
+		}
+		conds = append(conds, c.compiler(a, alias).SQL(f))
+	}
+	if q.Search != "" {
+		if c.Def.IsLog() {
+			return "", fmt.Errorf("a log has no search: %w", api.ErrInvalid)
+		}
+		conds = append(conds, c.column("_search", alias)+" @@ websearch_to_tsquery('simple', "+a.add(q.Search)+")")
+	}
+	return strings.Join(conds, " AND "), nil
+}
+
+func (c *Collection) orderable(field string) error {
+	k, ok := c.Kind(field)
+	if !ok {
+		return fmt.Errorf("unknown field %s in orderBy: %w", field, api.ErrInvalid)
+	}
+	switch k.Type {
+	case filter.JSON, filter.Richtext, filter.Refs, filter.Bytes, filter.Vector:
+		return fmt.Errorf("cannot order by %s, a %s field: %w", field, k.Type, api.ErrInvalid)
+	}
+	return nil
+}
+
+func (c *Collection) orderSQL(q *Query, a *args) (string, error) {
+	var parts []string
+	for _, o := range q.OrderBy {
+		if err := c.orderable(o.Field); err != nil {
+			return "", err
+		}
+		dir := " ASC"
+		if o.Descending {
+			dir = " DESC"
+		}
+		parts = append(parts, c.column(o.Field, "")+dir)
+	}
+	if len(q.OrderBy) == 0 && q.Search != "" {
+		parts = append(parts, "ts_rank(_search, websearch_to_tsquery('simple', "+a.add(q.Search)+")) DESC")
+	}
+	if c.Def.IsLog() {
+		parts = append(parts, "seq")
+	} else {
+		parts = append(parts, "id")
+	}
+	return strings.Join(parts, ", "), nil
+}
+
+func limitOf(n int) int {
+	if n <= 0 {
+		return DefaultLimit
+	}
+	return min(n, MaxLimit)
+}
+
+func offsetOf(after string) (int, error) {
+	if after == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(after)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("the cursor %q is not one of this query's: %w", after, api.ErrInvalid)
+	}
+	return n, nil
+}
+
+// Find returns a page of the rows the actor may read that match.
+func (d *Data) Find(ctx context.Context, a api.Actor, q Query) (Page, error) {
+	c, w, err := d.prepare(ctx, a, q.Collection)
+	if err != nil {
+		return Page{}, err
+	}
+	return d.find(ctx, c, w, q)
+}
+
+func (d *Data) find(ctx context.Context, c *Collection, w who, q Query) (Page, error) {
+	var a args
+	cond, err := d.where(ctx, c, w, &q, &a, "")
+	if err != nil {
+		return Page{}, err
+	}
+	order, err := c.orderSQL(&q, &a)
+	if err != nil {
+		return Page{}, err
+	}
+	for _, s := range q.Select {
+		if c.Def.Field(s) == nil {
+			return Page{}, fmt.Errorf("unknown field %s in select: %w", s, api.ErrInvalid)
+		}
+	}
+	limit := limitOf(q.Limit)
+	off, err := offsetOf(q.After)
+	if err != nil {
+		return Page{}, err
+	}
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d OFFSET %d",
+		c.columns(""), c.Table, cond, order, limit+1, off), a...)
+	if err != nil {
+		return Page{}, queryErr(err)
+	}
+	rs, err := c.scan(rows)
+	if err != nil {
+		return Page{}, err
+	}
+	p := Page{Rows: rs}
+	if len(rs) > limit {
+		p.Rows = rs[:limit]
+		p.Next = strconv.Itoa(off + limit)
+	}
+	if len(q.Include) > 0 {
+		if p.Included, err = d.include(ctx, c, w, p.Rows, q.Include); err != nil {
+			return Page{}, err
+		}
+	}
+	if len(q.Select) > 0 {
+		for i := range p.Rows {
+			vs := api.Values{}
+			for _, s := range q.Select {
+				vs[s] = p.Rows[i].Values[s]
+			}
+			p.Rows[i].Values = vs
+		}
+	}
+	return p, nil
+}
+
+// MaxInclude bounds the rows include fetches per field.
+const MaxInclude = 500
+
+// include fetches the rows that reference fields point at, from the
+// entity collections of their schemes, as far as the caller may read
+// them.
+func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fields []string) ([]Included, error) {
+	var out []Included
+	seen := map[string]bool{}
+	for _, name := range fields {
+		f := c.Def.Field(name)
+		if f == nil || (f.Type != "ref" && f.Type != "refs") {
+			return nil, fmt.Errorf("include names %s, which is no reference field: %w", name, api.ErrInvalid)
+		}
+		byScheme := map[string][][16]byte{}
+		for _, r := range rows {
+			var refs []string
+			switch x := r.Values[name].(type) {
+			case string:
+				refs = []string{x}
+			case []any:
+				for _, e := range x {
+					if s, ok := e.(string); ok {
+						refs = append(refs, s)
+					}
+				}
+			}
+			for _, ref := range refs {
+				scheme, id, err := filter.ParseReference(ref)
+				if err != nil {
+					continue
+				}
+				uid, ok := filter.ParseUUID(id)
+				if !ok || seen[ref] {
+					continue
+				}
+				seen[ref] = true
+				byScheme[scheme] = append(byScheme[scheme], uid)
+			}
+		}
+		for scheme, ids := range byScheme {
+			tc := d.byScheme(scheme)
+			if tc == nil {
+				continue
+			}
+			if len(ids) > MaxInclude {
+				ids = ids[:MaxInclude]
+			}
+			// A plugin reads its own collections only.
+			if w.Plugin != "" && w.Plugin != tc.Plugin {
+				continue
+			}
+			tw := w
+			if tc.Def.access().Admin && !tw.admin {
+				continue
+			}
+			got, err := d.byIDs(ctx, tc, tw, ids, false)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range got {
+				out = append(out, Included{Collection: Ref{tc.Plugin, tc.Def.Name}, Row: r})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (d *Data) byIDs(ctx context.Context, c *Collection, w who, ids [][16]byte, trashed bool) ([]Row, error) {
+	var a args
+	scope, err := d.scopeSQL(ctx, c, w, nil, level(c.Def.access().Read), &a, "")
+	if err != nil {
+		return nil, err
+	}
+	cond := scope + " AND id = ANY(" + a.add(ids) + "::uuid[])"
+	if !c.Def.IsLog() && !trashed {
+		cond += " AND deleted_at IS NULL"
+	}
+	order := "id"
+	if c.Def.IsLog() {
+		order = "seq"
+	}
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", c.columns(""), c.Table, cond, order), a...)
+	if err != nil {
+		return nil, err
+	}
+	return c.scan(rows)
+}
+
+// Get returns rows by id, leaving out those the actor may not read.
+func (d *Data) Get(ctx context.Context, a api.Actor, ref Ref, ids [][16]byte, trashed bool) ([]Row, error) {
+	if len(ids) > MaxIDs {
+		return nil, fmt.Errorf("at most %d ids: %w", MaxIDs, api.ErrInvalid)
+	}
+	c, w, err := d.prepare(ctx, a, ref)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rs, err := d.byIDs(ctx, c, w, ids, trashed)
+	if err != nil {
+		return nil, err
+	}
+	// In the order asked for.
+	byID := map[[16]byte]Row{}
+	for _, r := range rs {
+		byID[r.ID] = r
+	}
+	out := make([]Row, 0, len(rs))
+	for _, id := range ids {
+		if r, ok := byID[id]; ok {
+			out = append(out, r)
+			delete(byID, id)
+		}
+	}
+	return out, nil
+}
+
+// Count counts the rows the actor may read that match.
+func (d *Data) Count(ctx context.Context, a api.Actor, q Query) (uint64, error) {
+	c, w, err := d.prepare(ctx, a, q.Collection)
+	if err != nil {
+		return 0, err
+	}
+	var ar args
+	cond, err := d.where(ctx, c, w, &q, &ar, "")
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM "+c.Table+" WHERE "+cond, ar...).Scan(&n)
+	return uint64(n), queryErr(err)
+}
+
+// Measure is one aggregate.
+type Measure struct {
+	Op    string // count, sum, avg, min, max
+	Field string
+	As    string
+}
+
+// Aggregate is grouped aggregates over the rows the actor may read.
+type Aggregate struct {
+	Collection Ref
+	Spaces     [][16]byte
+	Where      any
+	GroupBy    []string
+	Measures   []Measure
+	OrderBy    []Order
+	Limit      int
+}
+
+// Group is one group of an aggregate.
+type Group struct {
+	Group  api.Values
+	Values api.Values
+}
+
+// Aggregate computes counts, sums, averages and extremes by group.
+func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group, error) {
+	c, w, err := d.prepare(ctx, a, q.Collection)
+	if err != nil {
+		return nil, err
+	}
+	if len(q.Measures) == 0 || len(q.Measures) > 20 || len(q.GroupBy) > 5 {
+		return nil, fmt.Errorf("an aggregate has 1 to 20 measures and up to 5 group fields: %w", api.ErrInvalid)
+	}
+	var ar args
+	cond, err := d.where(ctx, c, w, &Query{Collection: q.Collection, Spaces: q.Spaces, Where: q.Where}, &ar, "")
+	if err != nil {
+		return nil, err
+	}
+	var sel, group []string
+	kinds := map[string]*FieldDef{}
+	for i, g := range q.GroupBy {
+		if err := c.orderable(g); err != nil {
+			return nil, err
+		}
+		kinds[g] = c.Def.Field(g)
+		expr := c.column(g, "")
+		if f := c.Def.Field(g); f != nil {
+			expr = f.selectSQL("")
+		}
+		sel = append(sel, fmt.Sprintf("%s AS g%d", expr, i))
+		group = append(group, fmt.Sprintf("g%d", i))
+	}
+	names := map[string]string{}
+	for i, m := range q.Measures {
+		if m.As == "" || names[m.As] != "" {
+			return nil, fmt.Errorf("each measure has a name of its own: %w", api.ErrInvalid)
+		}
+		var expr string
+		switch m.Op {
+		case "count":
+			expr = "count(*)"
+			if m.Field != "" {
+				return nil, fmt.Errorf("count takes no field: %w", api.ErrInvalid)
+			}
+		case "sum", "avg", "min", "max":
+			k, ok := c.Kind(m.Field)
+			if !ok {
+				return nil, fmt.Errorf("unknown field %s in a measure: %w", m.Field, api.ErrInvalid)
+			}
+			numeric := k.Type == filter.Integer || k.Type == filter.Number
+			if (m.Op == "sum" || m.Op == "avg") && !numeric {
+				return nil, fmt.Errorf("%s of %s, which is not a number: %w", m.Op, m.Field, api.ErrInvalid)
+			}
+			if err := c.orderable(m.Field); err != nil {
+				return nil, err
+			}
+			col := c.column(m.Field, "")
+			switch {
+			case m.Op == "sum" && k.Type == filter.Integer:
+				expr = "sum(" + col + ")::bigint"
+			case m.Op == "sum" || m.Op == "avg":
+				expr = m.Op + "(" + col + ")::float8"
+			case k.Type == filter.Date:
+				expr = "to_char(" + m.Op + "(" + col + "), 'YYYY-MM-DD')"
+			default:
+				expr = m.Op + "(" + col + ")"
+			}
+		default:
+			return nil, fmt.Errorf("unknown measure %q: %w", m.Op, api.ErrInvalid)
+		}
+		names[m.As] = fmt.Sprintf("m%d", i)
+		sel = append(sel, fmt.Sprintf("%s AS m%d", expr, i))
+	}
+	var order []string
+	for _, o := range q.OrderBy {
+		col := ""
+		for i, g := range q.GroupBy {
+			if g == o.Field {
+				col = fmt.Sprintf("g%d", i)
+			}
+		}
+		if m, ok := names[o.Field]; ok {
+			col = m
+		}
+		if col == "" {
+			return nil, fmt.Errorf("aggregates order by a group field or a measure, not %s: %w", o.Field, api.ErrInvalid)
+		}
+		if o.Descending {
+			col += " DESC"
+		}
+		order = append(order, col)
+	}
+	sql := "SELECT " + strings.Join(sel, ", ") + " FROM " + c.Table + " WHERE " + cond
+	if len(group) > 0 {
+		sql += " GROUP BY " + strings.Join(group, ", ")
+	}
+	if len(order) > 0 {
+		sql += " ORDER BY " + strings.Join(order, ", ")
+	} else if len(group) > 0 {
+		sql += " ORDER BY " + strings.Join(group, ", ")
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > MaxLimit {
+		limit = MaxLimit
+	}
+	sql += fmt.Sprintf(" LIMIT %d", limit)
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, sql, ar...)
+	if err != nil {
+		return nil, queryErr(err)
+	}
+	defer rows.Close()
+	var out []Group
+	for rows.Next() {
+		vs, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		g := Group{Group: api.Values{}, Values: api.Values{}}
+		for i, name := range q.GroupBy {
+			v := vs[i]
+			if f := kinds[name]; f != nil {
+				if v, err = f.valueOut(v); err != nil {
+					return nil, err
+				}
+			} else if t, ok := v.(time.Time); ok {
+				v = t.UTC()
+			}
+			g.Group[name] = v
+		}
+		for i, m := range q.Measures {
+			v := vs[len(q.GroupBy)+i]
+			if t, ok := v.(time.Time); ok {
+				v = t.UTC()
+			}
+			g.Values[m.As] = v
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// HistoryEntry is one change of a row.
+type HistoryEntry struct {
+	Rev     uint64
+	At      time.Time
+	By      string
+	Changes map[string]FieldChange
+}
+
+// FieldChange is a field's value before and after; Set tells absent from
+// null.
+type FieldChange struct {
+	Before, After       api.Value
+	HasBefore, HasAfter bool
+}
+
+// History returns a row's changes, newest first.
+func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, limit int, after string) ([]HistoryEntry, string, error) {
+	c, w, err := d.prepare(ctx, a, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	rs, err := d.byIDs(ctx, c, w, [][16]byte{id}, true)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(rs) == 0 {
+		return nil, "", fmt.Errorf("no row %s in %s: %w", filter.FormatUUID(id), ref, api.ErrNotFound)
+	}
+	limit = limitOf(limit)
+	before := int64(1<<62 - 1)
+	if after != "" {
+		n, err := strconv.ParseInt(after, 10, 64)
+		if err != nil {
+			return nil, "", fmt.Errorf("a bad cursor: %w", api.ErrInvalid)
+		}
+		before = n
+	}
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT id, rev, at, principal, changes::text FROM rookery.history
+		WHERE plugin = $1 AND collection = $2 AND row_id = $3 AND id < $4 ORDER BY id DESC LIMIT $5`,
+		c.Plugin, c.Def.Name, id, before, limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []HistoryEntry
+	var last int64
+	for rows.Next() {
+		var hid, rev int64
+		var e HistoryEntry
+		var raw string
+		if err := rows.Scan(&hid, &rev, &e.At, &e.By, &raw); err != nil {
+			return nil, "", err
+		}
+		if len(out) == limit {
+			return out, strconv.FormatInt(last, 10), nil
+		}
+		e.Rev, e.At = uint64(rev), e.At.UTC()
+		v, err := dyn.Unmarshal([]byte(raw))
+		if err != nil {
+			return nil, "", err
+		}
+		e.Changes = map[string]FieldChange{}
+		if m, ok := v.(map[string]any); ok {
+			for k, x := range m {
+				ch, _ := x.(map[string]any)
+				var fc FieldChange
+				fc.Before, fc.HasBefore = ch["b"]
+				fc.After, fc.HasAfter = ch["a"]
+				e.Changes[k] = fc
+			}
+		}
+		out = append(out, e)
+		last = hid
+	}
+	return out, "", rows.Err()
+}
+
+// queryErr turns a refused value into ErrInvalid.
+func queryErr(err error) error {
+	if err != nil && isCheck(err) {
+		return fmt.Errorf("%v: %w", err, api.ErrInvalid)
+	}
+	return err
+}
