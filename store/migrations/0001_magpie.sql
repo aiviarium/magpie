@@ -618,8 +618,8 @@ CREATE TABLE magpie.setting_values (
     subject text DEFAULT ''::text NOT NULL,
     locked boolean DEFAULT false NOT NULL,
     CONSTRAINT setting_values_check2 CHECK (((value IS NULL) <> (sealed IS NULL))),
-    CONSTRAINT setting_values_lock_check CHECK (((NOT locked) OR (scope = ANY (ARRAY['default'::text, 'global'::text, 'host'::text, 'space'::text])))),
-    CONSTRAINT setting_values_scope_check CHECK ((scope = ANY (ARRAY['default'::text, 'global'::text, 'host'::text, 'space'::text, 'user'::text, 'member'::text]))),
+    CONSTRAINT setting_values_lock_check CHECK (((NOT locked) OR (scope = ANY (ARRAY['default'::text, 'global'::text, 'space'::text])))),
+    CONSTRAINT setting_values_scope_check CHECK ((scope = ANY (ARRAY['default'::text, 'global'::text, 'space'::text, 'user'::text, 'member'::text]))),
     CONSTRAINT setting_values_subject_check CHECK (((scope = ANY (ARRAY['default'::text, 'global'::text])) = (subject = ''::text)))
 );
 

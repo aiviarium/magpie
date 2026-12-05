@@ -110,14 +110,14 @@
   {
     "interface": "magpie.settings@1",
     "version": "1.0.0",
-    "hash": "01b2d0029495f784adcbd741b565a1d5b23aef48ca99df1c645a0141f9edaaa326",
+    "hash": "01c1829442a91d3ea209ce24abec84739a43b089897a468c0319be72d1237bcf7f",
     "implementers": "magpie.settings on node magpie",
     "vectors": "vectors/magpie.settings@1.json",
     "docs": "docs/magpie.settings@1.md",
     "types": 12,
     "services": 1,
     "methods": 5,
-    "sigils": 8
+    "sigils": 7
   },
   {
     "interface": "magpie.secrets@1",

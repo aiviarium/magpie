@@ -6,7 +6,7 @@ Settings that apps and Magpie declare, resolving from the person, the space, the
 
 - Version: 1.0.0
 - Implemented by: magpie.settings on node magpie
-- Hash: `01b2d0029495f784adcbd741b565a1d5b23aef48ca99df1c645a0141f9edaaa326`
+- Hash: `01c1829442a91d3ea209ce24abec84739a43b089897a468c0319be72d1237bcf7f`
 - Vectors: [vectors/magpie.settings@1.json](../vectors/magpie.settings@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -64,7 +64,6 @@ enum 128. Where a setting's value is set.
 | 129 | `global` | For the installation, by an administrator. |
 | 130 | `space` | For a space and the spaces in it, by those who manage it. |
 | 131 | `user` | For the caller alone. |
-| 132 | `host` | For one machine, by an administrator. |
 | 133 | `member` | For the caller alone, in one space. |
 | 134 | `deployment` | From the server's config file, just above the declared default. Not set through the API. |
 | 135 | `fixed` | Fixed by the server's config file, over every other layer. Not set through the API. |
@@ -78,7 +77,6 @@ struct 129. A setting.
 | 0 | `namespace` | string | The app, or magpie. |
 | 1 | `key` | string | The setting: <app>.<field> for an app's, or client.<app>.<name> for a client's own value in namespace magpie. |
 | 2 | `space` | [SpaceId](#spaceid), optional | Resolve it for this space. |
-| 3 | `host` | string, optional | Resolve it for this machine, by the host's id. |
 
 ### Setting
 
@@ -103,7 +101,6 @@ struct 131. A namespace's settings.
 |---|---|---|---|
 | 0 | `namespace` | string | The namespace. |
 | 1 | `space` | [SpaceId](#spaceid), optional | Resolve them for this space. |
-| 2 | `host` | string, optional | Resolve them for this machine, by the host's id. |
 
 ### SetSetting
 
@@ -116,8 +113,7 @@ struct 132. A value to set.
 | 2 | `scope` | [Scope](#scope) | Where. |
 | 3 | `space` | [SpaceId](#spaceid), optional | The space, for scopes space and member. |
 | 4 | `value` | [Value](#value) | The value. |
-| 5 | `host` | string, optional | The machine, for scope host. |
-| 6 | `locked` | bool, optional | End the chain here: for default, global, host and space values. |
+| 5 | `locked` | bool, optional | End the chain here: for default, global and space values. |
 
 ### ResetSetting
 
@@ -129,7 +125,6 @@ struct 133. A value to take away, so the next one shows through.
 | 1 | `key` | string | The setting. |
 | 2 | `scope` | [Scope](#scope) | Where. |
 | 3 | `space` | [SpaceId](#spaceid), optional | The space, for scopes space and member. |
-| 4 | `host` | string, optional | The machine, for scope host. |
 
 ### SettingLayer
 
@@ -139,10 +134,9 @@ struct 134. One layer of the chain a setting resolves through.
 |---|---|---|---|
 | 0 | `scope` | [Scope](#scope) | Its scope. |
 | 1 | `space` | [SpaceId](#spaceid), optional | The space, for scopes space and member. |
-| 2 | `host` | string, optional | The machine, for scope host. |
-| 3 | `set` | bool | Whether a value is set here. |
-| 4 | `value` | [Value](#value), optional | The value set here. Absent: none, or a secret one. |
-| 5 | `locked` | bool | Whether the value here ends the chain. |
+| 2 | `set` | bool | Whether a value is set here. |
+| 3 | `value` | [Value](#value), optional | The value set here. Absent: none, or a secret one. |
+| 4 | `locked` | bool | Whether the value here ends the chain. |
 
 ### SettingDeclaration
 

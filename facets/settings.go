@@ -22,7 +22,6 @@ import (
 //   - default: the namespace's owner (node:<namespace>) or
 //     an administrator;
 //   - global: an administrator;
-//   - host: an administrator, or those who manage the host;
 //   - space: those who manage the space;
 //   - user: the caller, for themselves;
 //   - member: the caller, for themselves in a space they may view.
@@ -57,14 +56,7 @@ func (c caller) ownPrincipal() string {
 	return ""
 }
 
-// hostIn reads a host's id as the hex its node is named by.
-func hostIn(v any) string {
-	s, _ := v.(string)
-	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "-", ""))
-}
-
-// target is where a read happens; a space needs view on it, a machine
-// too.
+// target is where a read happens; a space needs view on it.
 func (f *settingsFacet) target(ctx context.Context, c caller, in map[string]any) (settings.Target, error) {
 	t := settings.Target{Principal: c.ownPrincipal()}
 	if id, ok := uuidIn(in["space"]); ok {
@@ -72,12 +64,6 @@ func (f *settingsFacet) target(ctx context.Context, c caller, in map[string]any)
 			return t, err
 		}
 		t.Space = &id
-	}
-	if h := hostIn(in["host"]); h != "" {
-		if err := f.need(ctx, c, "host://"+h, api.LevelView); err != nil {
-			return t, err
-		}
-		t.Host = h
 	}
 	return t, nil
 }
@@ -90,8 +76,6 @@ func (f *settingsFacet) may(ctx context.Context, c caller, ns string, a settings
 		return c.ownsNamespace(ns)
 	case settings.ScopeGlobal:
 		return c.admin
-	case settings.ScopeHost:
-		return f.need(ctx, c, "host://"+a.Host, api.LevelManage) == nil
 	case settings.ScopeSpace:
 		return f.need(ctx, c, SpaceURI(a.Space), api.LevelManage) == nil
 	case settings.ScopeUser, settings.ScopeMember:
@@ -105,8 +89,6 @@ func (f *settingsFacet) layerOut(a settings.At, set bool, v any, locked bool) va
 	switch a.Scope {
 	case settings.ScopeSpace, settings.ScopeMember:
 		m["space"] = value.UUID(a.Space)
-	case settings.ScopeHost:
-		m["host"] = a.Host
 	}
 	if v != nil {
 		m["value"] = f.valueOut(v)
@@ -251,13 +233,6 @@ func (f *settingsFacet) at(ctx context.Context, c caller, ns string, in map[stri
 		if !c.admin {
 			return at, session.Errorf(status.PermissionDenied, "a global value is set by an administrator")
 		}
-	case settings.ScopeHost:
-		if at.Host = hostIn(in["host"]); at.Host == "" {
-			return at, invalid("a machine's value names the host")
-		}
-		if err := f.need(ctx, c, "host://"+at.Host, api.LevelManage); err != nil {
-			return at, err
-		}
 	case settings.ScopeSpace:
 		if err := space(api.LevelManage); err != nil {
 			return at, err
@@ -273,7 +248,7 @@ func (f *settingsFacet) at(ctx context.Context, c caller, ns string, in map[stri
 			}
 		}
 	default:
-		return at, invalid("a scope is default, global, host, space, user or member")
+		return at, invalid("a scope is default, global, space, user or member")
 	}
 	return at, nil
 }
@@ -282,8 +257,6 @@ func (f *settingsFacet) auditAt(ctx context.Context, c caller, action, ns, key s
 	switch at.Scope {
 	case settings.ScopeGlobal, settings.ScopeDefault:
 		f.audit(ctx, c, action, "app://"+ns, api.Values{"key": key, "scope": string(at.Scope)}, err)
-	case settings.ScopeHost:
-		f.audit(ctx, c, action, "host://"+at.Host, api.Values{"namespace": ns, "key": key}, err)
 	case settings.ScopeSpace:
 		f.audit(ctx, c, action, SpaceURI(at.Space), api.Values{"namespace": ns, "key": key}, err)
 	}
@@ -306,8 +279,6 @@ func (f *settingsFacet) changed(ctx context.Context, c caller, ns, key string, a
 	case settings.ScopeSpace:
 		aud.Space = SpaceURI(at.Space)
 		p["space"] = aud.Space
-	case settings.ScopeHost:
-		p["host"] = at.Host
 	}
 	src := c.Principal
 	f.d.Platform.Events().Publish(ctx, api.Event{Name: ChangedEvent, At: time.Now().UTC(), Source: src, Payload: p, Audience: aud})

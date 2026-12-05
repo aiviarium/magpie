@@ -2740,7 +2740,7 @@ export namespace storage {
 /** Settings that apps and Magpie declare, resolving from the person, the space, the installation and the default. */
 export namespace settings {
   /** Where a setting's value is set. */
-  export type Scope = "default" | "global" | "space" | "user" | "host" | "member" | "deployment" | "fixed"
+  export type Scope = "default" | "global" | "space" | "user" | "member" | "deployment" | "fixed"
 
   /** A setting. */
   export interface SettingKey {
@@ -2750,8 +2750,6 @@ export namespace settings {
     key: string
     /** Resolve it for this space. */
     space?: SpaceId
-    /** Resolve it for this machine, by the host's id. */
-    host?: string
   }
 
   /** A setting as it resolves for the caller. */
@@ -2780,8 +2778,6 @@ export namespace settings {
     namespace: string
     /** Resolve them for this space. */
     space?: SpaceId
-    /** Resolve them for this machine, by the host's id. */
-    host?: string
   }
 
   /** A value to set. */
@@ -2796,9 +2792,7 @@ export namespace settings {
     space?: SpaceId
     /** The value. */
     value: Value
-    /** The machine, for scope host. */
-    host?: string
-    /** End the chain here: for default, global, host and space values. */
+    /** End the chain here: for default, global and space values. */
     locked?: boolean
   }
 
@@ -2812,8 +2806,6 @@ export namespace settings {
     scope: Scope
     /** The space, for scopes space and member. */
     space?: SpaceId
-    /** The machine, for scope host. */
-    host?: string
   }
 
   /** One layer of the chain a setting resolves through. */
@@ -2822,8 +2814,6 @@ export namespace settings {
     scope: Scope
     /** The space, for scopes space and member. */
     space?: SpaceId
-    /** The machine, for scope host. */
-    host?: string
     /** Whether a value is set here. */
     set: boolean
     /** The value set here. Absent: none, or a secret one. */
@@ -3997,7 +3987,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.settings": {
     name: "magpie.settings",
     version: "1.0.0",
-    hash: "01b2d0029495f784adcbd741b565a1d5b23aef48ca99df1c645a0141f9edaaa326",
+    hash: "01c1829442a91d3ea209ce24abec84739a43b089897a468c0319be72d1237bcf7f",
     methods: {
       "Settings.get": { kind: "unary", level: "use", idempotent: true },
       "Settings.list": { kind: "unary", level: "use", idempotent: true },
