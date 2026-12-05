@@ -1,0 +1,16 @@
+# golangci-lint for the module (make lint).
+version: "2"
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  settings:
+    staticcheck:
+      # The interface documents are written in the idl package's small
+      # language, which reads best dot-imported.
+      dot-import-whitelist:
+        - github.com/aiviarium/magpie/interfaces/idl
+  exclusions:
+    presets:
+      # Close, Fprint and friends, whose errors nothing can act on.
+      - std-error-handling
+      - common-false-positives

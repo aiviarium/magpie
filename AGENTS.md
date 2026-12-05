@@ -2,6 +2,39 @@
 
 Magpie is the platform layer on Sparrow: application primitives (collections, entities, jobs, schedules, hooks, connections, blobs, events, settings and sealing) and the first-party apps built on them (documents, issues and messages).
 
+## Layout
+
+One Go module, `github.com/aiviarium/magpie`, at the root.
+
+| Path | What |
+| --- | --- |
+| `api/`, `api/apitest/` | The facilities contract the primitives and apps program against, and its conformance helpers |
+| `data/`, `entities/`, `settings/`, `blobs/`, `jobs/`, `events/`, `seal/`, `filter/`, `parts/` | The primitives |
+| `documents/`, `issues/`, `messages/`, `sources/` | The first-party apps on them |
+| `store/` | Postgres: the pool, the migrations and the schema |
+| `facets/` | The Sparrow facets that serve it all |
+| `interfaces/` | The interface definitions (`idl`, `conform`), and `cmd/gen`, which writes `vectors/`, `docs/` and `packages/api/src/index.ts` from them |
+| `packages/api/` | The generated TypeScript package for clients |
+| `packages/replica/` | The live documents' replica in TypeScript, not built yet |
+| `internal/` | Helpers: transactions, ids, names, ranks, signals |
+| `pgtest/` | A database per test, cloned from a migrated template |
+
+## Building and testing
+
+```bash
+make go-check            # build, vet, golangci-lint, gofmt, the generated files and the unit tests
+make test                # the tests that need no Postgres
+make pg-up               # a local Postgres for the tests; export what it prints
+make test-pg             # every test, on Postgres
+make gen                 # after changing interfaces/: vectors, docs and packages/api
+```
+
+The tests that need Postgres take it from `ROOKERY_TEST_POSTGRES` and skip without it, except in CI. `make pg-up PG_NAME=… PG_PORT=…` runs a container of your own on a shared machine.
+
+## CI
+
+`.github/workflows/ci.yml` runs `check`, `test` and `test-pg` side by side, chosen by the paths a change touches, and `ci` sums them up for branch protection. A pull request's run finishes within 5 minutes of the push; a change to the workflow or the Makefile keeps to that budget.
+
 ## Architecture rules
 
 - Magpie depends only on Sparrow. It must never depend on Rookery, Crow or Parrot, nor name them in code, config, interfaces, tests or comments.
