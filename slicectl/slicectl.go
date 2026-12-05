@@ -199,7 +199,11 @@ func (c *Controller) control(ctx context.Context) (*node.Node, *admin.Client, er
 		}
 		return nil, nil, fmt.Errorf("connect to the hub: %w", err)
 	}
-	ac, err := admin.NewClient(n.Session(), adminiface.SliceFacetPrefix+c.o.Slice)
+	sess := n.Session()
+	if sess == nil {
+		return nil, nil, errors.New("the controller's connection to the hub closed at once")
+	}
+	ac, err := admin.NewClient(sess, adminiface.SliceFacetPrefix+c.o.Slice)
 	if err != nil {
 		n.Close()
 		c.noSlice()
@@ -276,6 +280,14 @@ func (c *Controller) link(ctx context.Context) error {
 // hold serves the link and puts the slice's document back whenever
 // someone else changes it, until either session ends.
 func (c *Controller) hold(ctx context.Context, ctl *node.Node, ac *admin.Client, n *node.Node) error {
+	// A node whose connection closed has no session: take each once.
+	ns, cs := n.Session(), ctl.Session()
+	if ns == nil {
+		return errors.New("node " + c.o.Node + "'s session ended")
+	}
+	if cs == nil {
+		return errors.New("the controller's session ended")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w, err := ac.Watch(ctx)
@@ -303,9 +315,9 @@ func (c *Controller) hold(ctx context.Context, ctl *node.Node, ac *admin.Client,
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-n.Session().Done():
+		case <-ns.Done():
 			return errors.New("node " + c.o.Node + "'s session ended")
-		case <-ctl.Session().Done():
+		case <-cs.Done():
 			return errors.New("the controller's session ended")
 		case err := <-ended:
 			return fmt.Errorf("the slice's watch ended: %w", err)
@@ -325,7 +337,7 @@ func (c *Controller) hold(ctx context.Context, ctl *node.Node, ac *admin.Client,
 			// hub applied the revision, which a read after it shows.
 			cctx, cancel := c.call(ctx)
 			_, err = ac.Get(cctx)
-			if err == nil && isDone(n.Session().Done()) {
+			if err == nil && isDone(ns.Done()) {
 				err = errors.New("node " + c.o.Node + " lost its session under the new document")
 			}
 			if err != nil {
