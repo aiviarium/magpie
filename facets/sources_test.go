@@ -24,10 +24,10 @@ import (
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/sources"
-	"github.com/aiviarium/magpie/store"
 )
 
 func TestSourcesImplementsInterface(t *testing.T) {

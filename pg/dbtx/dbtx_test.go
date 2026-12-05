@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/magpie/internal/dbtx"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/dbtx"
+	"github.com/aiviarium/magpie/pg/pgtest"
 )
 
 // What runs in a transaction queries on it, savepoints included, and

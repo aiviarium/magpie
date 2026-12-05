@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"slices"
 	"testing"
 	"time"
@@ -11,10 +12,10 @@ import (
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/issues"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
-	"github.com/aiviarium/magpie/store"
 )
 
 func TestSeedIssuesWithoutPostgresIsQuiet(t *testing.T) {
@@ -38,7 +39,7 @@ func TestSeedProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set, err := settings.New(settings.Options{Pool: st.Pool(), Key: key, Builtin: []settings.Declaration{issues.Setting}})
+	set, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: st.Pool()}, Key: key, Builtin: []settings.Declaration{issues.Setting}})
 	if err != nil {
 		t.Fatal(err)
 	}

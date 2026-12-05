@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"github.com/aiviarium/magpie/pg/migrations"
+
 	"bytes"
 	"context"
 	"testing"
@@ -11,9 +13,9 @@ import (
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/api/apitest"
 	"github.com/aiviarium/magpie/jobs"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
-	"github.com/aiviarium/magpie/store"
 )
 
 func open(t *testing.T, url string, key *seal.Key) *store.Store {
@@ -65,7 +67,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("a migrated database migrates again: %d %v", n, err)
 	}
-	ms, _ := store.Migrations()
+	ms, _ := migrations.Migrations()
 	var have int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM magpie.schema_migrations").Scan(&have); err != nil || have != len(ms) {
 		t.Fatalf("%d migrations recorded, want %d (%v)", have, len(ms), err)

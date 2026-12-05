@@ -10,6 +10,8 @@
 package pgtest
 
 import (
+	"github.com/aiviarium/magpie/pg/migrations"
+
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -22,7 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/magpie/store"
+	"github.com/aiviarium/magpie/pg/store"
 )
 
 // Env is the variable that names the test server.
@@ -101,7 +103,7 @@ const templateLock int64 = 0x726f6f6b746d706c // "rooktmpl"
 // server: under a lock, in a scratch database renamed at the end, so a
 // template is never seen half made.
 func ensureTemplate(base string) (string, error) {
-	name := "rkt_template_" + store.MigrationsHash()
+	name := "rkt_template_" + migrations.Hash()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, base)

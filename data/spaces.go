@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Space is a space as a caller sees it.

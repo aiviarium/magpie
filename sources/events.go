@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/dyn"
 	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // The kinds of target.

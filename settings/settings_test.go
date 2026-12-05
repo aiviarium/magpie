@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
 )
@@ -41,7 +42,7 @@ func open(t *testing.T) (*settings.Settings, *pgxpool.Pool, context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := settings.New(settings.Options{Pool: pool, Key: key,
+	s, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: pool}, Key: key,
 		Builtin: []settings.Declaration{{Namespace: "magpie", Key: "magpie.motd", Title: "Message of the day", Type: "text", Default: "hello"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +291,7 @@ func TestServerConfigValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := settings.New(settings.Options{Pool: pool, Key: key,
+	s, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: pool}, Key: key,
 		Deployment: map[string]json.RawMessage{"notes.fontSize": json.RawMessage(`16`), "notes.wrap": json.RawMessage(`"not a boolean"`)},
 		Fixed:      map[string]json.RawMessage{"notes.theme": json.RawMessage(`"dark"`), "notes.apiToken": json.RawMessage(`"from-config"`)}})
 	if err != nil {
@@ -346,7 +347,7 @@ func TestServerConfigValues(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM magpie.setting_values WHERE scope IN ('deployment', 'fixed')").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("config values in the table: %d %v", n, err)
 	}
-	if _, err := settings.New(settings.Options{Pool: pool, Key: key, Fixed: map[string]json.RawMessage{"nodot": json.RawMessage(`1`)}}); err == nil {
+	if _, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: pool}, Key: key, Fixed: map[string]json.RawMessage{"nodot": json.RawMessage(`1`)}}); err == nil {
 		t.Fatal("a config key without a namespace")
 	}
 }

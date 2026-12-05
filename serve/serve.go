@@ -7,6 +7,8 @@
 package serve
 
 import (
+	"github.com/aiviarium/magpie/pg"
+
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -38,11 +40,11 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/parts"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/replica"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
 	"github.com/aiviarium/magpie/slicectl"
-	"github.com/aiviarium/magpie/store"
 )
 
 // Options configure Run.
@@ -113,7 +115,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer st.Close()
-	p, err := parts.Open(ctx, parts.Options{Pool: st.Pool(), Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
+	p, err := parts.Open(ctx, parts.Options{Storages: pg.Storages(st.Pool()), Pool: st.Pool(), Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
 		SettingsDefaults: c.Settings.Defaults, SettingsFixed: c.Settings.Fixed, Log: log})
 	if err != nil {
 		return err

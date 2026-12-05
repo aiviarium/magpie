@@ -16,10 +16,10 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/filter"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/dyn"
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/jobs"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // FieldOp is a change to one field that needs no old value from the

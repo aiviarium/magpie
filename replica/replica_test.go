@@ -13,7 +13,7 @@ import (
 
 	"github.com/aiviarium/magpie/api/apitest"
 	"github.com/aiviarium/magpie/documents"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/replica"
 )
 

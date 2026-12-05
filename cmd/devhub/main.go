@@ -48,7 +48,7 @@ import (
 	"github.com/aiviarium/sparrow/go/wire"
 
 	"github.com/aiviarium/magpie/config"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/serve"
 	"github.com/aiviarium/magpie/slicectl"

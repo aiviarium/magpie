@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	pgblobs "github.com/aiviarium/magpie/pg/blobs"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/blobs"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 )
 
 func TestBlobs(t *testing.T) {
@@ -27,7 +28,7 @@ func TestBlobs(t *testing.T) {
 	}
 	defer pool.Close()
 	dir := t.TempDir()
-	b, err := blobs.Open(blobs.Options{Pool: pool, Dir: dir, MaxSize: 1 << 20})
+	b, err := blobs.Open(blobs.Options{Storage: pgblobs.Storage{Pool: pool}, Dir: dir, MaxSize: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

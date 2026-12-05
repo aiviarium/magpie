@@ -30,8 +30,8 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/entities"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/ids"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // The URI schemes of repositories and change requests.

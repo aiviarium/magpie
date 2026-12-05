@@ -41,7 +41,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Signals tells of changes by key, as the store's listener hears them

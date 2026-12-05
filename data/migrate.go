@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Step is a change to an app's collection that a new definition cannot

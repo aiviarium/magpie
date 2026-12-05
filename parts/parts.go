@@ -27,8 +27,17 @@ import (
 	"github.com/aiviarium/magpie/sources"
 )
 
+// Storages are the parts' storage, from a backend (pg.Storages).
+type Storages struct {
+	Apps     apps.Storage
+	Blobs    blobs.Storage
+	Settings settings.Storage
+}
+
 // Options configure Open.
 type Options struct {
+	Storages Storages
+	// Pool is the database of the parts that reach it themselves still.
 	Pool     *pgxpool.Pool
 	Platform api.Facilities
 	Key      *seal.Key
@@ -96,16 +105,16 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Magpie), issues.Setting, messages.Setting),
+		p.Settings, e = settings.New(settings.Options{Storage: o.Storages.Settings, Key: o.Key, Builtin: append(slices.Clone(settings.Magpie), issues.Setting, messages.Setting),
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})
 	step("apps", func() (e error) {
-		p.Apps, e = apps.New(apps.Options{Pool: o.Pool, Data: p.Data, Settings: p.Settings})
+		p.Apps, e = apps.New(apps.Options{Storage: o.Storages.Apps, Data: p.Data, Settings: p.Settings})
 		return
 	})
 	step("blobs", func() (e error) {
-		p.Blobs, e = blobs.Open(blobs.Options{Pool: o.Pool, Dir: filepath.Join(o.DataDir, "blobs")})
+		p.Blobs, e = blobs.Open(blobs.Options{Storage: o.Storages.Blobs, Dir: filepath.Join(o.DataDir, "blobs")})
 		return
 	})
 	step("documents", func() (e error) {
