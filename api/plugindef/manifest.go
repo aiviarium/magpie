@@ -19,7 +19,17 @@ import (
 
 // APIVersion is the version of Rookery's plugin API, which a manifest's
 // requires.rookery is a range of.
-const APIVersion = "1.0.0"
+const APIVersion = "1.1.0"
+
+// ErrIncompatibleRookery reports that a plugin manifest requires a newer
+// Rookery plugin API version or capability than this release supports.
+var ErrIncompatibleRookery = fmt.Errorf("%w: incompatible rookery", api.ErrPrecondition)
+
+// Capabilities lists the optional/versioned Rookery plugin capabilities this
+// release provides, which plugin.json's requires.capabilities may require.
+var Capabilities = map[string]bool{
+	"plugin-sources": true, // rookery_plugin_source_kind / _location / _commit feature vars
+}
 
 // ManifestSchema is the JSON Schema of plugin.json, for editors.
 // ParseManifest checks the same rules in Go.
@@ -43,10 +53,13 @@ type Manifest struct {
 	Raw []byte `json:"-"`
 }
 
-// Requires are the version ranges a plugin needs.
+// Requires are the version ranges and capabilities a plugin needs.
 type Requires struct {
 	// Rookery is a range of APIVersion; "" takes any.
 	Rookery string `json:"rookery,omitempty"`
+	// Capabilities names Rookery capabilities this plugin needs, such as
+	// plugin-sources.
+	Capabilities []string `json:"capabilities,omitempty"`
 	// Plugins are other plugins by id, each with a range of versions.
 	Plugins map[string]string `json:"plugins,omitempty"`
 }
@@ -73,8 +86,9 @@ var Permissions = map[string]string{
 }
 
 var (
-	pluginID  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
-	semverish = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]*)?$`)
+	pluginID     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	capabilityID = regexp.MustCompile(`^[a-z][a-z0-9._:-]{0,63}$`)
+	semverish    = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]*)?$`)
 )
 
 // ValidID checks a plugin id: lowercase letters, digits and -, starting
@@ -86,9 +100,10 @@ func ValidID(id string) error {
 	return nil
 }
 
-// ParseManifest reads and checks plugin.json: no unknown fields, an id,
-// a name, a version, a definition and known permissions.
-func ParseManifest(b []byte) (*Manifest, error) {
+// ParseManifestSyntax reads and validates plugin.json's structure, entry
+// paths, permissions and requirement syntax without checking whether this
+// Rookery satisfies requires.rookery or requires.capabilities.
+func ParseManifestSyntax(b []byte) (*Manifest, error) {
 	m := &Manifest{}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -122,13 +137,19 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		}
 	}
 	if m.Requires.Rookery != "" {
-		ok, err := InRange(APIVersion, m.Requires.Rookery)
-		if err != nil {
+		if _, err := InRange(APIVersion, m.Requires.Rookery); err != nil {
 			return nil, fmt.Errorf("plugin %s: requires.rookery: %v: %w", m.ID, err, api.ErrInvalid)
 		}
-		if !ok {
-			return nil, fmt.Errorf("plugin %s needs Rookery's plugin API %s, and this Rookery has %s: %w", m.ID, m.Requires.Rookery, APIVersion, api.ErrPrecondition)
+	}
+	seenCaps := map[string]bool{}
+	for _, c := range m.Requires.Capabilities {
+		if !capabilityID.MatchString(c) {
+			return nil, fmt.Errorf("plugin %s: requires.capabilities: %q is not a capability name: %w", m.ID, c, api.ErrInvalid)
 		}
+		if seenCaps[c] {
+			return nil, fmt.Errorf("plugin %s: requires.capabilities names %q twice: %w", m.ID, c, api.ErrInvalid)
+		}
+		seenCaps[c] = true
 	}
 	for id, r := range m.Requires.Plugins {
 		if err := ValidID(id); err != nil {
@@ -137,6 +158,51 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		if _, err := InRange("0.0.0", r); err != nil {
 			return nil, fmt.Errorf("plugin %s: requires.plugins.%s: %v: %w", m.ID, id, err, api.ErrInvalid)
 		}
+	}
+	return m, nil
+}
+
+// CheckRookery verifies that this Rookery satisfies the manifest's required
+// Rookery plugin API range and capabilities, returning an error wrapping
+// ErrIncompatibleRookery (and api.ErrPrecondition) if not.
+func (m *Manifest) CheckRookery() error {
+	var problems []string
+	if m.Requires.Rookery != "" {
+		ok, err := InRange(APIVersion, m.Requires.Rookery)
+		if err != nil {
+			return fmt.Errorf("plugin %s: requires.rookery: %v: %w", m.ID, err, api.ErrInvalid)
+		}
+		if !ok {
+			problems = append(problems, fmt.Sprintf("plugin %s needs Rookery's plugin API %s, and this Rookery has %s", m.ID, m.Requires.Rookery, APIVersion))
+		}
+	}
+	var missing []string
+	for _, c := range m.Requires.Capabilities {
+		if !Capabilities[c] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) == 1 {
+		problems = append(problems, fmt.Sprintf("plugin %s requires Rookery capability %q, which this Rookery does not support", m.ID, missing[0]))
+	} else if len(missing) > 1 {
+		problems = append(problems, fmt.Sprintf("plugin %s requires Rookery capabilities %s, which this Rookery does not support", m.ID, strings.Join(missing, ", ")))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s: %w", strings.Join(problems, "; "), ErrIncompatibleRookery)
+	}
+	return nil
+}
+
+// ParseManifest reads and checks plugin.json: no unknown fields, an id,
+// a name, a version, a definition, known permissions, and compatible Rookery
+// requirements.
+func ParseManifest(b []byte) (*Manifest, error) {
+	m, err := ParseManifestSyntax(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.CheckRookery(); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

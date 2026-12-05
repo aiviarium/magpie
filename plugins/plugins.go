@@ -152,6 +152,9 @@ func (m *Manager) InstallDir(ctx context.Context, dir, source, commit string) (R
 // client half, and its record with the definition it was accepted with.
 func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	man, dir := in.Manifest, in.Dir
+	if err := man.CheckRookery(); err != nil {
+		return Record{}, err
+	}
 	if man.Entry.Client != "" {
 		mod, err := m.buildClient(ctx, man, dir)
 		if err != nil {

@@ -26,6 +26,11 @@
       "additionalProperties": false,
       "properties": {
         "rookery": { "description": "The range of Rookery's plugin API it works with, such as ^1.0.0.", "type": "string" },
+        "capabilities": {
+          "description": "Rookery capabilities it needs, such as plugin-sources.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9._:-]{0,63}$" }
+        },
         "plugins": {
           "description": "Other plugins it needs, by id, each with a version range.",
           "type": "object",

@@ -28,14 +28,27 @@ func TestManifest(t *testing.T) {
 		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"contributes":{}}`,
 		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"permissions":["root"]}`,
 		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":"soon"}}`,
+		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"capabilities":["Bad Cap"]}}`,
+		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"capabilities":["plugin-sources","plugin-sources"]}}`,
 		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"plugins":{"Y":"^1.0.0"}}}`,
 	} {
 		if _, err := plugindef.ParseManifest([]byte(bad)); !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}
-	if _, err := plugindef.ParseManifest([]byte(`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":">=2.0.0"}}`)); !errors.Is(err, api.ErrPrecondition) {
-		t.Errorf("a newer API: %v", err)
+	for _, unmet := range []string{
+		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":">=2.0.0"}}`,
+		`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"capabilities":["plugin-v2"]}}`,
+	} {
+		if _, err := plugindef.ParseManifestSyntax([]byte(unmet)); err != nil {
+			t.Errorf("ParseManifestSyntax(%s): %v", unmet, err)
+		}
+		if _, err := plugindef.ParseManifest([]byte(unmet)); !errors.Is(err, api.ErrPrecondition) || !errors.Is(err, plugindef.ErrIncompatibleRookery) {
+			t.Errorf("ParseManifest(%s): %v", unmet, err)
+		}
+	}
+	if m, err := plugindef.ParseManifest([]byte(`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":">=1.1.0","capabilities":["plugin-sources"]}}`)); err != nil || len(m.Requires.Capabilities) != 1 {
+		t.Errorf("supported requires: m=%+v err=%v", m, err)
 	}
 }
 
