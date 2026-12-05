@@ -3,7 +3,8 @@ module github.com/aiviarium/magpie
 go 1.27.0
 
 require (
-	github.com/aiviarium/sparrow/go v0.3.0
+	github.com/aiviarium/sparrow/go v0.4.0
+	github.com/descope/virtualwebauthn v1.0.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/jackc/pgx/v5 v5.9.2
@@ -17,7 +18,6 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
-	github.com/descope/virtualwebauthn v1.0.5 // indirect
 	github.com/dunglas/httpsfv v1.1.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.6 // indirect
 	github.com/go-chi/chi/v5 v5.5.0 // indirect

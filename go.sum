@@ -1,7 +1,5 @@
-github.com/aiviarium/sparrow/go v0.1.0 h1:0381Ojrmn+s2+hVP6vCBnlJLjkEi5hlvYa9Sw8W7s50=
-github.com/aiviarium/sparrow/go v0.1.0/go.mod h1:/Iv94COKpXjWG68zwO8TKr4CGGb+exy5HrcmamQYX4M=
-github.com/aiviarium/sparrow/go v0.3.0 h1:nl/q8rAYoo21+xgb2+xPMG8KwQbQET1Tb6czisI3JiM=
-github.com/aiviarium/sparrow/go v0.3.0/go.mod h1:rR5R2ZRMvdtXrzYurdQg8b4ot35BZE46rwquvTL8/ZI=
+github.com/aiviarium/sparrow/go v0.4.0 h1:FrMD8udR2P37HXNY19u1hOu5pgp8sw8AhQd/zJ6VaTU=
+github.com/aiviarium/sparrow/go v0.4.0/go.mod h1:rR5R2ZRMvdtXrzYurdQg8b4ot35BZE46rwquvTL8/ZI=
 github.com/bmatcuk/doublestar/v4 v4.10.7 h1:zcFCzVP2tosKRCXLXISX2dQ9YWXAvB3u7bhc1CDLc64=
 github.com/bmatcuk/doublestar/v4 v4.10.7/go.mod h1:xBQ8jztBU6kakFMg+8WGxn0c6z1fTSPVIjEY1Wr7jzc=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
