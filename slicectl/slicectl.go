@@ -208,12 +208,18 @@ func (c *Controller) control(ctx context.Context) (*node.Node, *admin.Client, er
 	return n, ac, nil
 }
 
+// Missing says what a hub's administrator adds to the hub's document so
+// that principal controls slice, which holds the facets of node.
+func Missing(slice, node, principal string) string {
+	return fmt.Sprintf("the hub has no slice %s for key %s, or no grant on it: ask its administrator to add "+
+		`"slices": {"%s": {"scope": ["%s.*"]}} and the grant ["%s", "%s%s", "manage"] to the hub's document`,
+		slice, principal, slice, node, principal, adminiface.SliceFacetPrefix, slice)
+}
+
 // noSlice records and, once per Warn, logs what the hub's administrator
 // has to add.
 func (c *Controller) noSlice() {
-	p := fmt.Sprintf("the hub has no slice %s for key %s, or no grant on it: ask its administrator to add "+
-		`"slices": {"%s": {"scope": ["%s.*"]}} and the grant ["%s", "%s%s", "manage"] to the hub's document`,
-		c.o.Slice, c.Principal(), c.o.Slice, c.o.Node, c.Principal(), adminiface.SliceFacetPrefix, c.o.Slice)
+	p := Missing(c.o.Slice, c.o.Node, c.Principal())
 	c.mu.Lock()
 	c.st.Problem = p
 	warn := time.Since(c.warned) >= c.o.Warn
