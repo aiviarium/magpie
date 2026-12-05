@@ -436,3 +436,40 @@ func TestBunChecksum(t *testing.T) {
 		t.Fatalf("an unlisted archive: %v", err)
 	}
 }
+
+// Joining a hub with --sign-in serves Magpie's own sign-in, makes the
+// first invite and says what the hub's administrator adds to trust it.
+func TestInstallJoinSignIn(t *testing.T) {
+	e := newEnv(t)
+	token := e.file("hub-admin-token", hubtest.BootstrapToken)
+	o := e.options(Answers{HubAdminTokenFile: token, SignIn: true, Host: "id.example.test", Redirects: []string{"https://hub.example.test:7443/"}})
+	o.Invite = func(context.Context) (string, time.Time, error) {
+		return "https://id.example.test:8443/invite#made-up", time.Now().Add(time.Hour), nil
+	}
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatalf("%v\n%s", err, e.out.String())
+	}
+	c, err := config.ReadServer(e.layout.ServerFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.SignIn
+	if !s.Enabled || s.Issuer != "https://id.example.test:8443" || s.IssuerID != "id.example.test" || s.Listen != ":8443" ||
+		!slices.Equal(s.Redirects, []string{"https://hub.example.test:7443/"}) {
+		t.Fatalf("signIn: %+v", s)
+	}
+	if !slices.Equal(c.Access.Admins, []string{"group:admin@id.example.test"}) || c.Hub.Link != hubLink {
+		t.Fatalf("server.json: %+v", c)
+	}
+	for _, w := range []string{"issuer    https://id.example.test:8443", "id        id.example.test", "client    magpie-client", "CA file", "invite#made-up"} {
+		if !strings.Contains(e.out.String(), w) {
+			t.Errorf("the output lacks %q:\n%s", w, e.out.String())
+		}
+	}
+
+	// Without a host it says what to pass.
+	err = (&Installer{a: Answers{Hub: hubLink, SignIn: true}}).check()
+	if err == nil || !strings.Contains(err.Error(), "--host") {
+		t.Fatalf("no host: %v", err)
+	}
+}

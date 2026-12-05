@@ -55,22 +55,23 @@ func (a *Answers) signInIssuer() string {
 }
 
 // signIn reports whether Magpie runs its own sign-in.
-func (a *Answers) signIn() bool { return a.OwnHub && !a.NoSignIn }
+func (a *Answers) signIn() bool { return (a.OwnHub || a.SignIn) && !a.NoSignIn }
 
 func (i *Installer) checkOwnHub(add func(what, fix string)) {
 	a := &i.a
 	if a.Hub != "" {
 		add("--own-hub and --hub both given", "pass one: --own-hub installs a hub here, --hub joins one")
 	}
+	if a.SignIn {
+		add("--sign-in with --own-hub", "leave --sign-in out: the own hub's sign-in is on unless --no-sign-in")
+	}
 	if a.Host == "" || strings.ContainsAny(a.Host, "/: ") {
 		add(fmt.Sprintf("%q is not a host name", a.Host), "pass --host with the DNS name or address people reach this server at")
 	}
-	for _, p := range []int{a.HubPort, a.SignInPort} {
-		if p < 1 || p > 65535 {
-			add(fmt.Sprintf("%d is not a port", p), "pass --hub-port and --sign-in-port with free ports")
-		}
+	if a.HubPort < 1 || a.HubPort > 65535 {
+		add(fmt.Sprintf("%d is not a port", a.HubPort), "pass --hub-port with a free port")
 	}
-	if a.HubPort == a.SignInPort {
+	if a.signIn() && a.HubPort == a.SignInPort {
 		add("the hub and the sign-in share a port", "pass different --hub-port and --sign-in-port")
 	}
 	if (a.TLSCert == "") != (a.TLSKey == "") {
@@ -84,6 +85,40 @@ func (i *Installer) checkOwnHub(add func(what, fix string)) {
 	}
 	if a.IssuerID != "" && !names.IsNodeID(a.IssuerID) {
 		add(fmt.Sprintf("%q is not an issuer id", a.IssuerID), "pass --issuer-id of lowercase letters, digits, dots and dashes")
+	}
+}
+
+// checkSignIn checks the answers of Magpie's own sign-in; with OwnHub,
+// checkOwnHub checks what they share with the hub.
+func (i *Installer) checkSignIn(add func(what, fix string)) {
+	a := &i.a
+	if a.SignInPort < 1 || a.SignInPort > 65535 {
+		add(fmt.Sprintf("%d is not a port", a.SignInPort), "pass --sign-in-port with a free port")
+	}
+	for _, r := range a.Redirects {
+		if u, err := url.Parse(r); err != nil || u.Scheme != "https" || u.Host == "" {
+			add(fmt.Sprintf("%q is not a redirect", r), "pass --redirect with an https:// URL")
+		}
+	}
+	if a.OwnHub {
+		return
+	}
+	if a.Host == "" || strings.ContainsAny(a.Host, "/: ") {
+		add(fmt.Sprintf("%q is not a host name", a.Host), "pass --host with the DNS name or address people reach the sign-in at")
+	}
+	if (a.TLSCert == "") != (a.TLSKey == "") {
+		add("only one of --tls-cert and --tls-key", "pass both, or neither for a self-signed certificate")
+	}
+}
+
+// printIssuer says what the hub's administrator adds for the hub to trust
+// the sign-in, when Magpie joins a hub.
+func (i *Installer) printIssuer() {
+	fmt.Fprintf(i.out, "The hub trusts Magpie's sign-in once its administrator adds the issuer:\n  issuer    %s\n  id        %s\n  client    %s\n",
+		i.a.signInIssuer(), i.a.IssuerID, signin.ClientID)
+	if i.a.TLSCert == "" {
+		sc := i.serverConfigValue()
+		fmt.Fprintf(i.out, "  CA file   %s (copy it to the hub; it signs the sign-in's certificate)\n", sc.CAFile())
 	}
 }
 

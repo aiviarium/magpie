@@ -317,7 +317,7 @@ func (i *Installer) serverConfigValue() config.Server {
 	}
 	if i.a.signIn() {
 		c.SignIn = config.SignIn{Enabled: true, Issuer: i.a.signInIssuer(), IssuerID: i.a.IssuerID,
-			Listen: ":" + strconv.Itoa(i.a.SignInPort), TLSCert: i.a.TLSCert, TLSKey: i.a.TLSKey}
+			Listen: ":" + strconv.Itoa(i.a.SignInPort), TLSCert: i.a.TLSCert, TLSKey: i.a.TLSKey, Redirects: i.a.Redirects}
 	}
 	return c
 }
@@ -328,7 +328,10 @@ func (i *Installer) serverConfig(context.Context) (string, error) {
 	c := i.serverConfigValue()
 	if cur, err := config.ReadServer(i.l.ServerFile()); err == nil {
 		c.Settings, c.Release = cur.Settings, cur.Release
-		c.SignIn.Redirects, c.SignIn.TrustedProxies, c.SignIn.Passwords = cur.SignIn.Redirects, cur.SignIn.TrustedProxies, cur.SignIn.Passwords
+		c.SignIn.TrustedProxies, c.SignIn.Passwords = cur.SignIn.TrustedProxies, cur.SignIn.Passwords
+		if len(c.SignIn.Redirects) == 0 {
+			c.SignIn.Redirects = cur.SignIn.Redirects
+		}
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

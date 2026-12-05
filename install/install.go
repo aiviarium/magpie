@@ -113,6 +113,12 @@ type Answers struct {
 	// TLSCert and TLSKey are the operator's certificate and key for the
 	// hub and the sign-in; without them both make their own.
 	TLSCert, TLSKey string
+	// SignIn serves Magpie's own sign-in when joining a hub, for the
+	// hub to trust; with OwnHub it is on unless NoSignIn.
+	SignIn bool
+	// Redirects are redirects besides loopback ones that the sign-in's
+	// client accepts, such as a web client's origin.
+	Redirects []string
 	// NoSignIn leaves Magpie's own sign-in off; OIDCIssuer is then the
 	// issuer the hub trusts instead, named IssuerID.
 	NoSignIn   bool
@@ -127,14 +133,14 @@ func (a *Answers) Defaults() {
 	if a.PostgresPort == 0 {
 		a.PostgresPort = 5434
 	}
-	if a.OwnHub {
-		if a.HubPort == 0 {
-			a.HubPort = 4443
-		}
+	if a.OwnHub && a.HubPort == 0 {
+		a.HubPort = 4443
+	}
+	if a.signIn() {
 		if a.SignInPort == 0 {
 			a.SignInPort = 8443
 		}
-		if a.IssuerID == "" && a.signIn() {
+		if a.IssuerID == "" {
 			a.IssuerID = a.Host
 		}
 	}
@@ -259,6 +265,8 @@ func Run(ctx context.Context, o Options) error {
 	fmt.Fprintf(i.out, "\nMagpie is installed (%s). Its state: magpie server status\n", round(time.Since(start)))
 	if i.a.OwnHub {
 		i.printLogin()
+	} else if i.a.signIn() {
+		i.printIssuer()
 	}
 	return nil
 }
@@ -284,6 +292,9 @@ func (i *Installer) check() error {
 		add("the hub link has no pin=", "ask the hub's administrator for the link with the pin of its certificate")
 	} else {
 		i.link = l
+	}
+	if i.a.signIn() {
+		i.checkSignIn(add)
 	}
 	for _, g := range append(append([]string{}, i.a.AdminGroups...), i.a.MemberGroups...) {
 		if !strings.HasPrefix(g, "group:") || !names.IsPrincipal(g) {
@@ -318,6 +329,9 @@ func (i *Installer) printPlan(steps []step) {
 		}
 	} else {
 		fmt.Fprintf(i.out, "  hub        %s\n", i.link.URL)
+		if i.a.signIn() {
+			fmt.Fprintf(i.out, "  sign-in    Magpie's own, %s, for the hub to trust\n", i.a.signInIssuer())
+		}
 	}
 	if i.a.Postgres() {
 		fmt.Fprintf(i.out, "  postgres   127.0.0.1:%d, in Docker\n", i.a.PostgresPort)
