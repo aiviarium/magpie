@@ -58,6 +58,15 @@ type Options struct {
 	Log           *slog.Logger
 }
 
+// ServerRuntimeOffReason is why a plugin with a server half is refused, or
+// stays inactive, while the server-side plugin runtime is off.
+const ServerRuntimeOffReason = "plugins.server_runtime_off"
+
+// ServerRuntimeOffMessage says why the plugin id's server half does not run.
+func ServerRuntimeOffMessage(id string) string {
+	return id + " has a server half, and the server-side plugin runtime is off on this server (server.json plugins.serverRuntime)"
+}
+
 // DefaultRestartWindow is how long recent plugin crashes stay counted
 // toward the five-restart limit.
 const DefaultRestartWindow = 10 * time.Minute
@@ -134,6 +143,19 @@ func New(o Options) *Manager {
 	}
 }
 
+// ServerRuntime reports whether plugins' server halves can run: the
+// manager has an extension host. Without one it keeps records, client halves
+// and interface documents, and refuses plugins with a server half.
+func (m *Manager) ServerRuntime() bool { return m.o.Host != nil }
+
+// markActive notes a plugin that has nothing to start as running. Only a
+// manager without a host does it: its plugins have no server half.
+func (m *Manager) markActive(rec Record, man *plugindef.Manifest) {
+	m.mu.Lock()
+	m.active[rec.ID] = &running{rec: rec, manifest: man}
+	m.mu.Unlock()
+}
+
 // Close cancels pending restarts and stops the manager's restart timers.
 func (m *Manager) Close() {
 	m.mu.Lock()
@@ -204,6 +226,9 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	if err := man.CheckRookery(); err != nil {
 		return Record{}, err
 	}
+	if man.Entry.Server != "" && m.o.Host == nil {
+		return Record{}, api.Fail(uint64(status.FailedPrecondition), ServerRuntimeOffReason, ServerRuntimeOffMessage(man.ID))
+	}
 	var mod *Module
 	if man.Entry.Client != "" {
 		var err error
@@ -238,6 +263,14 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 			m.activate(ctx, s, rec)
 		}
 	}
+	if m.o.Host == nil {
+		m.mu.Lock()
+		delete(m.active, man.ID)
+		m.mu.Unlock()
+		if rec.Enabled {
+			m.markActive(rec, man)
+		}
+	}
 	m.signal()
 	return m.o.Store.Get(ctx, man.ID)
 }
@@ -254,6 +287,11 @@ func (m *Manager) Uninstall(ctx context.Context, id string, _ bool) error {
 		}
 	}
 	m.unhandleAll(id)
+	if m.o.Host == nil {
+		m.mu.Lock()
+		delete(m.active, id)
+		m.mu.Unlock()
+	}
 	if m.o.Platform != nil {
 		n, err := m.o.Platform.Jobs().FailQueued(ctx, id+".", api.Failure{Code: uint64(status.FailedPrecondition),
 			Message: "plugin " + id + " was uninstalled", Reason: "plugin.uninstalled"})
@@ -301,6 +339,17 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, on bool) (Record, e
 				m.activate(ctx, s, rec)
 			} else {
 				m.deactivate(ctx, s, id)
+			}
+		}
+	} else {
+		m.mu.Lock()
+		delete(m.active, id)
+		m.mu.Unlock()
+		if man, err := plugindef.ParseManifest(rec.Manifest); err == nil && on {
+			if man.Entry.Server != "" {
+				m.fail(ctx, id, errors.New(ServerRuntimeOffMessage(id)))
+			} else {
+				m.markActive(rec, man)
 			}
 		}
 	}
@@ -373,6 +422,11 @@ func (m *Manager) Run(ctx context.Context) error {
 			}
 		}
 	}
+	if m.o.Host == nil {
+		m.runHostless(ctx, recs)
+		<-ctx.Done()
+		return nil
+	}
 	for {
 		changed := m.o.Host.Changed()
 		s := m.o.Host.Current()
@@ -405,6 +459,25 @@ func (m *Manager) Run(ctx context.Context) error {
 		case <-changed:
 		}
 	}
+}
+
+// runHostless is Run without an extension host: the plugins with a server
+// half get a Problem and stay inactive, the others count as running.
+func (m *Manager) runHostless(ctx context.Context, recs []Record) {
+	for _, r := range recs {
+		man, err := plugindef.ParseManifest(r.Manifest)
+		if err != nil || !r.Enabled {
+			continue
+		}
+		if man.Entry.Server != "" {
+			if msg := ServerRuntimeOffMessage(r.ID); r.Problem != msg {
+				m.fail(ctx, r.ID, errors.New(msg))
+			}
+			continue
+		}
+		m.markActive(r, man)
+	}
+	m.signal()
 }
 
 func (m *Manager) activateAll(ctx context.Context, s *session.Session) {

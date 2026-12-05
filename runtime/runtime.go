@@ -3,9 +3,9 @@
 // Options, and rookery/cmd wires the rest (plan section 17: cmd is where the domain
 // meets the platform's implementation).
 //
-// A Runtime runs on the leader only: its host's plugins publish their
-// facets on node rookery, which only the leader holds, and their jobs
-// run where the platform's jobs run.
+// A Runtime runs beside rookery serve: its host's plugins publish their
+// facets on node rookery, and their jobs run where the platform's jobs run.
+// Without the server-side runtime (Options.ServerRuntime) it has no host.
 package runtime
 
 import (
@@ -29,6 +29,11 @@ import (
 
 // Options configure a Runtime.
 type Options struct {
+	// ServerRuntime starts the extension host, which runs the plugins'
+	// server halves. Off, the runtime has no host: the manager keeps
+	// records, client halves and interface documents, evaluates
+	// definitions in the sandbox, and refuses a plugin with a server half.
+	ServerRuntime bool
 	// Platform runs the plugins' jobs.
 	Platform interface{ Jobs() api.Jobs }
 	// PlatformFacets builds the platform's facets that plugins call on
@@ -43,8 +48,9 @@ type Options struct {
 	Store plugins.Store
 	// SealKey seals the web keys. Nil serves no client halves.
 	SealKey *seal.Key
-	// Bun runs the extension host and builds client halves; "" finds it
-	// (exthost.FindBun).
+	// Bun runs the extension host, the sandbox and the building of client
+	// halves; "" finds it (exthost.FindBun). Without it only the extension
+	// host is refused: evaluating a definition says Bun is missing.
 	Bun string
 	// HostCommand runs the host; nil runs the embedded bundle, extracted
 	// under StateDir.
@@ -88,40 +94,42 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 		o.Bun, _ = exthost.FindBun()
 	}
 	r := &Runtime{o: o}
-	cmd := o.HostCommand
-	if cmd == nil {
-		if o.Bun == "" {
-			return nil, errors.New("runtime: bun is not installed, so plugins cannot run")
-		}
-		dir := o.StateDir
-		if dir == "" {
-			return nil, errors.New("runtime: a state directory is required for the extension host's bundle")
-		}
-		cmd = exthost.BundleCommand(o.Bun, filepath.Join(dir, "exthost"))
-	}
 	var mgr *plugins.Manager
-	r.Host = exthost.New(exthost.Options{
-		Command:     cmd,
-		Facets:      o.PlatformFacets,
-		ServeFacets: o.ServeFacets,
-		OnExited: func(plugin, message string) {
-			if mgr != nil {
-				mgr.Exited(plugin, message)
+	if o.ServerRuntime {
+		cmd := o.HostCommand
+		if cmd == nil {
+			if o.Bun == "" {
+				return nil, errors.New("runtime: bun is not installed, so plugins cannot run")
 			}
-		},
-		OnHandle: func(plugin string, k exthost.JobKind) error {
-			if mgr == nil {
-				return errors.New("the plugins are starting")
+			dir := o.StateDir
+			if dir == "" {
+				return nil, errors.New("runtime: a state directory is required for the extension host's bundle")
 			}
-			return mgr.Handle(plugin, k)
-		},
-		OnUnhandle: func(plugin, kind string) {
-			if mgr != nil {
-				mgr.Unhandle(plugin, kind)
-			}
-		},
-		Log: o.Log.With("part", "exthost"),
-	})
+			cmd = exthost.BundleCommand(o.Bun, filepath.Join(dir, "exthost"))
+		}
+		r.Host = exthost.New(exthost.Options{
+			Command:     cmd,
+			Facets:      o.PlatformFacets,
+			ServeFacets: o.ServeFacets,
+			OnExited: func(plugin, message string) {
+				if mgr != nil {
+					mgr.Exited(plugin, message)
+				}
+			},
+			OnHandle: func(plugin string, k exthost.JobKind) error {
+				if mgr == nil {
+					return errors.New("the plugins are starting")
+				}
+				return mgr.Handle(plugin, k)
+			},
+			OnUnhandle: func(plugin, kind string) {
+				if mgr != nil {
+					mgr.Unhandle(plugin, kind)
+				}
+			},
+			Log: o.Log.With("part", "exthost"),
+		})
+	}
 	if o.SealKey != nil {
 		s, err := plugins.NewSigner(ctx, o.Store, o.SealKey)
 		if err != nil {
@@ -142,8 +150,13 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 }
 
 // Link is the extension host's session, for the built-in host halves'
-// Go sides.
-func (r *Runtime) Link() exthost.Link { return r.Host }
+// Go sides; nil without the server-side runtime.
+func (r *Runtime) Link() exthost.Link {
+	if r.Host == nil {
+		return nil
+	}
+	return r.Host
+}
 
 // Run runs the host and the plugins until ctx ends; call it on the
 // leader.
@@ -151,7 +164,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errc := make(chan error, 2)
 	wg.Add(2)
-	go func() { defer wg.Done(); errc <- r.Host.Run(ctx) }()
+	go func() {
+		defer wg.Done()
+		if r.Host == nil {
+			errc <- nil
+			return
+		}
+		errc <- r.Host.Run(ctx)
+	}()
 	go func() { defer wg.Done(); errc <- r.Plugins.Run(ctx) }()
 	for _, dir := range r.o.Builtin {
 		if _, err := r.Plugins.InstallDir(ctx, dir, "builtin", ""); err != nil {
