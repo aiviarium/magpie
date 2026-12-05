@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/transport/pipe"
 
@@ -45,7 +46,7 @@ func Fetch(ctx context.Context, socket string) (*Status, error) {
 	s.Revision, _ = m["revision"].(uint64)
 	s.Problem, _ = m["problem"].(string)
 	s.Documents, _ = m["documents"].(string)
-	if t, ok := m["since"].(time.Time); ok {
+	if t, ok := timeOf(m["since"]); ok {
 		s.Since = &t
 	}
 	return s, nil
@@ -69,8 +70,19 @@ func Invite(ctx context.Context, socket string, admin bool, name, email string, 
 		return "", time.Time{}, err
 	}
 	link, _ := m["link"].(string)
-	exp, _ := m["expiresAt"].(time.Time)
+	exp, _ := timeOf(m["expiresAt"])
 	return link, exp, nil
+}
+
+// timeOf reads a time as a call's answer carries it.
+func timeOf(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case cbor.Time:
+		return t.Time().UTC(), true
+	case time.Time:
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 // callLocal calls a method of magpie.local on socket, with an argument of
@@ -104,11 +116,15 @@ func callLocal(ctx context.Context, socket, method, inType string, in map[string
 
 // linked waits until magpie serve has dialed in to the hub, or says what
 // keeps it from the hub.
-func (i *Installer) linked(ctx context.Context) (string, error) {
-	fetch := i.o.Linked
-	if fetch == nil {
-		fetch = func(ctx context.Context) (*Status, error) { return Fetch(ctx, config.SocketPath) }
+func (i *Installer) fetch() func(ctx context.Context) (*Status, error) {
+	if i.o.Linked != nil {
+		return i.o.Linked
 	}
+	return func(ctx context.Context) (*Status, error) { return Fetch(ctx, config.SocketPath) }
+}
+
+func (i *Installer) linked(ctx context.Context) (string, error) {
+	fetch := i.fetch()
 	var last *Status
 	err := poll(ctx, "magpie serve", ReadyTimeout, time.Second, func(ctx context.Context) error {
 		s, err := fetch(ctx)

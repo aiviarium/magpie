@@ -4,16 +4,22 @@ package config
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/aiviarium/sparrow/go/client"
 	"github.com/aiviarium/sparrow/go/names"
+	"github.com/aiviarium/sparrow/go/node"
 )
 
 // Paths of an installed server.
@@ -65,6 +71,34 @@ type Hub struct {
 	// LinkCredentialFile is node magpie's link credential, made on first
 	// start (default DataDir/secrets/link-credential).
 	LinkCredentialFile string `json:"linkCredentialFile,omitempty"`
+	// TLSPin is the hex SHA-256 of the hub's SubjectPublicKeyInfo, which
+	// replaces the check of its certificate chain: the hub of --own-hub
+	// with its self-signed certificate, whose key stays.
+	TLSPin string `json:"tlsPin,omitempty"`
+	// Address is where to dial the link's host, such as 127.0.0.1:4443
+	// for the hub of --own-hub, whose name may not resolve on the server
+	// itself. The link's host still names the hub to it.
+	Address string `json:"address,omitempty"`
+}
+
+// DialOptions are the options to dial the hub of link with.
+func (h Hub) DialOptions(link *client.NodeLink) node.DialOptions {
+	o := link.DialOptions()
+	t := &http.Transport{}
+	if pin, err := hex.DecodeString(h.TLSPin); err == nil && len(pin) == 32 {
+		o.TLSConfig = client.PinnedTLS(pin)
+		t.TLSClientConfig = client.PinnedTLS(pin)
+	}
+	if h.Address != "" {
+		addr := h.Address
+		t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}
+	}
+	if t.TLSClientConfig != nil || t.DialContext != nil {
+		o.HTTPClient = &http.Client{Transport: t}
+	}
+	return o
 }
 
 // Access names the hub's groups that use and manage Magpie.

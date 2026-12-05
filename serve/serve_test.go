@@ -15,12 +15,10 @@ import (
 
 	"github.com/aiviarium/sparrow/go/adminiface"
 	"github.com/aiviarium/sparrow/go/keyauth"
-	"github.com/aiviarium/sparrow/go/node"
-	"github.com/aiviarium/sparrow/go/transport/pipe"
 
 	"github.com/aiviarium/magpie/cli"
 	"github.com/aiviarium/magpie/config"
-	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/install"
 	"github.com/aiviarium/magpie/internal/hubtest"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
@@ -89,36 +87,18 @@ func TestServe(t *testing.T) {
 	}
 	stop := start()
 
-	mo := h.Client(hubtest.MemberToken)
+	mo := h.ClientSeeing(hubtest.MemberToken, "magpie.spaces")
 	if _, err := mo.Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
 		t.Fatalf("a member lists spaces: %v", err)
 	}
 
-	local := func() map[string]any {
-		t.Helper()
-		conn, err := pipe.DialUnix(ctx, socket, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := node.New(node.Options{})
-		if err := n.Connect(ctx, conn, false); err != nil {
-			t.Fatal(err)
-		}
-		defer n.Close()
-		out, err := n.Call(ctx, "magpie.local", "Local.status", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, err := sval.New(n.Session().PeerFacet("magpie.local")).Fields("LocalStatus", out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
+	st, err := install.Fetch(ctx, socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	st := local()
-	if st["linked"] != true || st["slice"] != "magpie" || st["controller"] != key.Principal() || st["version"] != "1.2.3-test" ||
-		st["migration"] == uint64(0) || st["problem"] != nil {
-		t.Fatalf("the local status: %v", st)
+	if !st.Linked || st.Since == nil || st.Since.IsZero() || st.Slice != "magpie" || st.Controller != key.Principal() || st.Version != "1.2.3-test" ||
+		st.Migration == 0 || st.Problem != "" {
+		t.Fatalf("the local status: %+v", st)
 	}
 	cred, err := os.ReadFile(c.Hub.LinkCredentialFile)
 	if err != nil {
@@ -140,7 +120,7 @@ func TestServe(t *testing.T) {
 	if after, err := sc.Get(ctx); err != nil || after.Revision != before.Revision {
 		t.Fatalf("a restart committed the slice again: %v %v", after, err)
 	}
-	if _, err := h.Client(hubtest.MemberToken).Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
+	if _, err := h.ClientSeeing(hubtest.MemberToken, "magpie.spaces").Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
 		t.Fatalf("a member lists spaces after a restart: %v", err)
 	}
 }
@@ -234,7 +214,7 @@ func TestServeSignIn(t *testing.T) {
 
 	var out bytes.Buffer
 	if code := cli.Run(ctx, &cli.Env{Stdout: &out, Stderr: &out}, []string{"account", "invite", "--local", "--admin", "--socket", socket}); code != 0 ||
-		!strings.HasPrefix(out.String(), "https://localhost:8443/invite#") {
+		!strings.HasPrefix(out.String(), "https://localhost:8443/invite#") || strings.Contains(out.String(), "0001") {
 		t.Fatalf("account invite: %d %s", code, out.String())
 	}
 }

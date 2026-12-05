@@ -29,8 +29,15 @@ func commands() []command {
 	return []command{
 		{"serve", "[--config FILE] [--socket PATH]", "run Magpie: node magpie of its hub, and the local socket", runServe},
 		{"account invite", "--local [--admin] [--name NAME] [--email ADDRESS] [--hours N]", "invite a person to Magpie's own sign-in", runAccountInvite},
-		{"server install", "--hub LINK [FLAGS]", "install Magpie on this server, joining a hub that exists (--plan prints what would be done)", runServerInstall},
+		{"server install", "--hub LINK | --own-hub --host NAME [FLAGS]", "install Magpie on this server, joining a hub or with a hub of its own (--plan prints what would be done)", runServerInstall},
 		{"server status", "[--json] [--socket PATH]", "how magpie serve is: its version, the store's schema and its link to the hub", runServerStatus},
+		{"server check-release", "[--local]", "look for a newer release now, and show the server's version and last upgrade", runServerCheckRelease},
+		{"server set-auto-upgrade", "on|off [--local]", "let the server upgrade itself to newer releases, or not", runServerSetAutoUpgrade},
+		{"server upgrade", "[--version V] [--force] [--local]", "upgrade the server to a release, rolling back if it does not come up", runServerUpgrade},
+		{"server upgrade-apply", "", "the upgrade unit's: upgrade as root as magpie serve asked", runServerUpgradeApply},
+		{"server refresh", "", "bring the units and Bun in step with this program (the upgrade runs it)", runServerRefresh},
+		{"login", "[--hub URL --pin PIN [--sign-in-ca-pin PIN]] [--device]", "sign in to the hub for the server commands", runLogin},
+		{"logout", "", "forget the hub's sign-in", runLogout},
 		{"version", "[--json]", "print the version, or with --json the release manifest (release.json)", runVersion},
 		{"help", "[COMMAND] [--markdown]", "explain a command, or list them all", runHelp},
 	}

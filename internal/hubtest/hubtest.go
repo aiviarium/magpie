@@ -14,6 +14,7 @@ import (
 	"github.com/aiviarium/sparrow/go/hub"
 	"github.com/aiviarium/sparrow/go/names"
 	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/transport/mem"
 	"github.com/aiviarium/sparrow/go/wire"
 )
@@ -77,7 +78,38 @@ func (h *Hub) Connect(ctx context.Context, n *node.Node, trusted bool) error {
 // Client connects a client with a static token, closed with the test.
 func (h *Hub) Client(token string) *node.Node {
 	h.T.Helper()
-	n := node.New(node.Options{Auth: &wire.Auth{Scheme: "bearer", Credentials: cbor.AppendText(nil, token)}})
+	return h.client(token, nil)
+}
+
+// ClientSeeing connects a client with a static token once the hub shows
+// it facet. A node that has just dialed in may reach the hub's schema a
+// moment after its dial returns; the hub then sends its clients a
+// schema update.
+func (h *Hub) ClientSeeing(token, facet string) *node.Node {
+	h.T.Helper()
+	changed := make(chan struct{}, 1)
+	n := h.client(token, func(c *session.Config) {
+		c.OnPeerSchemaUpdate = func(context.Context, *session.Session, *session.PeerSchemaUpdate) error {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+			return nil
+		}
+	})
+	for !Sees(n, facet) {
+		select {
+		case <-changed:
+		case <-h.Ctx.Done():
+			h.T.Fatalf("the hub does not show %s to the holder of %s", facet, token)
+		}
+	}
+	return n
+}
+
+func (h *Hub) client(token string, cfg func(*session.Config)) *node.Node {
+	h.T.Helper()
+	n := node.New(node.Options{Auth: &wire.Auth{Scheme: "bearer", Credentials: cbor.AppendText(nil, token)}, Session: cfg})
 	if err := h.Connect(h.Ctx, n, false); err != nil {
 		h.T.Fatal(err)
 	}

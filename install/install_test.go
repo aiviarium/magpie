@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,7 +163,7 @@ func (e *env) options(a Answers) Options {
 			return zipped, nil
 		},
 		Linked: func(context.Context) (*Status, error) {
-			return &Status{Linked: true, Slice: "magpie", Revision: 3}, nil
+			return &Status{Linked: true, Slice: "magpie", Revision: 3, Version: "test"}, nil
 		}}
 }
 
@@ -283,7 +284,7 @@ func TestInstallJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Hub.Link != hubLink || c.Hub.KeyFile != filepath.Join(e.layout.Secrets(), controllerFile) || c.Documents.Bun != e.layout.Bun() ||
-		c.Database.URLFile != filepath.Join(e.layout.Secrets(), databaseURLFile) || len(c.Access.Admins) != 1 || c.Access.Admins[0] != hubtest.AdminGroup {
+		c.Database.URLFile != filepath.Join(e.layout.Secrets(), DatabaseURLFile) || len(c.Access.Admins) != 1 || c.Access.Admins[0] != hubtest.AdminGroup {
 		t.Fatalf("server.json: %+v", c)
 	}
 	unit, err := os.ReadFile(filepath.Join(e.layout.UnitDir, ServeUnit))
@@ -295,7 +296,7 @@ func TestInstallJoin(t *testing.T) {
 			t.Errorf("the unit lacks %q:\n%s", w, unit)
 		}
 	}
-	for _, f := range []string{sealKeyFile, controllerFile, linkCredFile, databaseURLFile, postgresPass} {
+	for _, f := range []string{sealKeyFile, controllerFile, linkCredFile, DatabaseURLFile, postgresPass} {
 		if fi, err := os.Stat(filepath.Join(e.layout.Secrets(), f)); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("secret %s: %v %v", f, fi, err)
 		}
@@ -343,6 +344,20 @@ func TestInstallJoin(t *testing.T) {
 	if snap, err := e.hub.Admin("").Get(e.hub.Ctx); err != nil || snap.Revision != rev {
 		t.Fatalf("a second run committed the hub's document again: %v %v", snap, err)
 	}
+
+	// install.sh put a new program in place first: the serve that runs
+	// the old one is restarted.
+	before = len(e.sys.cmds)
+	o := e.options(Answers{IssuerID: hubtest.Issuer, HubAdminTokenFile: token})
+	o.Linked = func(context.Context) (*Status, error) {
+		return &Status{Linked: true, Slice: "magpie", Version: "0.0.9"}, nil
+	}
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(e.sys.cmds[before:], "systemctl restart "+ServeUnit) {
+		t.Errorf("a serve of another version was not restarted: %v", e.sys.cmds[before:])
+	}
 	if !strings.Contains(e.out.String(), "up to date") || !strings.Contains(e.out.String(), "slice magpie is there") {
 		t.Errorf("second run output:\n%s", e.out.String())
 	}
@@ -373,7 +388,7 @@ func TestInstallOwnDatabase(t *testing.T) {
 	if unit, _ := os.ReadFile(filepath.Join(e.layout.UnitDir, ServeUnit)); strings.Contains(string(unit), "docker") {
 		t.Errorf("the unit waits for Docker:\n%s", unit)
 	}
-	for _, f := range []string{postgresPass, databaseURLFile} {
+	for _, f := range []string{postgresPass, DatabaseURLFile} {
 		if _, err := os.Stat(filepath.Join(e.layout.Secrets(), f)); err == nil {
 			t.Errorf("made %s without Postgres", f)
 		}

@@ -111,7 +111,7 @@ func (c *Certs) Renew() error {
 	if err != nil {
 		return err
 	}
-	c.set(&tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf})
+	c.set(&tls.Certificate{Certificate: [][]byte{der, c.ca.Raw}, PrivateKey: key, Leaf: leaf})
 	return nil
 }
 

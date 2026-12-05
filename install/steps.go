@@ -21,6 +21,7 @@ import (
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/serve"
+	"github.com/aiviarium/magpie/upgrade"
 )
 
 func (i *Installer) steps() []step {
@@ -38,11 +39,25 @@ func (i *Installer) steps() []step {
 	if !i.a.NoLiveDocuments {
 		s = append(s, step{"bun", "Bun " + BunVersion + " as " + i.l.Bun() + ", checked against its SHASUMS256.txt", i.bun})
 	}
-	return append(s,
+	if i.a.OwnHub {
+		s = append(s,
+			step{"sparrow", "Sparrow's newest release that suits this Magpie as " + i.l.Sparrow() + ", checked against its signed SHA256SUMS", i.sparrow},
+			step{"hub config", i.l.hubConfig() + " and the hub's bootstrap credential", i.hubConfig},
+			step{"hub start", HubUnit + " on port " + strconv.Itoa(i.a.HubPort) + "; wait for its pin", i.startHub})
+	}
+	hub := "the slice " + config.DefaultSlice + " of the hub, added with --hub-admin-token-file when the hub lacks it"
+	if i.link != nil {
+		hub = "the slice " + config.DefaultSlice + " of " + i.link.URL + ", added with --hub-admin-token-file when the hub lacks it"
+	}
+	s = append(s,
 		step{"server config", i.l.ServerFile(), i.serverConfig},
-		step{"hub", "the slice " + config.DefaultSlice + " of " + i.link.URL + ", added with --hub-admin-token-file when the hub lacks it", i.hub},
-		step{"units", ServeUnit, i.units},
+		step{"hub", hub, i.hub},
+		step{"units", ServeUnit + " and the upgrade's " + upgrade.UpgradePath, i.units},
 		step{"linked", "wait until magpie serve has dialed in to the hub", i.linked})
+	if i.a.signIn() {
+		s = append(s, step{"first invite", "the first administrator's invite, kept in " + i.secretPath(firstInviteFile), i.firstInvite})
+	}
+	return s
 }
 
 func (i *Installer) account(ctx context.Context) (string, error) {
@@ -112,7 +127,8 @@ func (i *Installer) directories(context.Context) (string, error) {
 		path     string
 		mode     os.FileMode
 		uid, gid int
-	}{{i.l.Etc, 0o755, root[0], root[1]}, {i.l.Data, 0o750, uid, gid}, {i.l.Secrets(), 0o700, uid, gid}, {i.l.Lib, 0o755, root[0], root[1]}} {
+	}{{i.l.Etc, 0o755, root[0], root[1]}, {i.l.Data, 0o750, uid, gid}, {i.l.Secrets(), 0o700, uid, gid}, {i.l.Lib, 0o755, root[0], root[1]},
+		{i.l.Upgrade().Dir, 0o755, root[0], root[1]}, {i.l.Upgrade().RequestDir, 0o750, uid, gid}} {
 		c, err := ensureDir(d.path, d.mode, d.uid, d.gid)
 		if err != nil {
 			return "", err
@@ -230,7 +246,7 @@ func (i *Installer) databaseURL() string {
 	if i.a.DatabaseURLFile != "" {
 		return i.a.DatabaseURLFile
 	}
-	return i.secretPath(databaseURLFile)
+	return i.secretPath(DatabaseURLFile)
 }
 
 func (i *Installer) secrets(context.Context) (string, error) {
@@ -256,7 +272,7 @@ func (i *Installer) secrets(context.Context) (string, error) {
 			return "", err
 		}
 		url := fmt.Sprintf("postgres://%s:%s@127.0.0.1:%d/%s?sslmode=disable", DatabaseName, pw, i.a.PostgresPort, DatabaseName)
-		if _, err := i.ensureSecret(databaseURLFile, func() string { return url }); err != nil {
+		if _, err := i.ensureSecret(DatabaseURLFile, func() string { return url }); err != nil {
 			return "", err
 		}
 	}
@@ -286,22 +302,33 @@ func (i *Installer) secrets(context.Context) (string, error) {
 	return "made " + strings.Join(made, ", "), nil
 }
 
-// serverConfig writes server.json, keeping what an administrator set in it
-// by hand that the install has no flag for.
-func (i *Installer) serverConfig(context.Context) (string, error) {
+// serverConfigValue is the server.json the answers make.
+func (i *Installer) serverConfigValue() config.Server {
 	c := config.Server{
 		DataDir:       i.l.Data,
 		SecretKeyFile: i.secretPath(sealKeyFile),
 		Database:      config.Database{URLFile: i.databaseURL()},
-		Hub:           config.Hub{Link: i.a.Hub, KeyFile: i.secretPath(controllerFile), Slice: config.DefaultSlice},
+		Hub:           config.Hub{Link: i.a.Hub, KeyFile: i.secretPath(controllerFile), Slice: config.DefaultSlice, TLSPin: i.hubPin, Address: i.hubAddress},
 		Access:        config.Access{Admins: nonNil(i.a.AdminGroups), Members: nonNil(i.a.MemberGroups)},
 		Release:       config.Release{Repo: "aiviarium/magpie"},
 	}
 	if !i.a.NoLiveDocuments {
 		c.Documents.Bun = i.l.Bun()
 	}
+	if i.a.signIn() {
+		c.SignIn = config.SignIn{Enabled: true, Issuer: i.a.signInIssuer(), IssuerID: i.a.IssuerID,
+			Listen: ":" + strconv.Itoa(i.a.SignInPort), TLSCert: i.a.TLSCert, TLSKey: i.a.TLSKey}
+	}
+	return c
+}
+
+// serverConfig writes server.json, keeping what an administrator set in it
+// by hand that the install has no flag for.
+func (i *Installer) serverConfig(context.Context) (string, error) {
+	c := i.serverConfigValue()
 	if cur, err := config.ReadServer(i.l.ServerFile()); err == nil {
 		c.Settings, c.Release = cur.Settings, cur.Release
+		c.SignIn.Redirects, c.SignIn.TrustedProxies, c.SignIn.Passwords = cur.SignIn.Redirects, cur.SignIn.TrustedProxies, cur.SignIn.Passwords
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

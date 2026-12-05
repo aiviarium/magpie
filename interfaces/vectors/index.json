@@ -238,5 +238,17 @@
     "services": 2,
     "methods": 11,
     "sigils": 4
+  },
+  {
+    "interface": "magpie.server@1",
+    "version": "1.0.0",
+    "hash": "013c1cf6a05142a8d0f23ed7ee1f299f994dcf1d82aaf2d25bd7b5f1a5a1e46c86",
+    "implementers": "magpie.server on node magpie",
+    "vectors": "vectors/magpie.server@1.json",
+    "docs": "docs/magpie.server@1.md",
+    "types": 9,
+    "services": 1,
+    "methods": 4,
+    "sigils": 5
   }
 ]

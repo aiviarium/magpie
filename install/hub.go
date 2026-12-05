@@ -28,7 +28,7 @@ func (i *Installer) connect(ctx context.Context, n *node.Node) error {
 	if i.o.Connect != nil {
 		return i.o.Connect(ctx, n)
 	}
-	return n.Dial(ctx, i.link.URL, i.link.DialOptions())
+	return n.Dial(ctx, i.link.URL, config.Hub{TLSPin: i.hubPin, Address: i.hubAddress}.DialOptions(i.link))
 }
 
 // reaches reports whether key can reach the facet of the slice: false

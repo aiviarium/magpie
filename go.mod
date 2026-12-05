@@ -1,9 +1,9 @@
 module github.com/aiviarium/magpie
 
-go 1.26.0
+go 1.27.0
 
 require (
-	github.com/aiviarium/sparrow/go v0.1.0
+	github.com/aiviarium/sparrow/go v0.3.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/jackc/pgx/v5 v5.9.2
