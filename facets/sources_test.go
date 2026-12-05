@@ -77,6 +77,7 @@ type sourceEnv struct {
 	so      *sval.Types
 	vt      *sval.Types
 	project [16]byte
+	hosts   *[]sources.Host
 }
 
 func newSourceEnv(t *testing.T) *sourceEnv {
@@ -99,7 +100,9 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
+	var hosts []sources.Host
+	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second,
+		Hosts: func(context.Context) ([]sources.Host, error) { return hosts, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +135,7 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 	}
 	e.seen()
 	e.must(kit, "rookery.users", "Users.me", nil)
-	se := &sourceEnv{env: e, st: st, src: src, ents: ents, depot: depot, so: e.ty("rookery.sources"), vt: e.ty("rookery.p.depot.vcs")}
+	se := &sourceEnv{env: e, st: st, src: src, ents: ents, depot: depot, so: e.ty("rookery.sources"), vt: e.ty("rookery.p.depot.vcs"), hosts: &hosts}
 	project, err := d.CreateSpace(ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Game", Kind: "project", Key: "GAME"})
 	if err != nil {
 		t.Fatal(err)
@@ -496,10 +499,8 @@ func TestSpaceSources(t *testing.T) {
 	wantCode(t, "kit reading a project they can't see", err, status.NotFound)
 
 	// A folder needs use on its host, as the host's file methods do.
-	host, err := e.st.Hosts().Create(e.ctx, api.Host{Name: "studio", Type: api.HostManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	host := sources.Host{ID: [16]byte{7}, Name: "studio"}
+	*e.hosts = append(*e.hosts, host)
 	folder := map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "/srv/clients/harbour"}
 	_, err = add(mo, folder)
 	wantCode(t, "a folder on a host mo can't see", err, status.NotFound)

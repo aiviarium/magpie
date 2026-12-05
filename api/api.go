@@ -1,18 +1,13 @@
-// Package api is what Rookery's domain needs from the platform: Go
-// interfaces and the plain types they carry, and nothing else. The domain
-// imports this package alone; platform/store implements it on Postgres,
-// and cmd/rookery wires the two together. Fakes in the domain's tests
-// implement it too, and apitest checks that both behave alike.
+// Package api is what the platform offers its callers: Go interfaces and
+// the plain types they carry, and nothing else. platform/store implements it
+// on Postgres, and fakes in tests implement it too; apitest checks that both
+// behave alike.
 //
 // Every method takes a context and returns quickly or fails: callers bound
 // it with their own deadline.
 package api
 
-import (
-	"context"
-	"errors"
-	"time"
-)
+import "errors"
 
 // Errors every implementation returns, wrapped or not; test with errors.Is.
 var (
@@ -26,141 +21,12 @@ var (
 	ErrClosed = errors.New("platform closed")
 )
 
-// Platform is the whole of what the domain uses, one part per concern, so
-// a part can grow or move without touching the others.
+// Platform is the platform's facilities and the means to close them. The
+// platform keeps no hosts, hub links, hub grants, mesh or leader lock: those
+// are Rookery's own state (rookery/rk).
 type Platform interface {
-	Hosts() Hosts
-	HubLinks() HubLinks
-	Grants() Grants
-	Leader() Leader
-	// Mesh is the overlay's addresses, certificates and invites.
-	Mesh() Mesh
-	// Changes is told of every change to the desired state of the hub's
-	// document: hosts, hub links and grants, by this process or another.
-	Changes() Changes
 	// Facilities are jobs, leases, topics, events, notifications,
 	// storage, secrets, access grants, the audit log and people.
 	Facilities
 	Close()
-}
-
-// Leader is the lock that makes one Rookery server of a database the
-// leader. Only the leader holds the hub link (plan section 5).
-type Leader interface {
-	// Acquire waits until this process is the leader, or ctx ends.
-	Acquire(ctx context.Context) (Lease, error)
-}
-
-// Lease is held leadership.
-type Lease interface {
-	// Lost is closed when leadership is gone: released, or the
-	// connection that held it broke. The holder must stop acting as the
-	// leader at once.
-	Lost() <-chan struct{}
-	// Release gives leadership up.
-	Release()
-}
-
-// Changes tells of changes to the desired state.
-type Changes interface {
-	// Subscribe returns a channel that receives a value, coalesced, after
-	// each change, until ctx ends.
-	Subscribe(ctx context.Context) <-chan struct{}
-}
-
-// HostType is what Rookery does with a host.
-type HostType string
-
-// Host types.
-const (
-	HostManaged     HostType = "managed"
-	HostNest        HostType = "nest"
-	HostWorkstation HostType = "workstation"
-)
-
-// Valid reports whether t is a known type.
-func (t HostType) Valid() bool {
-	switch t {
-	case HostManaged, HostNest, HostWorkstation:
-		return true
-	}
-	return false
-}
-
-// Host is a host's record.
-type Host struct {
-	ID              [16]byte // a UUIDv7
-	Name            string
-	Type            HostType
-	Labels          map[string]string
-	ProfileRevision uint64
-	CreatedAt       time.Time
-	LastSeenAt      *time.Time
-}
-
-// HostQuery selects hosts. Zero fields select everything.
-type HostQuery struct {
-	Text   string     // the name contains this
-	Types  []HostType // one of these
-	Labels map[string]string
-	Limit  int    // at most this many; 0 is the implementation's default
-	After  string // the name to start after, from HostPage.Next
-}
-
-// HostPage is a page of hosts by name.
-type HostPage struct {
-	Hosts []Host
-	Next  string // "" on the last page
-}
-
-// Hosts are the hosts Rookery keeps.
-type Hosts interface {
-	List(ctx context.Context, q HostQuery) (HostPage, error)
-	Get(ctx context.Context, id [16]byte) (Host, error)
-	GetByName(ctx context.Context, name string) (Host, error)
-	// Create adds a host. A zero ID or CreatedAt is filled in.
-	Create(ctx context.Context, h Host) (Host, error)
-	// Update gives a host a new name and labels; the other fields stay.
-	// ErrExists when another host has the name.
-	Update(ctx context.Context, h Host) (Host, error)
-	Remove(ctx context.Context, id [16]byte) error
-	// Seen records when hosts were last connected. A time only moves a
-	// host's LastSeenAt forward; unknown hosts are skipped. It returns
-	// how many hosts changed.
-	Seen(ctx context.Context, seen map[[16]byte]time.Time) (int, error)
-}
-
-// HubLink is a node's dial-in credential at the hub. The hub stores
-// secrets by name and never changes one, so a new credential gets a new
-// secret name.
-type HubLink struct {
-	Node       string // the node ID, such as "rookery" or "host.<hex>"
-	SecretName string // the hub's name for the credential
-	Credential []byte // sealed at rest
-	CreatedAt  time.Time
-}
-
-// HubLinks are the dial-in credentials of the nodes Rookery registers.
-type HubLinks interface {
-	List(ctx context.Context) ([]HubLink, error)
-	Get(ctx context.Context, node string) (HubLink, error)
-	// Put adds or replaces a node's link.
-	Put(ctx context.Context, l HubLink) error
-	Remove(ctx context.Context, node string) error
-}
-
-// Grant is a level on facets at the hub: a principal ("user:…",
-// "group:…", "node:…" or "*") gets view, use or manage on a facet name,
-// "prefix.*" or "*".
-type Grant struct {
-	Principal string
-	Facet     string
-	Level     string
-}
-
-// Grants are the hub grants Rookery keeps besides the ones it computes.
-type Grants interface {
-	List(ctx context.Context) ([]Grant, error)
-	Put(ctx context.Context, g Grant) error
-	Remove(ctx context.Context, g Grant) error
 }

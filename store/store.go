@@ -1,6 +1,6 @@
-// Package store is the platform's store core on Postgres: the schema
-// rookery made by numbered, embedded migrations, hosts, the state the hub's document is computed from, the leader lock
-// and change notifications. *Store implements api.Platform.
+// Package store is the platform's store core on Postgres: the schema made by
+// numbered, embedded migrations, and change notifications. *Store
+// implements api.Platform.
 package store
 
 import (
@@ -33,8 +33,6 @@ type Options struct {
 	Key *seal.Key
 	// ConnectTimeout bounds connecting and migrating (default 30 s).
 	ConnectTimeout time.Duration
-	// LeaderPoll is how often a standby tries the leader lock (default 1 s).
-	LeaderPoll time.Duration
 	// Jobs tune the job runner.
 	Jobs   jobs.Options
 	Logger *slog.Logger
@@ -73,9 +71,6 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	}
 	if o.ConnectTimeout <= 0 {
 		o.ConnectTimeout = 30 * time.Second
-	}
-	if o.LeaderPoll <= 0 {
-		o.LeaderPoll = time.Second
 	}
 	log := o.Logger
 	if log == nil {
@@ -139,12 +134,6 @@ func (s *Store) Close() {
 	s.wg.Wait()
 	s.pool.Close()
 }
-
-func (s *Store) Hosts() api.Hosts       { return hosts{s} }
-func (s *Store) HubLinks() api.HubLinks { return hubLinks{s} }
-func (s *Store) Grants() api.Grants     { return grants{s} }
-func (s *Store) Leader() api.Leader     { return &leader{s: s} }
-func (s *Store) Changes() api.Changes   { return s }
 
 // Signal receives a value, coalesced, after a NOTIFY on rookery_signals
 // with key as its payload, and once after the listener reconnects, until
@@ -267,105 +256,6 @@ func (x secrets) Rename(ctx context.Context, k api.SecretKey, name, by string) e
 		}
 		return err
 	})
-}
-
-// ---- hub links
-
-type hubLinks struct{ s *Store }
-
-func linkContext(node string) string { return "hub_links/" + node }
-
-func (x hubLinks) scan(row pgx.Row) (api.HubLink, error) {
-	var l api.HubLink
-	var sealed []byte
-	if err := row.Scan(&l.Node, &l.SecretName, &sealed, &l.CreatedAt); err != nil {
-		return l, err
-	}
-	v, err := x.s.o.Key.Open(sealed, linkContext(l.Node))
-	if err != nil {
-		return l, fmt.Errorf("hub link of %s: %w", l.Node, err)
-	}
-	l.Credential = v
-	return l, nil
-}
-
-func (x hubLinks) List(ctx context.Context) ([]api.HubLink, error) {
-	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links ORDER BY node")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []api.HubLink
-	for rows.Next() {
-		l, err := x.scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
-}
-
-func (x hubLinks) Get(ctx context.Context, node string) (api.HubLink, error) {
-	l, err := x.scan(dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT node, secret_name, credential, created_at FROM rookery.hub_links WHERE node = $1", node))
-	return l, notFound(err, "hub link of "+node)
-}
-
-func (x hubLinks) Put(ctx context.Context, l api.HubLink) error {
-	if l.Node == "" || l.SecretName == "" || len(l.Credential) == 0 {
-		return fmt.Errorf("a hub link needs a node, a secret name and a credential: %w", api.ErrInvalid)
-	}
-	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.hub_links (node, secret_name, credential) VALUES ($1, $2, $3)
-		ON CONFLICT (node) DO UPDATE SET secret_name = EXCLUDED.secret_name, credential = EXCLUDED.credential, created_at = now()`,
-		l.Node, l.SecretName, x.s.o.Key.Seal(l.Credential, linkContext(l.Node)))
-	if isUnique(err) {
-		return fmt.Errorf("secret name %s is taken: %w", l.SecretName, api.ErrExists)
-	}
-	return err
-}
-
-func (x hubLinks) Remove(ctx context.Context, node string) error {
-	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hub_links WHERE node = $1", node)
-	if err == nil && t.RowsAffected() == 0 {
-		return fmt.Errorf("hub link of %s: %w", node, api.ErrNotFound)
-	}
-	return err
-}
-
-// ---- grants
-
-type grants struct{ s *Store }
-
-func (x grants) List(ctx context.Context) ([]api.Grant, error) {
-	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, "SELECT principal, facet, level FROM rookery.hub_grants ORDER BY principal, facet")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (api.Grant, error) {
-		var g api.Grant
-		err := r.Scan(&g.Principal, &g.Facet, &g.Level)
-		return g, err
-	})
-}
-
-func (x grants) Put(ctx context.Context, g api.Grant) error {
-	if g.Principal == "" || g.Facet == "" {
-		return fmt.Errorf("a grant needs a principal and a facet: %w", api.ErrInvalid)
-	}
-	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.hub_grants (principal, facet, level) VALUES ($1, $2, $3)
-		ON CONFLICT (principal, facet) DO UPDATE SET level = EXCLUDED.level`, g.Principal, g.Facet, g.Level)
-	if isCheck(err) {
-		return fmt.Errorf("level %q is not view, use or manage: %w", g.Level, api.ErrInvalid)
-	}
-	return err
-}
-
-func (x grants) Remove(ctx context.Context, g api.Grant) error {
-	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.hub_grants WHERE principal = $1 AND facet = $2", g.Principal, g.Facet)
-	if err == nil && t.RowsAffected() == 0 {
-		return fmt.Errorf("grant of %s on %s: %w", g.Principal, g.Facet, api.ErrNotFound)
-	}
-	return err
 }
 
 // ---- changes

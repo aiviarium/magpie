@@ -222,30 +222,24 @@ type Host struct {
 	Name string
 }
 
-// Hosts are the hosts Rookery keeps, by name.
+// Hosts are the hosts Options.Hosts supplies, by name; none without it.
 func (s *Sources) Hosts(ctx context.Context) ([]Host, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT id, name FROM rookery.hosts ORDER BY name, id")
-	if err != nil {
-		return nil, err
+	if s.o.Hosts == nil {
+		return nil, nil
 	}
-	defer rows.Close()
-	var out []Host
-	for rows.Next() {
-		var h Host
-		if err := rows.Scan(&h.ID, &h.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
+	return s.o.Hosts(ctx)
 }
 
 // HostName is a host's name, for a folder's title.
 func (s *Sources) HostName(ctx context.Context, id [16]byte) (string, error) {
-	var name string
-	err := s.q(ctx).QueryRow(ctx, "SELECT name FROM rookery.hosts WHERE id = $1", id).Scan(&name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("no such host: %w", api.ErrNotFound)
+	hs, err := s.Hosts(ctx)
+	if err != nil {
+		return "", err
 	}
-	return name, err
+	for _, h := range hs {
+		if h.ID == id {
+			return h.Name, nil
+		}
+	}
+	return "", fmt.Errorf("no such host: %w", api.ErrNotFound)
 }

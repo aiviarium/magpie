@@ -86,6 +86,9 @@ type Options struct {
 	Entities *entities.Entities
 	// Signals wakes watches; nil polls.
 	Signals Signals
+	// Hosts lists the machines a folder source can be on, by name; nil
+	// gives none. The platform keeps no hosts: whoever runs it supplies them.
+	Hosts func(ctx context.Context) ([]Host, error)
 	// Poll is how often a watch looks for changes without a signal
 	// (default 2 s; 200 ms without Signals).
 	Poll time.Duration

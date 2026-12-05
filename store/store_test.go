@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/rookery/platform/api"
@@ -21,7 +20,7 @@ func open(t *testing.T, url string, key *seal.Key) *store.Store {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	s, err := store.Open(ctx, store.Options{URL: url, Key: key, LeaderPoll: 50 * time.Millisecond})
+	s, err := store.Open(ctx, store.Options{URL: url, Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,20 +36,13 @@ func newKey(t *testing.T) *seal.Key {
 	return k
 }
 
-func TestConformance(t *testing.T) {
-	apitest.Run(t, func(t *testing.T) func() api.Platform {
-		url, key := pgtest.URL(t), newKey(t)
-		return func() api.Platform { return open(t, url, key) }
-	})
-}
-
 func TestFacilities(t *testing.T) {
 	apitest.RunFacilities(t, func(t *testing.T) func() api.Facilities {
 		url, key := pgtest.URL(t), newKey(t)
 		return func() api.Facilities {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			s, err := store.Open(ctx, store.Options{URL: url, Key: key, LeaderPoll: 50 * time.Millisecond,
+			s, err := store.Open(ctx, store.Options{URL: url, Key: key,
 				Jobs: jobs.Options{Lease: 300 * time.Millisecond, Backoff: 20 * time.Millisecond}})
 			if err != nil {
 				t.Fatal(err)
@@ -95,17 +87,11 @@ func TestSecretsAreSealedAtRest(t *testing.T) {
 	if err := s.Secrets().Set(ctx, link, []byte("plain-secret-value"), "node:rookery"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HubLinks().Put(ctx, api.HubLink{Node: "rookery", SecretName: "rk-1", Credential: []byte("plain-credential")}); err != nil {
-		t.Fatal(err)
-	}
-	var a, b []byte
+	var a []byte
 	if err := s.Pool().QueryRow(ctx, "SELECT sealed FROM rookery.secrets").Scan(&a); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Pool().QueryRow(ctx, "SELECT credential FROM rookery.hub_links").Scan(&b); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(a, []byte("plain")) || bytes.Contains(b, []byte("plain")) {
+	if bytes.Contains(a, []byte("plain")) {
 		t.Fatal("a value is stored in the clear")
 	}
 	// Under another key nothing opens.
@@ -130,47 +116,6 @@ func TestSecretsAreSealedAtRest(t *testing.T) {
 	if v, err := s.Secrets().Get(ctx, api.SecretKey{Namespace: "rookery", Name: "link2"}); err != nil || string(v) != "plain-secret-value" {
 		t.Fatalf("after a rename: %q %v", v, err)
 	}
-}
-
-// A leader whose connection is cut loses the lease, and a standby takes
-// over.
-func TestLeaderLostWithItsConnection(t *testing.T) {
-	url, key := pgtest.URL(t), newKey(t)
-	a, b := open(t, url, key), open(t, url, key)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	la, err := a.Leader().Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make(chan api.Lease, 1)
-	go func() {
-		if lb, err := b.Leader().Acquire(ctx); err == nil {
-			got <- lb
-		}
-	}()
-	// Cut the leader's session off, as a broken network would.
-	conn, err := pgx.ConnectConfig(ctx, a.Pool().Config().ConnConfig.Copy())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_locks
-		WHERE locktype = 'advisory' AND granted AND objid = ($1::bigint & x'ffffffff'::bigint)`, store.LeaderLockKey); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-la.Lost():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the leader did not notice it lost its connection")
-	}
-	select {
-	case lb := <-got:
-		lb.Release()
-	case <-time.After(10 * time.Second):
-		t.Fatal("the standby did not take over")
-	}
-	la.Release()
 }
 
 // A person's picture is a blob; when the blob goes, so does the picture.
@@ -201,5 +146,21 @@ func TestAvatars(t *testing.T) {
 	}
 	if u, err = s.Users().SetProfile(ctx, u.ID, api.ProfileChange{Avatar: &[16]byte{}}); err != nil || u.Avatar != nil {
 		t.Fatalf("taken away: %+v %v", u.Avatar, err)
+	}
+}
+
+// Rookery's own state left the platform's database: its tables are gone.
+func TestRookeryStateIsGone(t *testing.T) {
+	s := open(t, pgtest.URL(t), newKey(t))
+	for _, name := range []string{"hosts", "hub_links", "hub_grants", "mesh_addresses", "mesh_certificates", "mesh_invites",
+		"plugins", "plugin_interfaces", "web_keys"} {
+		var n int
+		if err := s.Pool().QueryRow(context.Background(),
+			"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'rookery' AND table_name = $1", name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("rookery.%s is still there", name)
+		}
 	}
 }

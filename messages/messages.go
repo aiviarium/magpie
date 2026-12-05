@@ -82,6 +82,13 @@ type Signals interface {
 	Signal(ctx context.Context, key string) <-chan struct{}
 }
 
+// Changes tells of changes to what a person may see.
+type Changes interface {
+	// Subscribe returns a channel that receives a value, coalesced, after
+	// each change, until ctx ends.
+	Subscribe(ctx context.Context) <-chan struct{}
+}
+
 // Options configure New.
 type Options struct {
 	Pool     *pgxpool.Pool
@@ -94,8 +101,8 @@ type Options struct {
 	// Signals wakes watches; nil polls.
 	Signals Signals
 	// Changes wakes inbox streams when access changes; when nil and
-	// Platform implements Changes(), that is used.
-	Changes api.Changes
+	// Platform has Subscribe, that is used.
+	Changes Changes
 	// Poll is how often a watch looks for changes without a signal
 	// (default 2 s; 200 ms without Signals).
 	Poll time.Duration

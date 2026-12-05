@@ -582,12 +582,12 @@ func pokeSub(sub *inboxSub) {
 	}
 }
 
-func (m *Messages) changesSource() api.Changes {
+func (m *Messages) changesSource() Changes {
 	if m.o.Changes != nil {
 		return m.o.Changes
 	}
-	if p, ok := m.o.Platform.(interface{ Changes() api.Changes }); ok {
-		return p.Changes()
+	if p, ok := m.o.Platform.(Changes); ok {
+		return p
 	}
 	return nil
 }
