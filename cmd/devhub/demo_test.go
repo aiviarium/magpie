@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pgentities "github.com/aiviarium/magpie/pg/entities"
+	pgsources "github.com/aiviarium/magpie/pg/sources"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/entities"
@@ -57,7 +58,7 @@ func TestDemoAnswersRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
+	src, err := pgsources.New(pgsources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

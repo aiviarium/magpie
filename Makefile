@@ -114,5 +114,5 @@ dist:
 	cd $(DIST) && sha256sum magpie-* install.sh release.json > SHA256SUMS
 
 sh-check:
-	sh -n install.sh
-	@if command -v shellcheck >/dev/null; then shellcheck install.sh; fi
+	sh -n install.sh scripts/test-install.sh
+	@if command -v shellcheck >/dev/null; then shellcheck install.sh scripts/test-install.sh; fi

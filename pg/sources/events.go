@@ -8,39 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiviarium/magpie/sources"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/internal/dyn"
-	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
-
-// The kinds of target.
-const (
-	TargetRepository = "repository"
-	TargetRevision   = "revision"
-	TargetBranch     = "branch"
-	TargetChange     = "change"
-)
-
-// Target is what a status, action or event is about.
-type Target struct {
-	Repository [16]byte
-	Kind       string
-	// Ref is a revision's or branch's id, for those kinds.
-	Ref string
-	// Change is a change request, for that kind.
-	Change *[16]byte
-}
-
-// key is the target as one text.
-func (t Target) key() string {
-	if t.Kind == TargetChange && t.Change != nil {
-		return "change:" + ids.Hex(*t.Change)
-	}
-	return t.Kind + ":" + t.Ref
-}
 
 func nullable(s string) any {
 	if s == "" {
@@ -51,17 +26,17 @@ func nullable(s string) any {
 
 // CheckTarget checks that a target is well formed and that its change
 // request is of its repository.
-func (s *Sources) CheckTarget(ctx context.Context, t Target) (Target, error) {
+func (s *Sources) CheckTarget(ctx context.Context, t sources.Target) (sources.Target, error) {
 	switch t.Kind {
-	case TargetRepository:
+	case sources.TargetRepository:
 		t.Ref, t.Change = "", nil
-	case TargetRevision, TargetBranch:
-		ref, err := line(t.Kind, t.Ref, MaxRef, true)
+	case sources.TargetRevision, sources.TargetBranch:
+		ref, err := sources.Line(t.Kind, t.Ref, sources.MaxRef, true)
 		if err != nil {
 			return t, err
 		}
 		t.Ref, t.Change = ref, nil
-	case TargetChange:
+	case sources.TargetChange:
 		if t.Change == nil {
 			return t, fmt.Errorf("a change request's target names it: %w", api.ErrInvalid)
 		}
@@ -80,25 +55,11 @@ func (s *Sources) CheckTarget(ctx context.Context, t Target) (Target, error) {
 	return t, nil
 }
 
-// Event is an entry of a timeline.
-type Event struct {
-	Seq    int64
-	Target Target
-	// Kind is what happened, such as magpie.change.opened.
-	Kind      string
-	Namespace string
-	Actor     string
-	At        time.Time
-	Summary   string
-	Link      string
-	Data      api.Value
-}
-
 // eventKind is an event's kind: dot-separated lowercase words.
 var eventKind = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`)
 
 // record adds an event in tx. The advisory lock orders seqs as commits.
-func (s *Sources) record(ctx context.Context, tx pgx.Tx, e Event) (Event, error) {
+func (s *Sources) record(ctx context.Context, tx pgx.Tx, e sources.Event) (sources.Event, error) {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.source_events', 0))"); err != nil {
 		return e, err
 	}
@@ -113,7 +74,7 @@ func (s *Sources) record(ctx context.Context, tx pgx.Tx, e Event) (Event, error)
 	if err != nil {
 		return e, err
 	}
-	_, err = tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalEvents)
+	_, err = tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", sources.SignalEvents)
 	return e, err
 }
 
@@ -138,7 +99,7 @@ func valueOf(b []byte) (api.Value, error) {
 
 // AppendEvent adds an event of a namespace to a target's timeline. The
 // kinds that start with magpie. are Magpie's own.
-func (s *Sources) AppendEvent(ctx context.Context, e Event) (Event, error) {
+func (s *Sources) AppendEvent(ctx context.Context, e sources.Event) (sources.Event, error) {
 	t, err := s.CheckTarget(ctx, e.Target)
 	if err != nil {
 		return e, err
@@ -150,10 +111,10 @@ func (s *Sources) AppendEvent(ctx context.Context, e Event) (Event, error) {
 	if strings.HasPrefix(e.Kind, "magpie.") || e.Kind == "magpie" {
 		return e, fmt.Errorf("the events of kind magpie.* are Magpie's own: %w", api.ErrInvalid)
 	}
-	if e.Summary, err = line("summary", e.Summary, MaxTitle, true); err != nil {
+	if e.Summary, err = sources.Line("summary", e.Summary, sources.MaxTitle, true); err != nil {
 		return e, err
 	}
-	if e.Link, err = line("link", e.Link, MaxLocator, false); err != nil {
+	if e.Link, err = sources.Line("link", e.Link, sources.MaxLocator, false); err != nil {
 		return e, err
 	}
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -164,18 +125,10 @@ func (s *Sources) AppendEvent(ctx context.Context, e Event) (Event, error) {
 	return e, err
 }
 
-// EventQuery selects a timeline's events, oldest first.
-type EventQuery struct {
-	Repository [16]byte
-	Change     *[16]byte
-	After      int64
-	Limit      int
-}
-
 const eventColumns = "seq, repository, kind, ref, change, event, namespace, actor, summary, link, data, at"
 
-func scanEvent(row pgx.Row) (Event, error) {
-	var e Event
+func scanEvent(row pgx.Row) (sources.Event, error) {
+	var e sources.Event
 	var ref, link *string
 	var data []byte
 	if err := row.Scan(&e.Seq, &e.Target.Repository, &e.Target.Kind, &ref, &e.Target.Change, &e.Kind, &e.Namespace, &e.Actor,
@@ -194,12 +147,12 @@ func scanEvent(row pgx.Row) (Event, error) {
 }
 
 // Events are a page of a timeline, and whether more follow.
-func (s *Sources) Events(ctx context.Context, q EventQuery) ([]Event, bool, error) {
+func (s *Sources) Events(ctx context.Context, q sources.EventQuery) ([]sources.Event, bool, error) {
 	limit := q.Limit
 	if limit <= 0 {
-		limit = DefaultEvents
+		limit = sources.DefaultEvents
 	}
-	limit = min(limit, MaxEvents)
+	limit = min(limit, sources.MaxEvents)
 	rows, err := s.q(ctx).Query(ctx, "SELECT "+eventColumns+` FROM magpie.source_events
 		WHERE repository = $1 AND ($2::uuid IS NULL OR change = $2) AND seq > $3 ORDER BY seq LIMIT $4`,
 		q.Repository, q.Change, q.After, limit+1)
@@ -207,7 +160,7 @@ func (s *Sources) Events(ctx context.Context, q EventQuery) ([]Event, bool, erro
 		return nil, false, err
 	}
 	defer rows.Close()
-	out := []Event{}
+	out := []sources.Event{}
 	for rows.Next() {
 		e, err := scanEvent(rows)
 		if err != nil {
@@ -227,16 +180,16 @@ func (s *Sources) Events(ctx context.Context, q EventQuery) ([]Event, bool, erro
 
 // WatchEvents sends a timeline's events after q.After, then each new one,
 // until ctx ends or check or send fails. check runs before each read.
-func (s *Sources) WatchEvents(ctx context.Context, q EventQuery, check func(ctx context.Context) error, send func(Event) error) error {
+func (s *Sources) WatchEvents(ctx context.Context, q sources.EventQuery, check func(ctx context.Context) error, send func(sources.Event) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	wake := s.wake(ctx, SignalEvents)
+	wake := s.wake(ctx, sources.SignalEvents)
 	for {
 		if err := check(ctx); err != nil {
 			return err
 		}
 		for {
-			list, more, err := s.Events(ctx, EventQuery{Repository: q.Repository, Change: q.Change, After: q.After, Limit: MaxEvents})
+			list, more, err := s.Events(ctx, sources.EventQuery{Repository: q.Repository, Change: q.Change, After: q.After, Limit: sources.MaxEvents})
 			if err != nil {
 				return err
 			}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiviarium/magpie/sources"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
@@ -17,79 +19,11 @@ import (
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
-// The categories of change request.
-const (
-	CategoryOpen   = "open"
-	CategoryMerged = "merged"
-	CategoryClosed = "closed"
-)
-
-// Categories are the categories, in order.
-var Categories = []string{CategoryOpen, CategoryMerged, CategoryClosed}
-
-// The verdicts of a review.
-const (
-	VerdictApproved         = "approved"
-	VerdictChangesRequested = "changesRequested"
-	VerdictCommented        = "commented"
-)
-
-// TellReview is the kind of notification someone asked to review gets.
-const TellReview = "magpie.sources.review"
-
-// Reviewer is someone asked to review a change request, or who did.
-type Reviewer struct {
-	Principal string
-	Requested bool
-	Verdict   string // "" for none yet
-	At        *time.Time
-}
-
-// External is where a change request lives outside Magpie.
-type External struct {
-	System, ID, URL string
-}
-
-// Change is a change request.
-type Change struct {
-	ID             [16]byte
-	Repository     [16]byte
-	Number         int64
-	Title          string
-	Description    string
-	Author         string
-	Source, Target string
-	SourceRevision string
-	State          string
-	Category       string
-	Draft          bool
-	Reviewers      []Reviewer
-	External       *External
-	MergedRevision string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ClosedAt       *time.Time
-}
-
-// URI is the change request's URI.
-func (c Change) URI() string { return ChangeURI(c.ID) }
-
-// Approvals is how many reviewers' latest verdict is approved.
-func (c Change) Approvals() int {
-	n := 0
-	for _, r := range c.Reviewers {
-		if r.Verdict == VerdictApproved {
-			n++
-		}
-	}
-	return n
-}
-
 const changeColumns = `c.id, c.repository, c.number, c.title, c.description, c.author, c.source, c.target, c.source_revision, c.state,
 	c.category, c.draft, c.external_system, c.external_id, c.external_url, c.merged_revision, c.created_at, c.updated_at, c.closed_at`
 
-func scanChange(row pgx.Row) (Change, error) {
-	var c Change
+func scanChange(row pgx.Row) (sources.Change, error) {
+	var c sources.Change
 	var srcRev, sys, ext, url, merged *string
 	err := row.Scan(&c.ID, &c.Repository, &c.Number, &c.Title, &c.Description, &c.Author, &c.Source, &c.Target, &srcRev, &c.State,
 		&c.Category, &c.Draft, &sys, &ext, &url, &merged, &c.CreatedAt, &c.UpdatedAt, &c.ClosedAt)
@@ -101,7 +35,7 @@ func scanChange(row pgx.Row) (Change, error) {
 	}
 	c.SourceRevision, c.MergedRevision = deref(srcRev), deref(merged)
 	if sys != nil && ext != nil {
-		c.External = &External{System: *sys, ID: *ext, URL: deref(url)}
+		c.External = &sources.External{System: *sys, ID: *ext, URL: deref(url)}
 	}
 	return c, nil
 }
@@ -114,7 +48,7 @@ func deref(p *string) string {
 }
 
 // loadReviewers fills the reviewers of changes.
-func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
+func (s *Sources) loadReviewers(ctx context.Context, list []sources.Change) error {
 	if len(list) == 0 {
 		return nil
 	}
@@ -122,7 +56,7 @@ func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
 	idl := make([][16]byte, len(list))
 	for n, c := range list {
 		at[c.ID], idl[n] = n, c.ID
-		list[n].Reviewers = []Reviewer{}
+		list[n].Reviewers = []sources.Reviewer{}
 	}
 	rows, err := s.q(ctx).Query(ctx, `SELECT change, principal, requested, verdict, at FROM magpie.change_reviewers
 		WHERE change = ANY ($1) ORDER BY change, coalesce(at, 'infinity'), principal`, idl)
@@ -132,7 +66,7 @@ func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
 	defer rows.Close()
 	for rows.Next() {
 		var id [16]byte
-		var r Reviewer
+		var r sources.Reviewer
 		var verdict *string
 		if err := rows.Scan(&id, &r.Principal, &r.Requested, &verdict, &r.At); err != nil {
 			return err
@@ -145,107 +79,14 @@ func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
 }
 
 // Change is a change request.
-func (s *Sources) Change(ctx context.Context, id [16]byte) (Change, error) {
+func (s *Sources) Change(ctx context.Context, id [16]byte) (sources.Change, error) {
 	c, err := scanChange(s.q(ctx).QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1", id))
 	if err != nil {
 		return c, err
 	}
-	list := []Change{c}
+	list := []sources.Change{c}
 	err = s.loadReviewers(ctx, list)
 	return list[0], err
-}
-
-func checkCategory(c string) error {
-	if !slices.Contains(Categories, c) {
-		return fmt.Errorf("no such category as %q: %w", c, api.ErrInvalid)
-	}
-	return nil
-}
-
-func checkPeople(people []string) ([]string, error) {
-	out := []string{}
-	for _, p := range people {
-		p = strings.TrimSpace(p)
-		if p == "" || slices.Contains(out, p) {
-			continue
-		}
-		if !strings.Contains(p, ":") {
-			return nil, fmt.Errorf("%q is not a principal: %w", p, api.ErrInvalid)
-		}
-		out = append(out, p)
-	}
-	if len(out) > MaxReviewers {
-		return nil, fmt.Errorf("a change request has at most %d reviewers: %w", MaxReviewers, api.ErrInvalid)
-	}
-	return out, nil
-}
-
-// NewChange is a change request to propose, or to mirror.
-type NewChange struct {
-	Repository     [16]byte
-	Title          string
-	Description    string
-	Source, Target string
-	SourceRevision string
-	Reviewers      []string
-	Draft          bool
-	// State and Category default to open, or draft for a draft.
-	State, Category string
-	// External, when set, mirrors a change request: the one mirrored from
-	// the same place is updated instead of a new one made.
-	External *External
-	By       string
-	// Namespace is whose events these are: "" for Magpie's own.
-	Namespace string
-}
-
-func (n *NewChange) check() error {
-	var err error
-	if n.Title, err = line("title", n.Title, MaxTitle, true); err != nil {
-		return err
-	}
-	if n.Description, err = text("description", n.Description); err != nil {
-		return err
-	}
-	if n.Source, err = line("source", n.Source, MaxRef, true); err != nil {
-		return err
-	}
-	if n.Target, err = line("target", n.Target, MaxRef, true); err != nil {
-		return err
-	}
-	if n.SourceRevision, err = line("source revision", n.SourceRevision, MaxRef, false); err != nil {
-		return err
-	}
-	if n.Reviewers, err = checkPeople(n.Reviewers); err != nil {
-		return err
-	}
-	if n.Category == "" {
-		n.Category = CategoryOpen
-	}
-	if err := checkCategory(n.Category); err != nil {
-		return err
-	}
-	if n.State == "" {
-		n.State = n.Category
-		if n.Draft && n.Category == CategoryOpen {
-			n.State = "draft"
-		}
-	}
-	if n.State, err = line("state", n.State, 100, true); err != nil {
-		return err
-	}
-	if n.External != nil {
-		if n.External.System, err = line("external system", n.External.System, 100, true); err != nil {
-			return err
-		}
-		if n.External.ID, err = line("external id", n.External.ID, MaxRef, true); err != nil {
-			return err
-		}
-		if n.External.URL, err = line("external url", n.External.URL, MaxLocator, false); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func ns(namespace string) string {
@@ -257,13 +98,13 @@ func ns(namespace string) string {
 
 // CreateChange proposes a change, or updates the mirrored one with the
 // same external place. It answers whether it made a new one.
-func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, error) {
-	if err := n.check(); err != nil {
-		return Change{}, false, err
+func (s *Sources) CreateChange(ctx context.Context, n sources.NewChange) (sources.Change, bool, error) {
+	if err := n.Check(); err != nil {
+		return sources.Change{}, false, err
 	}
 	repo, err := s.Repository(ctx, n.Repository)
 	if err != nil {
-		return Change{}, false, err
+		return sources.Change{}, false, err
 	}
 	var id [16]byte
 	created := false
@@ -278,7 +119,7 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 			err := tx.QueryRow(ctx, "SELECT id FROM magpie.change_requests WHERE repository = $1 AND external_system = $2 AND external_id = $3",
 				n.Repository, n.External.System, n.External.ID).Scan(&id)
 			if err == nil {
-				up := Update{Title: &n.Title, Description: &n.Description, Source: &n.Source, Target: &n.Target, State: &n.State,
+				up := sources.Update{Title: &n.Title, Description: &n.Description, Source: &n.Source, Target: &n.Target, State: &n.State,
 					Category: &n.Category, Draft: &n.Draft, Reviewers: &n.Reviewers}
 				if n.SourceRevision != "" {
 					up.SourceRevision = &n.SourceRevision
@@ -296,7 +137,7 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 			sys, ext, url = n.External.System, n.External.ID, nullable(n.External.URL)
 		}
 		var closed any
-		if n.Category != CategoryOpen {
+		if n.Category != sources.CategoryOpen {
 			closed = time.Now()
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO magpie.change_requests (id, repository, number, title, description, author, source, target,
@@ -314,13 +155,13 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 		}
 		asked = n.Reviewers
 		cid := id
-		_, err := s.record(ctx, tx, Event{Target: Target{Repository: n.Repository, Kind: TargetChange, Change: &cid},
+		_, err := s.record(ctx, tx, sources.Event{Target: sources.Target{Repository: n.Repository, Kind: sources.TargetChange, Change: &cid},
 			Kind: "magpie.change.opened", Namespace: ns(n.Namespace), Actor: n.By,
 			Summary: fmt.Sprintf("#%d %s", last+1, n.Title)})
 		return err
 	})
 	if err != nil {
-		return Change{}, false, err
+		return sources.Change{}, false, err
 	}
 	c, err := s.Change(ctx, id)
 	if err != nil {
@@ -346,15 +187,8 @@ func setReviewers(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) 
 	return err
 }
 
-// Update is what UpdateChange changes; nil leaves a field.
-type Update struct {
-	Title, Description, Source, Target, SourceRevision, State, Category, MergedRevision *string
-	Draft                                                                               *bool
-	Reviewers                                                                           *[]string
-}
-
 // UpdateChange changes a change request; namespace is whose event it is.
-func (s *Sources) UpdateChange(ctx context.Context, id [16]byte, u Update, by, namespace string) (Change, error) {
+func (s *Sources) UpdateChange(ctx context.Context, id [16]byte, u sources.Update, by, namespace string) (sources.Change, error) {
 	var asked []string
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
@@ -362,7 +196,7 @@ func (s *Sources) UpdateChange(ctx context.Context, id [16]byte, u Update, by, n
 		return err
 	})
 	if err != nil {
-		return Change{}, err
+		return sources.Change{}, err
 	}
 	c, err := s.Change(ctx, id)
 	if err != nil {
@@ -377,7 +211,7 @@ func (s *Sources) UpdateChange(ctx context.Context, id [16]byte, u Update, by, n
 
 // update changes a change request in tx and records what changed. It
 // answers who was newly asked to review.
-func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, by, namespace string) ([]string, error) {
+func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u sources.Update, by, namespace string) ([]string, error) {
 	c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1 FOR UPDATE", id))
 	if err != nil {
 		return nil, err
@@ -398,17 +232,17 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 		return nil
 	}
 	oneLine := func(what string, limit int, required bool) func(string) (string, error) {
-		return func(v string) (string, error) { return line(what, v, limit, required) }
+		return func(v string) (string, error) { return sources.Line(what, v, limit, required) }
 	}
 	steps := []error{
-		set("title", u.Title, &c.Title, oneLine("title", MaxTitle, true)),
-		set("description", u.Description, &c.Description, func(v string) (string, error) { return text("description", v) }),
-		set("source", u.Source, &c.Source, oneLine("source", MaxRef, true)),
-		set("target", u.Target, &c.Target, oneLine("target", MaxRef, true)),
-		set("sourceRevision", u.SourceRevision, &c.SourceRevision, oneLine("source revision", MaxRef, false)),
+		set("title", u.Title, &c.Title, oneLine("title", sources.MaxTitle, true)),
+		set("description", u.Description, &c.Description, func(v string) (string, error) { return sources.Text("description", v) }),
+		set("source", u.Source, &c.Source, oneLine("source", sources.MaxRef, true)),
+		set("target", u.Target, &c.Target, oneLine("target", sources.MaxRef, true)),
+		set("sourceRevision", u.SourceRevision, &c.SourceRevision, oneLine("source revision", sources.MaxRef, false)),
 		set("state", u.State, &c.State, oneLine("state", 100, true)),
-		set("category", u.Category, &c.Category, func(v string) (string, error) { return v, checkCategory(v) }),
-		set("mergedRevision", u.MergedRevision, &c.MergedRevision, oneLine("merged revision", MaxRef, false)),
+		set("category", u.Category, &c.Category, func(v string) (string, error) { return v, sources.CheckCategory(v) }),
+		set("mergedRevision", u.MergedRevision, &c.MergedRevision, oneLine("merged revision", sources.MaxRef, false)),
 	}
 	if err := errors.Join(steps...); err != nil {
 		return nil, err
@@ -419,7 +253,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 	}
 	var asked []string
 	if u.Reviewers != nil {
-		people, err := checkPeople(*u.Reviewers)
+		people, err := sources.CheckPeople(*u.Reviewers)
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +283,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 	var closed any = c.ClosedAt
 	if _, ok := changed["category"]; ok {
 		closed = nil
-		if c.Category != CategoryOpen {
+		if c.Category != sources.CategoryOpen {
 			closed = time.Now()
 		}
 	}
@@ -464,7 +298,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 		summary = fmt.Sprintf("#%d is %s", c.Number, c.State)
 	}
 	cid := id
-	_, err = s.record(ctx, tx, Event{Target: Target{Repository: c.Repository, Kind: TargetChange, Change: &cid},
+	_, err = s.record(ctx, tx, sources.Event{Target: sources.Target{Repository: c.Repository, Kind: sources.TargetChange, Change: &cid},
 		Kind: "magpie.change.updated", Namespace: ns(namespace), Actor: by, Summary: summary, Data: changed})
 	return asked, err
 }
@@ -477,18 +311,7 @@ func anys(ss []string) []any {
 	return out
 }
 
-// ChangeQuery selects a repository's change requests, the most recently
-// changed first.
-type ChangeQuery struct {
-	Repository [16]byte
-	Categories []string
-	Author     string
-	Reviewer   string
-	Limit      int
-	After      string
-}
-
-func cursorOf(c Change) string {
+func cursorOf(c sources.Change) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(c.UpdatedAt.UTC().Format(time.RFC3339Nano) + " " + ids.Hex(c.ID)))
 }
 
@@ -509,9 +332,9 @@ func parseCursor(s string) (*time.Time, *[16]byte, error) {
 }
 
 // Changes are a page of change requests, and where the next starts.
-func (s *Sources) Changes(ctx context.Context, q ChangeQuery) ([]Change, string, error) {
+func (s *Sources) Changes(ctx context.Context, q sources.ChangeQuery) ([]sources.Change, string, error) {
 	for _, c := range q.Categories {
-		if err := checkCategory(c); err != nil {
+		if err := sources.CheckCategory(c); err != nil {
 			return nil, "", err
 		}
 	}
@@ -521,9 +344,9 @@ func (s *Sources) Changes(ctx context.Context, q ChangeQuery) ([]Change, string,
 	}
 	limit := q.Limit
 	if limit <= 0 {
-		limit = DefaultPage
+		limit = sources.DefaultPage
 	}
-	limit = min(limit, MaxPage)
+	limit = min(limit, sources.MaxPage)
 	cats := q.Categories
 	if cats == nil {
 		cats = []string{}
@@ -537,7 +360,7 @@ func (s *Sources) Changes(ctx context.Context, q ChangeQuery) ([]Change, string,
 	if err != nil {
 		return nil, "", err
 	}
-	out := []Change{}
+	out := []sources.Change{}
 	for rows.Next() {
 		c, err := scanChange(rows)
 		if err != nil {
@@ -558,49 +381,26 @@ func (s *Sources) Changes(ctx context.Context, q ChangeQuery) ([]Change, string,
 	return out, next, s.loadReviewers(ctx, out)
 }
 
-// Comment is a comment on a change request, or a review's.
-type Comment struct {
-	ID        [16]byte
-	Change    [16]byte
-	Author    string
-	Body      string
-	Path      string
-	Line      int64
-	Revision  string
-	Verdict   string
-	CreatedAt time.Time
-}
-
-// NewComment is a comment to post.
-type NewComment struct {
-	Change   [16]byte
-	Body     string
-	Path     string
-	Line     int64
-	Revision string
-	By       string
-}
-
 // PostComment comments on a change request.
-func (s *Sources) PostComment(ctx context.Context, n NewComment) (Comment, error) {
-	body, err := text("comment", n.Body)
+func (s *Sources) PostComment(ctx context.Context, n sources.NewComment) (sources.Comment, error) {
+	body, err := sources.Text("comment", n.Body)
 	if err != nil {
-		return Comment{}, err
+		return sources.Comment{}, err
 	}
 	if body == "" {
-		return Comment{}, fmt.Errorf("a comment says something: %w", api.ErrInvalid)
+		return sources.Comment{}, fmt.Errorf("a comment says something: %w", api.ErrInvalid)
 	}
-	if n.Path, err = line("path", n.Path, MaxRef, false); err != nil {
-		return Comment{}, err
+	if n.Path, err = sources.Line("path", n.Path, sources.MaxRef, false); err != nil {
+		return sources.Comment{}, err
 	}
-	if n.Revision, err = line("revision", n.Revision, MaxRef, false); err != nil {
-		return Comment{}, err
+	if n.Revision, err = sources.Line("revision", n.Revision, sources.MaxRef, false); err != nil {
+		return sources.Comment{}, err
 	}
 	n.Body = body
 	return s.comment(ctx, n, "")
 }
 
-func (s *Sources) comment(ctx context.Context, n NewComment, verdict string) (Comment, error) {
+func (s *Sources) comment(ctx context.Context, n sources.NewComment, verdict string) (sources.Comment, error) {
 	id := ids.New()
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1 FOR UPDATE", n.Change))
@@ -628,35 +428,35 @@ func (s *Sources) comment(ctx context.Context, n NewComment, verdict string) (Co
 			return err
 		}
 		cid := n.Change
-		_, err = s.record(ctx, tx, Event{Target: Target{Repository: c.Repository, Kind: TargetChange, Change: &cid}, Kind: kind,
+		_, err = s.record(ctx, tx, sources.Event{Target: sources.Target{Repository: c.Repository, Kind: sources.TargetChange, Change: &cid}, Kind: kind,
 			Namespace: "magpie", Actor: n.By, Summary: summary, Data: api.Values{"comment": ids.Hex(id)}})
 		return err
 	})
 	if err != nil {
-		return Comment{}, err
+		return sources.Comment{}, err
 	}
 	return scanComment(s.q(ctx).QueryRow(ctx, "SELECT "+commentColumns+" FROM magpie.change_comments WHERE id = $1", id))
 }
 
 // Review records a verdict, with its comment.
-func (s *Sources) Review(ctx context.Context, change [16]byte, verdict, body, by string) (Change, error) {
-	if verdict != VerdictApproved && verdict != VerdictChangesRequested && verdict != VerdictCommented {
-		return Change{}, fmt.Errorf("no such verdict as %q: %w", verdict, api.ErrInvalid)
+func (s *Sources) Review(ctx context.Context, change [16]byte, verdict, body, by string) (sources.Change, error) {
+	if verdict != sources.VerdictApproved && verdict != sources.VerdictChangesRequested && verdict != sources.VerdictCommented {
+		return sources.Change{}, fmt.Errorf("no such verdict as %q: %w", verdict, api.ErrInvalid)
 	}
-	body, err := text("review", body)
+	body, err := sources.Text("review", body)
 	if err != nil {
-		return Change{}, err
+		return sources.Change{}, err
 	}
-	if _, err := s.comment(ctx, NewComment{Change: change, Body: body, By: by}, verdict); err != nil {
-		return Change{}, err
+	if _, err := s.comment(ctx, sources.NewComment{Change: change, Body: body, By: by}, verdict); err != nil {
+		return sources.Change{}, err
 	}
 	return s.Change(ctx, change)
 }
 
 const commentColumns = "id, change, author, body, path, line, revision, verdict, created_at"
 
-func scanComment(row pgx.Row) (Comment, error) {
-	var c Comment
+func scanComment(row pgx.Row) (sources.Comment, error) {
+	var c sources.Comment
 	var path, rev, verdict *string
 	var line *int64
 	if err := row.Scan(&c.ID, &c.Change, &c.Author, &c.Body, &path, &line, &rev, &verdict, &c.CreatedAt); err != nil {
@@ -670,13 +470,13 @@ func scanComment(row pgx.Row) (Comment, error) {
 }
 
 // Comments are a change request's comments and reviews, oldest first.
-func (s *Sources) Comments(ctx context.Context, change [16]byte) ([]Comment, error) {
+func (s *Sources) Comments(ctx context.Context, change [16]byte) ([]sources.Comment, error) {
 	rows, err := s.q(ctx).Query(ctx, "SELECT "+commentColumns+" FROM magpie.change_comments WHERE change = $1 ORDER BY created_at, id", change)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Comment{}
+	out := []sources.Comment{}
 	for rows.Next() {
 		c, err := scanComment(rows)
 		if err != nil {
@@ -687,7 +487,7 @@ func (s *Sources) Comments(ctx context.Context, change [16]byte) ([]Comment, err
 	return out, rows.Err()
 }
 
-func (s *Sources) indexChange(ctx context.Context, r Repository, c Change) {
+func (s *Sources) indexChange(ctx context.Context, r sources.Repository, c sources.Change) {
 	if s.o.Entities == nil {
 		return
 	}
@@ -700,7 +500,7 @@ func (s *Sources) indexChange(ctx context.Context, r Repository, c Change) {
 
 // tellReviewers tells people newly asked to review, who may view the
 // repository, other than who asked.
-func (s *Sources) tellReviewers(ctx context.Context, r Repository, c Change, by string, people []string) {
+func (s *Sources) tellReviewers(ctx context.Context, r sources.Repository, c sources.Change, by string, people []string) {
 	acc := s.o.Platform.Access()
 	for _, p := range people {
 		if p == by || !strings.HasPrefix(p, "user:") {
@@ -709,7 +509,7 @@ func (s *Sources) tellReviewers(ctx context.Context, r Repository, c Change, by 
 		if l, err := acc.Level(ctx, p, r.URI()); err != nil || l < api.LevelView {
 			continue
 		}
-		if _, err := s.o.Platform.Notify().Send(ctx, api.Notification{To: p, Kind: TellReview,
+		if _, err := s.o.Platform.Notify().Send(ctx, api.Notification{To: p, Kind: sources.TellReview,
 			Title: fmt.Sprintf("Review %s #%d", r.Name, c.Number), Body: c.Title, Link: c.URI(), From: by,
 			Data: api.Values{"repository": r.URI(), "change": c.URI()}}); err != nil {
 			s.log.Warn("cannot tell a reviewer", "change", c.URI(), "to", p, "err", err)

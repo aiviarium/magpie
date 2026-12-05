@@ -26,7 +26,7 @@ import (
 // space checks the caller's level on a space: one they may not view is
 // not found.
 func (f *sourcesFacet) space(ctx context.Context, c caller, id [16]byte, need api.Level) error {
-	uri := sources.SpaceURI(id)
+	uri := SpaceURI(id)
 	l, err := f.level(ctx, c, uri)
 	if err != nil {
 		return err

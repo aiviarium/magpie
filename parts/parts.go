@@ -34,6 +34,8 @@ type Storages struct {
 	Blobs    blobs.Storage
 	Entities entities.Storage
 	Settings settings.Storage
+	// Sources is made once the entities are.
+	Sources func(sources.Deps) (sources.Storage, error)
 }
 
 // Options configure Open.
@@ -65,7 +67,7 @@ type Parts struct {
 	Documents *documents.Documents
 	Issues    *issues.Issues
 	Messages  *messages.Messages
-	Sources   *sources.Sources
+	Sources   sources.Storage
 }
 
 // Open builds every part. It starts nothing; Background is their
@@ -132,8 +134,7 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		return
 	})
 	step("sources", func() (e error) {
-		p.Sources, e = sources.New(sources.Options{Pool: o.Pool, Platform: o.Platform, Entities: p.Entities, Signals: o.Signals,
-			Log: log.With("part", "sources")})
+		p.Sources, e = o.Storages.Sources(sources.Deps{Platform: o.Platform, Entities: p.Entities, Signals: o.Signals, Log: log.With("part", "sources")})
 		return
 	})
 	if err != nil {

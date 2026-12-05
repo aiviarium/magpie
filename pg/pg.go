@@ -16,6 +16,8 @@ import (
 	"github.com/aiviarium/magpie/pg/blobs"
 	"github.com/aiviarium/magpie/pg/entities"
 	"github.com/aiviarium/magpie/pg/settings"
+	pgsources "github.com/aiviarium/magpie/pg/sources"
+	"github.com/aiviarium/magpie/sources"
 )
 
 // Storages are the parts' storage in pool. The data layer checks access
@@ -25,5 +27,8 @@ func Storages(pool *pgxpool.Pool, platform api.Facilities, signals data.Signals,
 	if err != nil {
 		return parts.Storages{}, err
 	}
-	return parts.Storages{Data: d, Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool}}, nil
+	return parts.Storages{Data: d, Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool},
+		Sources: func(d sources.Deps) (sources.Storage, error) {
+			return pgsources.New(pgsources.Options{Pool: pool, Platform: d.Platform, Entities: d.Entities, Signals: d.Signals, Log: d.Log})
+		}}, nil
 }

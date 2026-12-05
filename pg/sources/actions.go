@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"time"
+
+	"github.com/aiviarium/magpie/sources"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,29 +20,12 @@ import (
 
 // ---- statuses
 
-// StatusStates are a status's states.
-var StatusStates = []string{"pending", "running", "success", "failure", "error", "skipped", "neutral"}
-
-// Status is a status a namespace set on a target.
-type Status struct {
-	Target     Target
-	Namespace  string
-	Name       string
-	State      string
-	Summary    string
-	DetailsURL string
-	Log        string
-	Data       api.Value
-	By         string
-	At         time.Time
-}
-
 // name is a status's or action's name in its namespace.
 var name = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 
 // PostStatus sets a namespace's status of a name on a target, replacing
 // the one it had.
-func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
+func (s *Sources) PostStatus(ctx context.Context, st sources.Status) (sources.Status, error) {
 	t, err := s.CheckTarget(ctx, st.Target)
 	if err != nil {
 		return st, err
@@ -50,18 +34,18 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 	switch {
 	case !name.MatchString(st.Name):
 		return st, fmt.Errorf("a status's name is lowercase letters, digits, ., - and _: %w", api.ErrInvalid)
-	case !slices.Contains(StatusStates, st.State):
+	case !slices.Contains(sources.StatusStates, st.State):
 		return st, fmt.Errorf("no such state as %q: %w", st.State, api.ErrInvalid)
 	}
-	if st.Summary, err = line("summary", st.Summary, MaxTitle, true); err != nil {
+	if st.Summary, err = sources.Line("summary", st.Summary, sources.MaxTitle, true); err != nil {
 		return st, err
 	}
-	if st.DetailsURL, err = line("details link", st.DetailsURL, MaxLocator, false); err != nil {
+	if st.DetailsURL, err = sources.Line("details link", st.DetailsURL, sources.MaxLocator, false); err != nil {
 		return st, err
 	}
-	if len(st.Log) > MaxLog {
+	if len(st.Log) > sources.MaxLog {
 		// The end of a log says why it failed.
-		st.Log = st.Log[len(st.Log)-MaxLog:]
+		st.Log = st.Log[len(st.Log)-sources.MaxLog:]
 	}
 	data, err := jsonOf(st.Data)
 	if err != nil {
@@ -70,7 +54,7 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var before *string
 		err := tx.QueryRow(ctx, `SELECT state FROM magpie.source_statuses WHERE repository = $1 AND target_key = $2 AND namespace = $3 AND name = $4`,
-			t.Repository, t.key(), st.Namespace, st.Name).Scan(&before)
+			t.Repository, t.Key(), st.Namespace, st.Name).Scan(&before)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -78,7 +62,7 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 			summary, details_url, log, data, by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
 			ON CONFLICT (repository, target_key, namespace, name) DO UPDATE SET state = EXCLUDED.state, summary = EXCLUDED.summary,
 			  details_url = EXCLUDED.details_url, log = EXCLUDED.log, data = EXCLUDED.data, by = EXCLUDED.by, at = now()
-			RETURNING at`, t.Repository, t.key(), t.Kind, nullable(t.Ref), t.Change, st.Namespace, st.Name, st.State, st.Summary,
+			RETURNING at`, t.Repository, t.Key(), t.Kind, nullable(t.Ref), t.Change, st.Namespace, st.Name, st.State, st.Summary,
 			nullable(st.DetailsURL), nullable(st.Log), data, st.By).Scan(&st.At); err != nil {
 			return err
 		}
@@ -86,7 +70,7 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 		if before != nil && *before == st.State {
 			return nil
 		}
-		_, err = s.record(ctx, tx, Event{Target: t, Kind: "magpie.status", Namespace: st.Namespace, Actor: st.By,
+		_, err = s.record(ctx, tx, sources.Event{Target: t, Kind: "magpie.status", Namespace: st.Namespace, Actor: st.By,
 			Summary: st.Namespace + "/" + st.Name + ": " + st.State + ", " + st.Summary, Link: st.DetailsURL,
 			Data: api.Values{"name": st.Name, "state": st.State}})
 		return err
@@ -95,20 +79,20 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 }
 
 // Statuses are the statuses on a target, by namespace and name.
-func (s *Sources) Statuses(ctx context.Context, t Target) ([]Status, error) {
+func (s *Sources) Statuses(ctx context.Context, t sources.Target) ([]sources.Status, error) {
 	t, err := s.CheckTarget(ctx, t)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.q(ctx).Query(ctx, `SELECT namespace, name, state, summary, details_url, log, data, by, at FROM magpie.source_statuses
-		WHERE repository = $1 AND target_key = $2 ORDER BY namespace, name`, t.Repository, t.key())
+		WHERE repository = $1 AND target_key = $2 ORDER BY namespace, name`, t.Repository, t.Key())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Status{}
+	out := []sources.Status{}
 	for rows.Next() {
-		st := Status{Target: t}
+		st := sources.Status{Target: t}
 		var details, log *string
 		var data []byte
 		if err := rows.Scan(&st.Namespace, &st.Name, &st.State, &st.Summary, &details, &log, &data, &st.By, &st.At); err != nil {
@@ -125,74 +109,40 @@ func (s *Sources) Statuses(ctx context.Context, t Target) ([]Status, error) {
 
 // ---- actions
 
-// FieldKinds are the kinds of form field.
-var FieldKinds = []string{"text", "multiline", "number", "boolean", "choice", "principal", "branch", "revision"}
-
-// TargetKinds are the kinds of target.
-var TargetKinds = []string{TargetRepository, TargetRevision, TargetBranch, TargetChange}
-
-// Field is a field of an action's form.
-type Field struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Kind     string   `json:"kind"`
-	Help     string   `json:"help,omitempty"`
-	Required bool     `json:"required,omitempty"`
-	Choices  []string `json:"choices,omitempty"`
-	// Default is kept as dyn's JSON, so it keeps its type.
-	Default api.Value       `json:"-"`
-	Def     json.RawMessage `json:"default,omitempty"`
-}
-
-// Action is an action a namespace offers.
-type Action struct {
-	Namespace    string
-	ID           string
-	Label        string
-	Help         string
-	AppliesTo    []string
-	Repositories [][16]byte
-	Categories   []string
-	Abilities    []string
-	Form         []Field
-	Confirm      string
-	Group        string
-}
-
 // DeclareAction offers an action, or replaces the namespace's of the same
 // id.
-func (s *Sources) DeclareAction(ctx context.Context, a Action) (Action, error) {
+func (s *Sources) DeclareAction(ctx context.Context, a sources.Action) (sources.Action, error) {
 	if !name.MatchString(a.ID) {
 		return a, fmt.Errorf("an action's id is lowercase letters, digits, ., - and _: %w", api.ErrInvalid)
 	}
 	var err error
-	if a.Label, err = line("label", a.Label, 100, true); err != nil {
+	if a.Label, err = sources.Line("label", a.Label, 100, true); err != nil {
 		return a, err
 	}
-	if a.Help, err = line("help", a.Help, MaxTitle, false); err != nil {
+	if a.Help, err = sources.Line("help", a.Help, sources.MaxTitle, false); err != nil {
 		return a, err
 	}
-	if a.Confirm, err = line("confirmation", a.Confirm, MaxTitle, false); err != nil {
+	if a.Confirm, err = sources.Line("confirmation", a.Confirm, sources.MaxTitle, false); err != nil {
 		return a, err
 	}
-	if a.Group, err = line("group", a.Group, 100, false); err != nil {
+	if a.Group, err = sources.Line("group", a.Group, 100, false); err != nil {
 		return a, err
 	}
 	if len(a.AppliesTo) == 0 {
 		return a, fmt.Errorf("an action applies to something: %w", api.ErrInvalid)
 	}
 	for _, k := range a.AppliesTo {
-		if !slices.Contains(TargetKinds, k) {
+		if !slices.Contains(sources.TargetKinds, k) {
 			return a, fmt.Errorf("no such kind of target as %q: %w", k, api.ErrInvalid)
 		}
 	}
 	for _, c := range a.Categories {
-		if err := checkCategory(c); err != nil {
+		if err := sources.CheckCategory(c); err != nil {
 			return a, err
 		}
 	}
-	if len(a.Form) > MaxFields {
-		return a, fmt.Errorf("a form has at most %d fields: %w", MaxFields, api.ErrInvalid)
+	if len(a.Form) > sources.MaxFields {
+		return a, fmt.Errorf("a form has at most %d fields: %w", sources.MaxFields, api.ErrInvalid)
 	}
 	seen := map[string]bool{}
 	for n := range a.Form {
@@ -200,13 +150,13 @@ func (s *Sources) DeclareAction(ctx context.Context, a Action) (Action, error) {
 		switch {
 		case !name.MatchString(f.Name) || seen[f.Name]:
 			return a, fmt.Errorf("the form's field %q is not a unique lowercase name: %w", f.Name, api.ErrInvalid)
-		case !slices.Contains(FieldKinds, f.Kind):
+		case !slices.Contains(sources.FieldKinds, f.Kind):
 			return a, fmt.Errorf("no such kind of field as %q: %w", f.Kind, api.ErrInvalid)
 		case f.Kind == "choice" && len(f.Choices) == 0:
 			return a, fmt.Errorf("the choice field %s has no choices: %w", f.Name, api.ErrInvalid)
 		}
 		seen[f.Name] = true
-		if f.Label, err = line("field's label", f.Label, 100, true); err != nil {
+		if f.Label, err = sources.Line("field's label", f.Label, 100, true); err != nil {
 			return a, err
 		}
 		f.Def = nil
@@ -251,8 +201,8 @@ func (s *Sources) RemoveAction(ctx context.Context, namespace, id string) error 
 
 const actionColumns = "namespace, id, label, help, applies_to, repositories, categories, abilities, form, confirm, grp"
 
-func scanAction(row pgx.Row) (Action, error) {
-	var a Action
+func scanAction(row pgx.Row) (sources.Action, error) {
+	var a sources.Action
 	var help, confirm, group *string
 	var form []byte
 	err := row.Scan(&a.Namespace, &a.ID, &a.Label, &help, &a.AppliesTo, &a.Repositories, &a.Categories, &a.Abilities, &form, &confirm, &group)
@@ -276,22 +226,8 @@ func scanAction(row pgx.Row) (Action, error) {
 	return a, nil
 }
 
-// applies reports whether an action is offered on a target, whose change
-// request, if any, is in category.
-func (a Action) applies(t Target, category string) bool {
-	switch {
-	case !slices.Contains(a.AppliesTo, t.Kind):
-		return false
-	case len(a.Repositories) > 0 && !slices.Contains(a.Repositories, t.Repository):
-		return false
-	case t.Kind == TargetChange && len(a.Categories) > 0 && !slices.Contains(a.Categories, category):
-		return false
-	}
-	return true
-}
-
-func (s *Sources) categoryOf(ctx context.Context, t Target) (string, error) {
-	if t.Kind != TargetChange {
+func (s *Sources) categoryOf(ctx context.Context, t sources.Target) (string, error) {
+	if t.Kind != sources.TargetChange {
 		return "", nil
 	}
 	var c string
@@ -300,7 +236,7 @@ func (s *Sources) categoryOf(ctx context.Context, t Target) (string, error) {
 }
 
 // Actions are the actions offered on a target, by namespace and label.
-func (s *Sources) Actions(ctx context.Context, t Target) ([]Action, error) {
+func (s *Sources) Actions(ctx context.Context, t sources.Target) ([]sources.Action, error) {
 	t, err := s.CheckTarget(ctx, t)
 	if err != nil {
 		return nil, err
@@ -314,13 +250,13 @@ func (s *Sources) Actions(ctx context.Context, t Target) ([]Action, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Action{}
+	out := []sources.Action{}
 	for rows.Next() {
 		a, err := scanAction(rows)
 		if err != nil {
 			return nil, err
 		}
-		if a.applies(t, cat) {
+		if a.Applies(t, cat) {
 			out = append(out, a)
 		}
 	}
@@ -329,31 +265,10 @@ func (s *Sources) Actions(ctx context.Context, t Target) ([]Action, error) {
 
 // ---- runs
 
-// The states of a run.
-const (
-	RunPending   = "pending"
-	RunSucceeded = "succeeded"
-	RunFailed    = "failed"
-)
-
-// Invocation is a run of an action.
-type Invocation struct {
-	ID         [16]byte
-	Namespace  string
-	Action     string
-	Target     Target
-	Input      api.Values
-	By         string
-	State      string
-	Message    string
-	At         time.Time
-	ResolvedAt *time.Time
-}
-
 // checkInput checks a run's input against its action's form.
-func checkInput(form []Field, in api.Values) error {
+func checkInput(form []sources.Field, in api.Values) error {
 	for k := range in {
-		if !slices.ContainsFunc(form, func(f Field) bool { return f.Name == k }) {
+		if !slices.ContainsFunc(form, func(f sources.Field) bool { return f.Name == k }) {
 			return fmt.Errorf("the form has no field %q: %w", k, api.ErrInvalid)
 		}
 	}
@@ -389,32 +304,32 @@ func checkInput(form []Field, in api.Values) error {
 
 // Invoke records a run of a namespace's action on a target, for the
 // namespace to answer.
-func (s *Sources) Invoke(ctx context.Context, namespace, action string, t Target, in api.Values, by string) (Invocation, error) {
+func (s *Sources) Invoke(ctx context.Context, namespace, action string, t sources.Target, in api.Values, by string) (sources.Invocation, error) {
 	t, err := s.CheckTarget(ctx, t)
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	a, err := scanAction(s.q(ctx).QueryRow(ctx, "SELECT "+actionColumns+" FROM magpie.source_actions WHERE namespace = $1 AND id = $2",
 		namespace, action))
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	cat, err := s.categoryOf(ctx, t)
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
-	if !a.applies(t, cat) {
-		return Invocation{}, fmt.Errorf("the action %s.%s is not offered there: %w", namespace, action, api.ErrNotFound)
+	if !a.Applies(t, cat) {
+		return sources.Invocation{}, fmt.Errorf("the action %s.%s is not offered there: %w", namespace, action, api.ErrNotFound)
 	}
 	if in == nil {
 		in = api.Values{}
 	}
 	if err := checkInput(a.Form, in); err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	input, err := dyn.Marshal(in)
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	id := ids.New()
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -423,23 +338,23 @@ func (s *Sources) Invoke(ctx context.Context, namespace, action string, t Target
 			string(input), by); err != nil {
 			return err
 		}
-		if _, err := s.record(ctx, tx, Event{Target: t, Kind: "magpie.action.invoked", Namespace: namespace, Actor: by,
+		if _, err := s.record(ctx, tx, sources.Event{Target: t, Kind: "magpie.action.invoked", Namespace: namespace, Actor: by,
 			Summary: a.Label, Data: api.Values{"invocation": ids.Hex(id), "action": action}}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalInvocations)
+		_, err := tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", sources.SignalInvocations)
 		return err
 	})
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	return s.Invocation(ctx, id)
 }
 
 const invocationColumns = "id, namespace, action, repository, kind, ref, change, input, by, state, message, at, resolved_at"
 
-func scanInvocation(row pgx.Row) (Invocation, error) {
-	var v Invocation
+func scanInvocation(row pgx.Row) (sources.Invocation, error) {
+	var v sources.Invocation
 	var ref, msg *string
 	var input []byte
 	err := row.Scan(&v.ID, &v.Namespace, &v.Action, &v.Target.Repository, &v.Target.Kind, &ref, &v.Target.Change, &input, &v.By, &v.State,
@@ -463,16 +378,16 @@ func scanInvocation(row pgx.Row) (Invocation, error) {
 }
 
 // Invocation is a run of an action.
-func (s *Sources) Invocation(ctx context.Context, id [16]byte) (Invocation, error) {
+func (s *Sources) Invocation(ctx context.Context, id [16]byte) (sources.Invocation, error) {
 	return scanInvocation(s.q(ctx).QueryRow(ctx, "SELECT "+invocationColumns+" FROM magpie.source_invocations WHERE id = $1", id))
 }
 
 // Invocations sends a namespace's pending runs, then each new one, until
 // ctx ends or send fails.
-func (s *Sources) Invocations(ctx context.Context, namespace string, send func(Invocation) error) error {
+func (s *Sources) Invocations(ctx context.Context, namespace string, send func(sources.Invocation) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	wake := s.wake(ctx, SignalInvocations)
+	wake := s.wake(ctx, sources.SignalInvocations)
 	sent := map[[16]byte]bool{}
 	for {
 		rows, err := s.q(ctx).Query(ctx, "SELECT "+invocationColumns+` FROM magpie.source_invocations
@@ -480,7 +395,7 @@ func (s *Sources) Invocations(ctx context.Context, namespace string, send func(I
 		if err != nil {
 			return err
 		}
-		var list []Invocation
+		var list []sources.Invocation
 		for rows.Next() {
 			v, err := scanInvocation(rows)
 			if err != nil {
@@ -520,14 +435,14 @@ func (s *Sources) Invocations(ctx context.Context, namespace string, send func(I
 
 // Resolve records a namespace's answer to a run of its action. Answering
 // again with the same outcome is a no-op.
-func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, succeeded bool, message, by string) (Invocation, error) {
-	message, err := line("message", message, MaxTitle, false)
+func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, succeeded bool, message, by string) (sources.Invocation, error) {
+	message, err := sources.Line("message", message, sources.MaxTitle, false)
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
-	state := RunFailed
+	state := sources.RunFailed
 	if succeeded {
-		state = RunSucceeded
+		state = sources.RunSucceeded
 	}
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		v, err := scanInvocation(tx.QueryRow(ctx, "SELECT "+invocationColumns+" FROM magpie.source_invocations WHERE id = $1 FOR UPDATE", id))
@@ -539,7 +454,7 @@ func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, su
 			return fmt.Errorf("no such run of an action: %w", api.ErrNotFound)
 		case v.State == state:
 			return nil
-		case v.State != RunPending:
+		case v.State != sources.RunPending:
 			return fmt.Errorf("the run was already answered: %w", api.ErrPrecondition)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE magpie.source_invocations SET state = $2, message = $3, resolved_at = now() WHERE id = $1",
@@ -550,12 +465,12 @@ func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, su
 		if message != "" {
 			summary += ": " + message
 		}
-		_, err = s.record(ctx, tx, Event{Target: v.Target, Kind: "magpie.action.resolved", Namespace: namespace, Actor: by,
+		_, err = s.record(ctx, tx, sources.Event{Target: v.Target, Kind: "magpie.action.resolved", Namespace: namespace, Actor: by,
 			Summary: summary, Data: api.Values{"invocation": ids.Hex(id), "action": v.Action, "state": state}})
 		return err
 	})
 	if err != nil {
-		return Invocation{}, err
+		return sources.Invocation{}, err
 	}
 	return s.Invocation(ctx, id)
 }

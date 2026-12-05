@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	pgsources "github.com/aiviarium/magpie/pg/sources"
+
 	pgentities "github.com/aiviarium/magpie/pg/entities"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,7 +36,7 @@ import (
 )
 
 func TestSourcesImplementsInterface(t *testing.T) {
-	src, err := sources.New(sources.Options{Pool: &pgxpool.Pool{}, Platform: apitest.NewFake().Open()})
+	src, err := pgsources.New(pgsources.Options{Pool: &pgxpool.Pool{}, Platform: apitest.NewFake().Open()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +75,7 @@ const mq = "node:mq"
 type sourceEnv struct {
 	*env
 	st      *store.Store
-	src     *sources.Sources
+	src     sources.Storage
 	ents    *entities.Entities
 	revs    int
 	so      *sval.Types
@@ -100,7 +102,7 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
+	src, err := pgsources.New(pgsources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 		t.Fatal(err)
 	}
 	se.project = project.ID
-	if _, err := st.Access().Grant(ctx, api.ResourceGrant{Resource: sources.SpaceURI(project.ID), Principal: mo, Level: api.LevelUse,
+	if _, err := st.Access().Grant(ctx, api.ResourceGrant{Resource: facets.SpaceURI(project.ID), Principal: mo, Level: api.LevelUse,
 		CreatedBy: ada}); err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +252,12 @@ func TestSources(t *testing.T) {
 	at := e.ty("magpie.access")
 	grant := func(l string) (any, error) {
 		return e.call(mo, "magpie.access", "Access.grant", at.MustStruct("GrantRequest", map[string]any{
-			"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level." + l)}))
+			"resource": facets.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level." + l)}))
 	}
 	_, err = grant("use")
 	wantCode(t, "mo granting the app without manage", err, status.PermissionDenied)
 	if _, err := e.call(ada, "magpie.access", "Access.grant", at.MustStruct("GrantRequest", map[string]any{
-		"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level.use")})); err != nil {
+		"resource": facets.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level.use")})); err != nil {
 		t.Fatal(err)
 	}
 	if list(mq) != 1 {
@@ -421,7 +423,7 @@ func TestSpaceSources(t *testing.T) {
 	// jo views the project.
 	const jo = "user:jo"
 	e.must(jo, "magpie.users", "Users.me", nil)
-	if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{Resource: sources.SpaceURI(e.project), Principal: jo, Level: api.LevelView,
+	if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{Resource: facets.SpaceURI(e.project), Principal: jo, Level: api.LevelView,
 		CreatedBy: ada}); err != nil {
 		t.Fatal(err)
 	}
