@@ -1,6 +1,7 @@
 // Package signin is Magpie's own sign-in: an OpenID Connect provider on
 // zitadel/oidc's op, whose one client is magpie-client, with accounts,
-// invites, argon2id passwords, browser sessions, rate limits and lockout.
+// invites, passkeys (go-webauthn), argon2id passwords, browser sessions,
+// rate limits and lockout.
 // The hub trusts it as it trusts any issuer: a person is
 // user:<account id>@<issuer id>, in group:admin and group:member of it.
 package signin
@@ -20,6 +21,7 @@ import (
 
 	"github.com/aiviarium/sparrow/go/names"
 	"github.com/aiviarium/sparrow/go/status"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"golang.org/x/text/language"
@@ -66,6 +68,9 @@ type Issuer struct {
 	addr     func(*http.Request) netip.Addr
 	csrfKey  []byte
 	pages    *pages
+
+	webauthn   *webauthn.WebAuthn
+	challenges challenges
 }
 
 // New makes the issuer and its first signing key.
@@ -106,6 +111,15 @@ func New(ctx context.Context, o Options) (*Issuer, error) {
 	}, storage{i}, op.StaticIssuer(o.Issuer), op.WithLogger(i.log.With("part", "op")))
 	if err != nil {
 		return nil, fmt.Errorf("signin: %w", err)
+	}
+	if i.webauthn, err = newWebAuthn(o.Issuer); err != nil {
+		return nil, fmt.Errorf("signin: passkeys: %w", err)
+	}
+	if i.webauthn == nil {
+		if !o.Passwords {
+			return nil, fmt.Errorf("signin: passkeys need the issuer %s at a DNS name, not an IP address; give signIn.issuer one, or allow passwords", o.Issuer)
+		}
+		i.log.Warn("passkeys are off: the issuer is at an IP address, which WebAuthn does not allow; only passwords sign in", "issuer", o.Issuer)
 	}
 	if i.pages, err = newPages(i); err != nil {
 		return nil, err

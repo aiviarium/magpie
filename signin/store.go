@@ -60,6 +60,8 @@ const (
 	KindInvite InviteKind = "invite"
 	// KindReset replaces every credential of the account with a new one.
 	KindReset InviteKind = "reset"
+	// KindCredential adds a credential to the account.
+	KindCredential InviteKind = "credential"
 )
 
 // Errors of the store.
@@ -147,7 +149,8 @@ type NewInvite struct {
 
 // CreateInvite keeps an invite. An invite makes its account, inactive,
 // with its Magpie user record; a reset ends the account's sessions and
-// refresh tokens and drops its earlier resets.
+// refresh tokens. A reset or credential link drops the account's earlier
+// ones of its kind.
 func (s *pgStore) CreateInvite(ctx context.Context, n NewInvite) (Account, error) {
 	var out Account
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -169,13 +172,12 @@ func (s *pgStore) CreateInvite(ctx context.Context, n NewInvite) (Account, error
 			if _, err := s.account(ctx, tx, id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM magpie.signin_sessions WHERE account = $1;`, id); err != nil {
-				return err
+			if n.Kind == KindReset {
+				if err := endSessions(ctx, tx, id); err != nil {
+					return err
+				}
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM magpie.refresh_tokens WHERE account = $1`, id); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM magpie.invites WHERE account = $1 AND kind = 'reset'`, id); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM magpie.invites WHERE account = $1 AND kind = $2`, id, string(n.Kind)); err != nil {
 				return err
 			}
 		}
@@ -205,16 +207,26 @@ func (s *pgStore) Invite(ctx context.Context, h []byte, now time.Time) (InviteKi
 	return InviteKind(kind), a, err
 }
 
-// Redemption is what redeeming an invite sets.
+// endSessions ends an account's browser sessions and refresh tokens.
+func endSessions(ctx context.Context, tx pgx.Tx, id [16]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM magpie.signin_sessions WHERE account = $1`, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM magpie.refresh_tokens WHERE account = $1`, id)
+	return err
+}
+
+// Redemption is what redeeming an invite sets: a password or a passkey.
 type Redemption struct {
-	// Name and Login are an invite's; a reset keeps the account's.
+	// Name and Login are an invite's; the other kinds keep the account's.
 	Name, Login  string
 	PasswordHash string
+	Passkey      *Passkey
 }
 
 // Redeem uses an invite once: an invite names and activates its account,
-// a reset drops its credentials; either sets the new password and clears
-// a pause.
+// a reset drops its credentials, a credential link keeps them; each sets
+// the new credential and clears a pause.
 func (s *pgStore) Redeem(ctx context.Context, h []byte, now time.Time, r Redemption) (InviteKind, Account, error) {
 	var kind string
 	var out Account
@@ -243,8 +255,15 @@ func (s *pgStore) Redeem(ctx context.Context, h []byte, now time.Time, r Redempt
 			if _, err := tx.Exec(ctx, `DELETE FROM magpie.passkeys WHERE account = $1`, id); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(ctx, `DELETE FROM magpie.passwords WHERE account = $1`, id); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO magpie.passwords (account, hash, created_at) VALUES ($1, $2, $3)
+		if r.Passkey != nil {
+			if err := addPasskey(ctx, tx, id, *r.Passkey, now); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `INSERT INTO magpie.passwords (account, hash, created_at) VALUES ($1, $2, $3)
 			ON CONFLICT (account) DO UPDATE SET hash = $2, created_at = $3, last_used = NULL`, id, r.PasswordHash, now); err != nil {
 			return err
 		}

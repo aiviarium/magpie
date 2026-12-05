@@ -1,19 +1,29 @@
 {{template "head" .}}
-<form method="post" action="/invite">
+<form method="post" action="/invite" id="invite" data-csrf="{{.CSRF}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="token" value="{{.Token}}">
 {{if eq .Kind "invite"}}
 <label for="name">Your name</label>
 <input id="name" name="name" value="{{.Name}}" maxlength="100" autocomplete="name" required autofocus>
-<p class="note">You sign in with this name or your e-mail address.</p>
+<p class="note">You sign in with a passkey, or with this name or your e-mail address and a password.</p>
+{{else if eq .Kind "reset"}}
+<p class="note">This replaces your passkeys and password with the one you set now.</p>
+{{end}}
+{{if .Passkeys}}
+<div class="passkey">
+<p class="error" role="alert" hidden></p>
+<button type="button" id="passkey-register">{{if eq .Kind "invite"}}Make my account with a passkey{{else}}Use a passkey{{end}}</button>
+<noscript><p class="note">Passkeys need JavaScript.</p></noscript>
+</div>
 {{end}}
 {{if .Passwords}}
+{{if .Passkeys}}<p class="divider"><span>or with a password</span></p>{{end}}
 <label for="password">Password</label>
 <input id="password" name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>
 <p class="note">At least 12 characters.</p>
 <label for="password2">The password again</label>
 <input id="password2" name="password2" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>
-<button type="submit">{{if eq .Kind "invite"}}Make my account{{else}}Set the password{{end}}</button>
+<button type="submit" class="secondary">{{if eq .Kind "invite"}}Make my account with a password{{else}}Use this password{{end}}</button>
 {{end}}
 </form>
 {{template "foot" .}}

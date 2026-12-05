@@ -45,6 +45,7 @@ import (
 	"github.com/aiviarium/magpie/issues"
 	"github.com/aiviarium/magpie/messages"
 	"github.com/aiviarium/magpie/settings"
+	"github.com/aiviarium/magpie/signin"
 	"github.com/aiviarium/magpie/sources"
 )
 
@@ -74,6 +75,9 @@ type Deps struct {
 	Messages *messages.Messages
 	// Sources serves magpie.sources.
 	Sources *sources.Sources
+	// Accounts serves magpie.accounts: Magpie's own sign-in, while it is
+	// on.
+	Accounts *signin.Issuer
 	// AdminGroups are the hub's groups whose members administer Magpie
 	// (server.json's access.admins), beside the built-in admins group and
 	// the issuer's admin group.
@@ -96,6 +100,7 @@ var builders = []struct {
 	build func(Deps) (*node.Facet, error)
 }{
 	{"magpie.access", buildAccess},
+	{"magpie.accounts", buildAccounts},
 	{"magpie.apps", buildApps},
 	{"magpie.audit", buildAudit},
 	{"magpie.blobs", buildBlobs},
