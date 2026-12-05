@@ -47,7 +47,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("ParseManifest(%s): %v", unmet, err)
 		}
 	}
-	if m, err := plugindef.ParseManifest([]byte(`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":">=1.1.0","capabilities":["plugin-sources"]}}`)); err != nil || len(m.Requires.Capabilities) != 1 {
+	if m, err := plugindef.ParseManifest([]byte(`{"id":"x","name":"x","version":"1.0.0",` + entry + `,"requires":{"rookery":">=1.1.0","capabilities":["plugin-sources","plugin-releases"]}}`)); err != nil || len(m.Requires.Capabilities) != 2 {
 		t.Errorf("supported requires: m=%+v err=%v", m, err)
 	}
 }

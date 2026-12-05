@@ -28,7 +28,8 @@ var ErrIncompatibleRookery = fmt.Errorf("%w: incompatible rookery", api.ErrPreco
 // Capabilities lists the optional/versioned Rookery plugin capabilities this
 // release provides, which plugin.json's requires.capabilities may require.
 var Capabilities = map[string]bool{
-	"plugin-sources": true, // rookery_plugin_source_kind / _location / _commit feature vars
+	"plugin-sources":  true, // rookery_plugin_source_kind / _location / _commit feature vars
+	"plugin-releases": true, // rookery_plugin_source_version / _release / _sha256 for sources that follow releases
 }
 
 // ManifestSchema is the JSON Schema of plugin.json, for editors.
