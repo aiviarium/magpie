@@ -116,23 +116,14 @@ func TestVectorsCheck(t *testing.T) {
 
 // An interface that takes a method out lists its ID as retired, and its
 // earlier documents stay compatible predecessors, so hosts that implement
-// them still link: rookery.host 1.7.0 had Terminals.update and
-// Terminals.connect.
+// them still link: an earlier rookery.host@1 that had one more method (ID
+// 420, retired now) is one.
 func TestRetiredIDsKeepPredecessors(t *testing.T) {
-	prev, err := interfaces.Previous()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var old *schema.Interface
-	for _, p := range prev {
-		if p.Name == "rookery.host" && p.Version == "1.7.0" {
-			old = p
-		}
-	}
-	if old == nil {
-		t.Fatal("rookery.host 1.7.0 is not among the earlier documents")
-	}
 	cur := interfaces.Host
+	old := cur.Interface().Clone()
+	old.Version = "1.0.0"
+	svc := &old.Services[0]
+	svc.Methods = append(svc.Methods, schema.Method{ID: 420, Name: "gone", Input: schema.Named(schema.TypeUnit), Output: schema.Named(schema.TypeUnit), Annotations: schema.Annotations{}})
 	if err := schema.Compatible(asFacet(old, nil), asFacet(cur.Interface(), cur.Retired())); err != nil {
 		t.Fatalf("with its retired IDs: %v", err)
 	}

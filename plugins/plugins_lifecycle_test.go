@@ -20,11 +20,11 @@ type failSaveStore struct {
 	fail error
 }
 
-func (s *failSaveStore) Save(context.Context, Record, [][]byte) error {
+func (s *failSaveStore) Put(ctx context.Context, r Record) error {
 	if s.fail != nil {
 		return s.fail
 	}
-	return s.Store.Save(context.Background(), Record{}, nil)
+	return s.Store.Put(ctx, r)
 }
 
 func TestFailedInstallDoesNotLeaveModuleInMemory(t *testing.T) {
@@ -58,7 +58,7 @@ func TestFailedInstallDoesNotLeaveModuleInMemory(t *testing.T) {
 		ModulesDir: t.TempDir(),
 	})
 
-	// Failing Store.Save leaves m.modules clean.
+	// Failing Store.Put leaves m.modules clean.
 	fs := &failSaveStore{Store: st, fail: errors.New("save failed")}
 	mSave := New(Options{
 		Store:      fs,
@@ -67,13 +67,13 @@ func TestFailedInstallDoesNotLeaveModuleInMemory(t *testing.T) {
 		ModulesDir: t.TempDir(),
 	})
 	if _, err := mSave.Install(ctx, Install{Dir: dir, Manifest: man, Definition: def}); err == nil {
-		t.Fatal("expected Install to fail when Store.Save fails")
+		t.Fatal("expected Install to fail when Store.Put fails")
 	}
 	if got := mSave.ModuleOf("demo"); got != nil {
-		t.Fatalf("failed Store.Save left module in memory: %+v", got)
+		t.Fatalf("failed Store.Put left module in memory: %+v", got)
 	}
 	if ext, err := mSave.WebExtension(ctx); err != nil || ext != nil {
-		t.Fatalf("failed Store.Save leaked WebExtension: ext=%x err=%v", ext, err)
+		t.Fatalf("failed Store.Put leaked WebExtension: ext=%x err=%v", ext, err)
 	}
 
 	// Once install succeeds, the module is recorded.

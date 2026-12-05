@@ -156,6 +156,9 @@ func BindDef(d *interfaces.Def, def *schema.Facet, handlers map[string]session.H
 		return nil, err
 	}
 	nf.Def = *def
+	// The node lists the document in sparrow.interfaceDocuments, so the
+	// hub can check the facet's claim without holding it.
+	nf.Interface = d.Interface()
 	if m := Missing(d, handlers); len(m) > 0 {
 		key := weak.Make(nf)
 		unbound.Store(key, m)

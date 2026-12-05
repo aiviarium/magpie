@@ -32,8 +32,9 @@ type Definition struct {
 	SpaceKinds []SpaceKindDef
 	// MigratesData is whether plugin.ts exports migrateData.
 	MigratesData bool
-	// Interfaces are the interface documents its services implement,
-	// which the hub holds while the plugin is installed and enabled.
+	// Interfaces are the interface documents its services implement. They
+	// go to a host with the features that have a service, and the host's
+	// node brings them to the hub with the service's facets.
 	Interfaces []InterfaceDoc
 
 	Encoded []byte

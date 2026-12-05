@@ -37,9 +37,6 @@ func run(root string, allow, check bool) error {
 	if err != nil {
 		return err
 	}
-	if err := gen.WithPrevious(want, have); err != nil {
-		return err
-	}
 	stale := gen.Stale(want, have)
 	if check {
 		for _, p := range stale {

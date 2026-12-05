@@ -101,7 +101,7 @@ func pluginDefinitionLib(b *Builder) {
 			F("schedules", List(sched), "No longer used: always empty."),
 			F("spaceKinds", List(spaceKind), "The kinds of space it brings."),
 			F("migratesData", Bool, "Whether plugin.ts exports migrateData, which an upgrade runs on its collections before it applies the new ones."),
-			O("interfaces", List(ifaceDoc), "Sparrow interface documents that its features' services implement. The hub holds them while the plugin is installed and enabled, so it accepts the services' implements claims."))
+			O("interfaces", List(ifaceDoc), "Sparrow interface documents that its features' services implement. They go to a host with each feature that has a service, and the host's node brings them to the hub, so the hub accepts the services' implements claims."))
 		b.Struct(577, "FeatureDefinition", "A host feature: what an apply installs and runs on a host that lists it, and the actions it brings.",
 			F("id", String, "Its id within the plugin, such as engine: lowercase letters, digits, - and _."),
 			F("label", String, "Its name for people."),

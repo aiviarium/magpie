@@ -218,18 +218,7 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	if oldErr == nil {
 		rec.Enabled = old.Enabled
 	}
-	var docs [][]byte
-	if oldErr == nil {
-		if _, oldDef, err := old.Decode(); err == nil {
-			for _, d := range oldDef.Interfaces {
-				docs = append(docs, d.Document)
-			}
-		}
-	}
-	for _, d := range in.Definition.Interfaces {
-		docs = append(docs, d.Document)
-	}
-	if err := m.o.Store.Save(ctx, rec, docs); err != nil {
+	if err := m.o.Store.Put(ctx, rec); err != nil {
 		return Record{}, err
 	}
 	m.mu.Lock()
@@ -798,45 +787,4 @@ func (m *Manager) WebExtension(ctx context.Context) ([]byte, error) {
 		return nil, nil
 	}
 	return m.o.Signer.WebExtension(ctx, ids)
-}
-
-// Interfaces are the canonical interface documents that enabled plugins
-// brought, including historical versions kept across upgrades so hosts
-// running an earlier service stay valid until apply updates them.
-func (m *Manager) Interfaces(ctx context.Context) ([][]byte, error) {
-	recs, err := m.o.Store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
-	var out [][]byte
-	seen := map[string]bool{}
-	add := func(doc []byte) {
-		if len(doc) == 0 || seen[string(doc)] {
-			return
-		}
-		seen[string(doc)] = true
-		out = append(out, doc)
-	}
-	for _, r := range recs {
-		if !r.Enabled {
-			continue
-		}
-		hist, err := m.o.Store.Interfaces(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, doc := range hist {
-			add(doc)
-		}
-		_, def, err := r.Decode()
-		if err != nil {
-			m.log.Warn("a plugin's record does not decode; its interfaces are left out", "plugin", r.ID, "err", err)
-			continue
-		}
-		for _, d := range def.Interfaces {
-			add(d.Document)
-		}
-	}
-	return out, nil
 }

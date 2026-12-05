@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -57,28 +56,18 @@ type Store interface {
 	// AddKey stores a sealed key unless one of the name is there, and
 	// returns the one stored, so two servers starting at once agree.
 	AddKey(ctx context.Context, name string, sealed []byte) ([]byte, error)
-	// Interfaces returns all interface documents recorded across a plugin's
-	// installed versions, in insertion order.
-	Interfaces(ctx context.Context, plugin string) ([][]byte, error)
-	// AddInterfaces records canonical interface documents for an installed
-	// plugin, keeping earlier documents and skipping duplicates.
-	AddInterfaces(ctx context.Context, plugin string, docs [][]byte) error
-	// Save writes r and records docs together atomically, so an install or
-	// upgrade never updates a plugin's record while losing its interface history.
-	Save(ctx context.Context, r Record, docs [][]byte) error
 }
 
 // MemoryStore is a Store in memory, for tests.
 type MemoryStore struct {
-	mu         sync.Mutex
-	plugins    map[string]Record
-	keys       map[string][]byte
-	interfaces map[string][][]byte
+	mu      sync.Mutex
+	plugins map[string]Record
+	keys    map[string][]byte
 }
 
 // NewMemoryStore makes an empty one.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{plugins: map[string]Record{}, keys: map[string][]byte{}, interfaces: map[string][][]byte{}}
+	return &MemoryStore{plugins: map[string]Record{}, keys: map[string][]byte{}}
 }
 
 func (m *MemoryStore) List(context.Context) ([]Record, error) {
@@ -124,7 +113,6 @@ func (m *MemoryStore) Delete(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.plugins, id)
-	delete(m.interfaces, id)
 	return nil
 }
 
@@ -153,53 +141,4 @@ func (m *MemoryStore) AddKey(_ context.Context, name string, sealed []byte) ([]b
 	}
 	m.keys[name] = sealed
 	return sealed, nil
-}
-
-func (m *MemoryStore) Interfaces(_ context.Context, plugin string) ([][]byte, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	src := m.interfaces[plugin]
-	if len(src) == 0 {
-		return nil, nil
-	}
-	out := make([][]byte, len(src))
-	for i, d := range src {
-		out[i] = bytes.Clone(d)
-	}
-	return out, nil
-}
-
-func (m *MemoryStore) AddInterfaces(_ context.Context, plugin string, docs [][]byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.addInterfacesLocked(plugin, docs)
-	return nil
-}
-
-func (m *MemoryStore) addInterfacesLocked(plugin string, docs [][]byte) {
-	if len(docs) == 0 {
-		return
-	}
-	if m.interfaces == nil {
-		m.interfaces = map[string][][]byte{}
-	}
-	seen := make(map[string]bool, len(m.interfaces[plugin]))
-	for _, d := range m.interfaces[plugin] {
-		seen[string(d)] = true
-	}
-	for _, d := range docs {
-		if len(d) == 0 || seen[string(d)] {
-			continue
-		}
-		seen[string(d)] = true
-		m.interfaces[plugin] = append(m.interfaces[plugin], bytes.Clone(d))
-	}
-}
-
-func (m *MemoryStore) Save(_ context.Context, r Record, docs [][]byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.putLocked(r)
-	m.addInterfacesLocked(r.ID, docs)
-	return nil
 }
