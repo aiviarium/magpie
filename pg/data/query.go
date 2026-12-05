@@ -7,76 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiviarium/magpie/data"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/filter"
 	"github.com/aiviarium/magpie/internal/dyn"
 	"github.com/aiviarium/magpie/pg/dbtx"
-)
-
-// Ref names a collection.
-type Ref struct {
-	Namespace string // the app
-	Name      string
-}
-
-func (r Ref) String() string { return r.Namespace + "." + r.Name }
-
-// Row is a row of a collection.
-type Row struct {
-	ID        [16]byte
-	Rev       uint64 // 0 in a log
-	Space     *[16]byte
-	User      *[16]byte
-	Seq       uint64 // in a log
-	CreatedAt time.Time
-	CreatedBy string
-	UpdatedAt *time.Time
-	UpdatedBy string
-	DeletedAt *time.Time
-	Values    api.Values
-}
-
-// Order is an ordering by one field.
-type Order struct {
-	Field      string
-	Descending bool
-}
-
-// Query selects rows.
-type Query struct {
-	Collection Ref
-	Spaces     [][16]byte
-	// Where is the filter in its JSON shape (FILTER.md), nil for all.
-	Where   any
-	Search  string
-	OrderBy []Order
-	Select  []string
-	Include []string
-	Trashed bool
-	Limit   int
-	After   string
-}
-
-// Included is a row a reference field points at.
-type Included struct {
-	Collection Ref
-	Row        Row
-}
-
-// Page is a page of rows.
-type Page struct {
-	Rows     []Row
-	Included []Included
-	Next     string
-}
-
-// Limits.
-const (
-	DefaultLimit = 50
-	MaxLimit     = 1000
-	MaxIDs       = 1000
 )
 
 // columns is the select list of a collection's rows.
@@ -94,15 +32,15 @@ func (c *Collection) columns(alias string) string {
 			p + "updated_at", p + "updated_by", p + "deleted_at"}
 	}
 	for i := range c.Def.Fields {
-		cols = append(cols, c.Def.Fields[i].selectSQL(alias))
+		cols = append(cols, selectSQL(&c.Def.Fields[i], alias))
 	}
 	return strings.Join(cols, ", ")
 }
 
 // scan reads rows selected with columns.
-func (c *Collection) scan(rows pgx.Rows) ([]Row, error) {
+func (c *Collection) scan(rows pgx.Rows) ([]data.Row, error) {
 	defer rows.Close()
-	var out []Row
+	var out []data.Row
 	for rows.Next() {
 		vs, err := rows.Values()
 		if err != nil {
@@ -117,8 +55,8 @@ func (c *Collection) scan(rows pgx.Rows) ([]Row, error) {
 	return out, rows.Err()
 }
 
-func (c *Collection) rowOf(vs []any) (Row, error) {
-	var r Row
+func (c *Collection) rowOf(vs []any) (data.Row, error) {
+	var r data.Row
 	r.ID = vs[0].([16]byte)
 	r.Rev = uint64(vs[1].(int64))
 	if x, ok := vs[2].([16]byte); ok {
@@ -144,7 +82,7 @@ func (c *Collection) rowOf(vs []any) (Row, error) {
 	r.Values = api.Values{}
 	for i := range c.Def.Fields {
 		f := &c.Def.Fields[i]
-		v, err := f.valueOut(vs[10+i])
+		v, err := valueOut(f, vs[10+i])
 		if err != nil {
 			return r, err
 		}
@@ -154,8 +92,8 @@ func (c *Collection) rowOf(vs []any) (Row, error) {
 }
 
 // prepare finds the collection of a query and who reads it.
-func (d *Data) prepare(ctx context.Context, a api.Actor, ref Ref) (*Collection, who, error) {
-	if err := ValidApp(ref.Namespace); err != nil && ref.Namespace != Magpie {
+func (d *Data) prepare(ctx context.Context, a api.Actor, ref data.Ref) (*Collection, who, error) {
+	if err := data.ValidApp(ref.Namespace); err != nil && ref.Namespace != data.Magpie {
 		return nil, who{}, err
 	}
 	c, err := d.Collection(ctx, ref.Namespace, ref.Name)
@@ -174,8 +112,8 @@ func (d *Data) prepare(ctx context.Context, a api.Actor, ref Ref) (*Collection, 
 
 // where builds the conditions of a query: scope, trash, filter and
 // search.
-func (d *Data) where(ctx context.Context, c *Collection, w who, q *Query, a *args, alias string) (string, error) {
-	scope, err := d.scopeSQL(ctx, c, w, q.Spaces, level(c.Def.access().Read), a, alias)
+func (d *Data) where(ctx context.Context, c *Collection, w who, q *data.Query, a *args, alias string) (string, error) {
+	scope, err := d.scopeSQL(ctx, c, w, q.Spaces, data.Level(c.Def.AccessOf().Read), a, alias)
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +157,7 @@ func (c *Collection) orderable(field string) error {
 	return nil
 }
 
-func (c *Collection) orderSQL(q *Query, a *args) (string, error) {
+func (c *Collection) orderSQL(q *data.Query, a *args) (string, error) {
 	var parts []string
 	for _, o := range q.OrderBy {
 		if err := c.orderable(o.Field); err != nil {
@@ -244,9 +182,9 @@ func (c *Collection) orderSQL(q *Query, a *args) (string, error) {
 
 func limitOf(n int) int {
 	if n <= 0 {
-		return DefaultLimit
+		return data.DefaultLimit
 	}
-	return min(n, MaxLimit)
+	return min(n, data.MaxLimit)
 }
 
 func offsetOf(after string) (int, error) {
@@ -261,51 +199,51 @@ func offsetOf(after string) (int, error) {
 }
 
 // Find returns a page of the rows the actor may read that match.
-func (d *Data) Find(ctx context.Context, a api.Actor, q Query) (Page, error) {
+func (d *Data) Find(ctx context.Context, a api.Actor, q data.Query) (data.Page, error) {
 	c, w, err := d.prepare(ctx, a, q.Collection)
 	if err != nil {
-		return Page{}, err
+		return data.Page{}, err
 	}
 	return d.find(ctx, c, w, q)
 }
 
-func (d *Data) find(ctx context.Context, c *Collection, w who, q Query) (Page, error) {
+func (d *Data) find(ctx context.Context, c *Collection, w who, q data.Query) (data.Page, error) {
 	var a args
 	cond, err := d.where(ctx, c, w, &q, &a, "")
 	if err != nil {
-		return Page{}, err
+		return data.Page{}, err
 	}
 	order, err := c.orderSQL(&q, &a)
 	if err != nil {
-		return Page{}, err
+		return data.Page{}, err
 	}
 	for _, s := range q.Select {
 		if c.Def.Field(s) == nil {
-			return Page{}, fmt.Errorf("unknown field %s in select: %w", s, api.ErrInvalid)
+			return data.Page{}, fmt.Errorf("unknown field %s in select: %w", s, api.ErrInvalid)
 		}
 	}
 	limit := limitOf(q.Limit)
 	off, err := offsetOf(q.After)
 	if err != nil {
-		return Page{}, err
+		return data.Page{}, err
 	}
 	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d OFFSET %d",
 		c.columns(""), c.Table, cond, order, limit+1, off), a...)
 	if err != nil {
-		return Page{}, queryErr(err)
+		return data.Page{}, queryErr(err)
 	}
 	rs, err := c.scan(rows)
 	if err != nil {
-		return Page{}, err
+		return data.Page{}, err
 	}
-	p := Page{Rows: rs}
+	p := data.Page{Rows: rs}
 	if len(rs) > limit {
 		p.Rows = rs[:limit]
 		p.Next = strconv.Itoa(off + limit)
 	}
 	if len(q.Include) > 0 {
 		if p.Included, err = d.include(ctx, c, w, p.Rows, q.Include); err != nil {
-			return Page{}, err
+			return data.Page{}, err
 		}
 	}
 	if len(q.Select) > 0 {
@@ -320,14 +258,11 @@ func (d *Data) find(ctx context.Context, c *Collection, w who, q Query) (Page, e
 	return p, nil
 }
 
-// MaxInclude bounds the rows include fetches per field.
-const MaxInclude = 500
-
 // include fetches the rows that reference fields point at, from the
 // entity collections of their schemes, as far as the caller may read
 // them.
-func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fields []string) ([]Included, error) {
-	var out []Included
+func (d *Data) include(ctx context.Context, c *Collection, w who, rows []data.Row, fields []string) ([]data.Included, error) {
+	var out []data.Included
 	seen := map[string]bool{}
 	for _, name := range fields {
 		f := c.Def.Field(name)
@@ -365,15 +300,15 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fi
 			if tc == nil {
 				continue
 			}
-			if len(ids) > MaxInclude {
-				ids = ids[:MaxInclude]
+			if len(ids) > data.MaxInclude {
+				ids = ids[:data.MaxInclude]
 			}
 			// An app's node holds every row of its own namespace only.
 			if w.own && w.Principal != "node:"+tc.App {
 				continue
 			}
 			tw := w
-			if tc.Def.access().Admin && !tw.admin {
+			if tc.Def.AccessOf().Admin && !tw.admin {
 				continue
 			}
 			got, err := d.byIDs(ctx, tc, tw, ids, false)
@@ -381,16 +316,16 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fi
 				return nil, err
 			}
 			for _, r := range got {
-				out = append(out, Included{Collection: Ref{tc.App, tc.Def.Name}, Row: r})
+				out = append(out, data.Included{Collection: data.Ref{Namespace: tc.App, Name: tc.Def.Name}, Row: r})
 			}
 		}
 	}
 	return out, nil
 }
 
-func (d *Data) byIDs(ctx context.Context, c *Collection, w who, ids [][16]byte, trashed bool) ([]Row, error) {
+func (d *Data) byIDs(ctx context.Context, c *Collection, w who, ids [][16]byte, trashed bool) ([]data.Row, error) {
 	var a args
-	scope, err := d.scopeSQL(ctx, c, w, nil, level(c.Def.access().Read), &a, "")
+	scope, err := d.scopeSQL(ctx, c, w, nil, data.Level(c.Def.AccessOf().Read), &a, "")
 	if err != nil {
 		return nil, err
 	}
@@ -410,9 +345,9 @@ func (d *Data) byIDs(ctx context.Context, c *Collection, w who, ids [][16]byte, 
 }
 
 // Get returns rows by id, leaving out those the actor may not read.
-func (d *Data) Get(ctx context.Context, a api.Actor, ref Ref, ids [][16]byte, trashed bool) ([]Row, error) {
-	if len(ids) > MaxIDs {
-		return nil, fmt.Errorf("at most %d ids: %w", MaxIDs, api.ErrInvalid)
+func (d *Data) Get(ctx context.Context, a api.Actor, ref data.Ref, ids [][16]byte, trashed bool) ([]data.Row, error) {
+	if len(ids) > data.MaxIDs {
+		return nil, fmt.Errorf("at most %d ids: %w", data.MaxIDs, api.ErrInvalid)
 	}
 	c, w, err := d.prepare(ctx, a, ref)
 	if err != nil {
@@ -426,11 +361,11 @@ func (d *Data) Get(ctx context.Context, a api.Actor, ref Ref, ids [][16]byte, tr
 		return nil, err
 	}
 	// In the order asked for.
-	byID := map[[16]byte]Row{}
+	byID := map[[16]byte]data.Row{}
 	for _, r := range rs {
 		byID[r.ID] = r
 	}
-	out := make([]Row, 0, len(rs))
+	out := make([]data.Row, 0, len(rs))
 	for _, id := range ids {
 		if r, ok := byID[id]; ok {
 			out = append(out, r)
@@ -441,7 +376,7 @@ func (d *Data) Get(ctx context.Context, a api.Actor, ref Ref, ids [][16]byte, tr
 }
 
 // Count counts the rows the actor may read that match.
-func (d *Data) Count(ctx context.Context, a api.Actor, q Query) (uint64, error) {
+func (d *Data) Count(ctx context.Context, a api.Actor, q data.Query) (uint64, error) {
 	c, w, err := d.prepare(ctx, a, q.Collection)
 	if err != nil {
 		return 0, err
@@ -456,32 +391,8 @@ func (d *Data) Count(ctx context.Context, a api.Actor, q Query) (uint64, error) 
 	return uint64(n), queryErr(err)
 }
 
-// Measure is one aggregate.
-type Measure struct {
-	Op    string // count, sum, avg, min, max
-	Field string
-	As    string
-}
-
-// Aggregate is grouped aggregates over the rows the actor may read.
-type Aggregate struct {
-	Collection Ref
-	Spaces     [][16]byte
-	Where      any
-	GroupBy    []string
-	Measures   []Measure
-	OrderBy    []Order
-	Limit      int
-}
-
-// Group is one group of an aggregate.
-type Group struct {
-	Group  api.Values
-	Values api.Values
-}
-
 // Aggregate computes counts, sums, averages and extremes by group.
-func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group, error) {
+func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]data.Group, error) {
 	c, w, err := d.prepare(ctx, a, q.Collection)
 	if err != nil {
 		return nil, err
@@ -490,12 +401,12 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 		return nil, fmt.Errorf("an aggregate has 1 to 20 measures and up to 5 group fields: %w", api.ErrInvalid)
 	}
 	var ar args
-	cond, err := d.where(ctx, c, w, &Query{Collection: q.Collection, Spaces: q.Spaces, Where: q.Where}, &ar, "")
+	cond, err := d.where(ctx, c, w, &data.Query{Collection: q.Collection, Spaces: q.Spaces, Where: q.Where}, &ar, "")
 	if err != nil {
 		return nil, err
 	}
 	var sel, group []string
-	kinds := map[string]*FieldDef{}
+	kinds := map[string]*data.FieldDef{}
 	for i, g := range q.GroupBy {
 		if err := c.orderable(g); err != nil {
 			return nil, err
@@ -503,7 +414,7 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 		kinds[g] = c.Def.Field(g)
 		expr := c.column(g, "")
 		if f := c.Def.Field(g); f != nil {
-			expr = f.selectSQL("")
+			expr = selectSQL(f, "")
 		}
 		sel = append(sel, fmt.Sprintf("%s AS g%d", expr, i))
 		group = append(group, fmt.Sprintf("g%d", i))
@@ -578,8 +489,8 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 		sql += " ORDER BY " + strings.Join(group, ", ")
 	}
 	limit := q.Limit
-	if limit <= 0 || limit > MaxLimit {
-		limit = MaxLimit
+	if limit <= 0 || limit > data.MaxLimit {
+		limit = data.MaxLimit
 	}
 	sql += fmt.Sprintf(" LIMIT %d", limit)
 	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, sql, ar...)
@@ -587,17 +498,17 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 		return nil, queryErr(err)
 	}
 	defer rows.Close()
-	var out []Group
+	var out []data.Group
 	for rows.Next() {
 		vs, err := rows.Values()
 		if err != nil {
 			return nil, err
 		}
-		g := Group{Group: api.Values{}, Values: api.Values{}}
+		g := data.Group{Group: api.Values{}, Values: api.Values{}}
 		for i, name := range q.GroupBy {
 			v := vs[i]
 			if f := kinds[name]; f != nil {
-				if v, err = f.valueOut(v); err != nil {
+				if v, err = valueOut(f, v); err != nil {
 					return nil, err
 				}
 			} else if t, ok := v.(time.Time); ok {
@@ -617,23 +528,8 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q Aggregate) ([]Group
 	return out, rows.Err()
 }
 
-// HistoryEntry is one change of a row.
-type HistoryEntry struct {
-	Rev     uint64
-	At      time.Time
-	By      string
-	Changes map[string]FieldChange
-}
-
-// FieldChange is a field's value before and after; Set tells absent from
-// null.
-type FieldChange struct {
-	Before, After       api.Value
-	HasBefore, HasAfter bool
-}
-
 // History returns a row's changes, newest first.
-func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, limit int, after string) ([]HistoryEntry, string, error) {
+func (d *Data) History(ctx context.Context, a api.Actor, ref data.Ref, id [16]byte, limit int, after string) ([]data.HistoryEntry, string, error) {
 	c, w, err := d.prepare(ctx, a, ref)
 	if err != nil {
 		return nil, "", err
@@ -661,11 +557,11 @@ func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, l
 		return nil, "", err
 	}
 	defer rows.Close()
-	var out []HistoryEntry
+	var out []data.HistoryEntry
 	var last int64
 	for rows.Next() {
 		var hid, rev int64
-		var e HistoryEntry
+		var e data.HistoryEntry
 		var raw string
 		if err := rows.Scan(&hid, &rev, &e.At, &e.By, &raw); err != nil {
 			return nil, "", err
@@ -678,11 +574,11 @@ func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, l
 		if err != nil {
 			return nil, "", err
 		}
-		e.Changes = map[string]FieldChange{}
+		e.Changes = map[string]data.FieldChange{}
 		if m, ok := v.(map[string]any); ok {
 			for k, x := range m {
 				ch, _ := x.(map[string]any)
-				var fc FieldChange
+				var fc data.FieldChange
 				fc.Before, fc.HasBefore = ch["b"]
 				fc.After, fc.HasAfter = ch["a"]
 				e.Changes[k] = fc

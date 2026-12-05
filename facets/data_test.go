@@ -19,6 +19,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	pgdata "github.com/aiviarium/magpie/pg/data"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
@@ -39,7 +40,7 @@ const (
 
 // newDataEnv serves magpie.data and magpie.spaces over a store, with
 // the board app installed. ada is the administrator, mo a person.
-func newDataEnv(t *testing.T) (*env, *data.Data) {
+func newDataEnv(t *testing.T) (*env, data.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -51,7 +52,7 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st, Signals: st, Poll: 100 * time.Millisecond})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st, Signals: st, Poll: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 
 func TestDataFacetsImplement(t *testing.T) {
 	_, st := newEntEnv(t)
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}

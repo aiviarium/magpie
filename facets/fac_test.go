@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	pgblobs "github.com/aiviarium/magpie/pg/blobs"
-	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"io"
 	"testing"
 	"time"
+
+	pgblobs "github.com/aiviarium/magpie/pg/blobs"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 

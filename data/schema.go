@@ -105,12 +105,12 @@ var fieldTypes = map[string]string{
 
 // reserved are names a field may not have: the system fields in both
 // spellings and the filter's operators.
-var reserved = map[string]bool{"id": true, "space_id": true, "spaceId": true, "user_id": true, "userId": true,
+var Reserved = map[string]bool{"id": true, "space_id": true, "spaceId": true, "user_id": true, "userId": true,
 	"created_at": true, "createdAt": true, "updated_at": true, "updatedAt": true, "created_by": true, "createdBy": true,
 	"updated_by": true, "updatedBy": true, "rev": true, "deleted_at": true, "deletedAt": true, "seq": true,
 	"and": true, "or": true, "not": true}
 
-func validIdent(s string, max int) bool {
+func ValidIdent(s string, max int) bool {
 	if s == "" || len(s) > max || !letter(rune(s[0])) {
 		return false
 	}
@@ -149,7 +149,7 @@ func Schema(app string) string { return "p_" + strings.ReplaceAll(app, "-", "_")
 // IsLog reports whether the collection is a log.
 func (d *CollectionDef) IsLog() bool { return d.Kind == "log" }
 
-func (d *CollectionDef) scope() Scope {
+func (d *CollectionDef) ScopeOf() Scope {
 	if d.Scope == "" {
 		return ScopeSpace
 	}
@@ -166,7 +166,7 @@ func (d *CollectionDef) Field(name string) *FieldDef {
 	return nil
 }
 
-func (d *CollectionDef) access() AccessDef {
+func (d *CollectionDef) AccessOf() AccessDef {
 	a := AccessDef{Read: "view", Write: "use"}
 	if d.Access != nil {
 		if d.Access.Read != "" {
@@ -183,7 +183,7 @@ func (d *CollectionDef) access() AccessDef {
 	return a
 }
 
-func level(s string) api.Level {
+func Level(s string) api.Level {
 	l, _ := api.ParseLevel(s)
 	return l
 }
@@ -191,12 +191,12 @@ func level(s string) api.Level {
 // EnumValues is an enum field's values.
 func (f *FieldDef) EnumValues() []string { return f.enum }
 
-func (f *FieldDef) indexed() bool { return bytes.Equal(bytes.TrimSpace(f.Index), []byte("true")) }
+func (f *FieldDef) Indexed() bool { return bytes.Equal(bytes.TrimSpace(f.Index), []byte("true")) }
 
-func (f *FieldDef) sqlType() string { return fieldTypes[f.Type] }
+func (f *FieldDef) SQLType() string { return fieldTypes[f.Type] }
 
 // kind is the filter's kind of a field.
-func (f *FieldDef) kind() filter.Kind {
+func (f *FieldDef) Kind() filter.Kind {
 	switch f.Type {
 	case "bytes":
 		return filter.Kind{Type: filter.Bytes}
@@ -238,11 +238,11 @@ func ParseCollections(raw json.RawMessage) ([]CollectionDef, error) {
 	if err := d.Decode(&defs); err != nil {
 		return nil, fmt.Errorf("collections: %v: %w", err, api.ErrInvalid)
 	}
-	return defs, checkCollections(defs)
+	return defs, CheckCollections(defs)
 }
 
 // checkCollections checks an app's collections.
-func checkCollections(defs []CollectionDef) error {
+func CheckCollections(defs []CollectionDef) error {
 	seen := map[string]bool{}
 	schemes := map[string]bool{}
 	for i := range defs {
@@ -272,7 +272,7 @@ func (d *CollectionDef) validate() error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("collection %s: %s: %w", d.Name, fmt.Sprintf(format, a...), api.ErrInvalid)
 	}
-	if !validIdent(d.Name, 48) {
+	if !ValidIdent(d.Name, 48) {
 		return bad("collection names are letters, digits and _, starting with a letter, at most 48 long")
 	}
 	switch d.Scope {
@@ -296,7 +296,7 @@ func (d *CollectionDef) validate() error {
 	}
 	if d.Access != nil {
 		for _, l := range []string{d.Access.Read, d.Access.Write, d.Access.Delete} {
-			if l != "" && level(l) == api.LevelNone {
+			if l != "" && Level(l) == api.LevelNone {
 				return bad("access levels are view, use or manage")
 			}
 		}
@@ -307,7 +307,7 @@ func (d *CollectionDef) validate() error {
 	names := map[string]bool{}
 	for i := range d.Fields {
 		f := &d.Fields[i]
-		if !validIdent(f.Name, 63) || reserved[f.Name] || strings.HasPrefix(f.Name, "_") {
+		if !ValidIdent(f.Name, 63) || Reserved[f.Name] || strings.HasPrefix(f.Name, "_") {
 			return bad("field %q: names are letters, digits and _, starting with a letter, and not a system field", f.Name)
 		}
 		if names[f.Name] {
@@ -373,11 +373,11 @@ func (f *FieldDef) check() error {
 			f.enum = append(f.enum, s)
 		}
 		for from, tos := range f.Transitions {
-			if !contains(f.enum, from) {
+			if !Contains(f.enum, from) {
 				return fmt.Errorf("transition from %s, which is no value", from)
 			}
 			for _, to := range tos {
-				if !contains(f.enum, to) {
+				if !Contains(f.enum, to) {
 					return fmt.Errorf("transition to %s, which is no value", to)
 				}
 			}
@@ -400,7 +400,7 @@ func (f *FieldDef) check() error {
 	if f.Transitions != nil && f.Type != "enum" {
 		return fmt.Errorf("transitions are for enums")
 	}
-	if f.Search && !contains([]string{"text", "longtext", "richtext", "enum", "path"}, f.Type) {
+	if f.Search && !Contains([]string{"text", "longtext", "richtext", "enum", "path"}, f.Type) {
 		return fmt.Errorf("search reads text fields only")
 	}
 	if f.Pattern != "" {
@@ -411,18 +411,18 @@ func (f *FieldDef) check() error {
 		f.pattern = re
 	}
 	if len(f.Default) > 0 {
-		v, err := decodeJSON(f.Default)
+		v, err := DecodeJSON(f.Default)
 		if err != nil {
 			return fmt.Errorf("default: %v", err)
 		}
-		if _, err := f.normalize(v); err != nil {
+		if _, err := f.Normalize(v); err != nil {
 			return fmt.Errorf("default: %v", err)
 		}
 	}
 	return nil
 }
 
-func contains(l []string, s string) bool {
+func Contains(l []string, s string) bool {
 	for _, x := range l {
 		if x == s {
 			return true
@@ -431,16 +431,16 @@ func contains(l []string, s string) bool {
 	return false
 }
 
-func decodeJSON(raw []byte) (any, error) {
+func DecodeJSON(raw []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var v any
 	err := d.Decode(&v)
-	return fromJSON(v), err
+	return FromJSON(v), err
 }
 
 // fromJSON turns encoding/json's numbers into int64 or float64.
-func fromJSON(v any) any {
+func FromJSON(v any) any {
 	switch x := v.(type) {
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
@@ -450,11 +450,11 @@ func fromJSON(v any) any {
 		return f
 	case []any:
 		for i := range x {
-			x[i] = fromJSON(x[i])
+			x[i] = FromJSON(x[i])
 		}
 	case map[string]any:
 		for k := range x {
-			x[k] = fromJSON(x[k])
+			x[k] = FromJSON(x[k])
 		}
 	}
 	return v

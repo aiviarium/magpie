@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	pgentities "github.com/aiviarium/magpie/pg/entities"
-	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"slices"
 	"testing"
 	"time"
+
+	pgentities "github.com/aiviarium/magpie/pg/entities"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/issues"
+	pgdata "github.com/aiviarium/magpie/pg/data"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
@@ -73,7 +75,7 @@ type issueEnv struct {
 	set     *settings.Settings
 	ents    *entities.Entities
 	docs    *documents.Documents
-	data    *data.Data
+	data    data.Storage
 	it      *sval.Types
 	team    [16]byte
 	project [16]byte
@@ -91,7 +93,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st, Signals: st})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st, Signals: st})
 	if err != nil {
 		t.Fatal(err)
 	}

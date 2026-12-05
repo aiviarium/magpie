@@ -10,7 +10,8 @@ import (
 	"math"
 	"reflect"
 	"strings"
-	"time"
+
+	"github.com/aiviarium/magpie/data"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,102 +21,6 @@ import (
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/jobs"
 	"github.com/aiviarium/magpie/pg/dbtx"
-)
-
-// FieldOp is a change to one field that needs no old value from the
-// caller.
-type FieldOp struct {
-	Field string
-	Op    string // increment, append, removeValue, unset
-	Value api.Value
-}
-
-// Insert is a row to insert.
-type Insert struct {
-	Collection Ref
-	Space      *[16]byte
-	Values     api.Values
-}
-
-// Update changes fields of a row.
-type Update struct {
-	Collection Ref
-	ID         [16]byte
-	Patch      api.Values
-	Ops        []FieldOp
-	IfRev      *uint64
-}
-
-// Upsert inserts a row or updates the one whose On fields match.
-type Upsert struct {
-	Collection Ref
-	Space      *[16]byte
-	On         []string
-	Values     api.Values
-}
-
-// Delete deletes a row: to the trash, or for good with Purge.
-type Delete struct {
-	Collection Ref
-	ID         [16]byte
-	Purge      bool
-	IfRev      *uint64
-}
-
-// Restore takes a row out of the trash.
-type Restore struct {
-	Collection Ref
-	ID         [16]byte
-}
-
-// Publish is a topic message a batch publishes when it commits. The
-// caller checks that the topic is the actor's.
-type Publish struct {
-	Topic   string
-	Payload api.Value
-}
-
-// Enqueue is a job a batch enqueues when it commits. The caller checks
-// that the kind is the actor's.
-type Enqueue struct {
-	Kind    string
-	Params  api.Values
-	Subject string
-}
-
-// Op is one write of a batch: exactly one field is set.
-type Op struct {
-	Insert  *Insert
-	Update  *Update
-	Upsert  *Upsert
-	Delete  *Delete
-	Restore *Restore
-	Publish *Publish
-	Enqueue *Enqueue
-}
-
-// Result is what one write gave: a row, a topic seq or a job.
-type Result struct {
-	Collection Ref
-	Row        *Row
-	Published  uint64
-	Job        *[16]byte
-}
-
-// OpError is the failure of one op of a batch.
-type OpError struct {
-	Index int
-	Err   error
-}
-
-func (e *OpError) Error() string { return fmt.Sprintf("ops[%d]: %v", e.Index, e.Err) }
-func (e *OpError) Unwrap() error { return e.Err }
-
-// Limits of writes.
-const (
-	MaxBatch      = 500
-	MaxImport     = 500
-	IdempotentFor = 24 * time.Hour
 )
 
 // change is a row write the feed records when the transaction commits.
@@ -148,8 +53,8 @@ func (t *wtx) who(ctx context.Context, ns string) (who, error) {
 }
 
 // target is the collection a write is to, with who writes it.
-func (t *wtx) target(ctx context.Context, ref Ref) (*Collection, who, error) {
-	if ref.Namespace == Magpie && !t.actor.Trusted() {
+func (t *wtx) target(ctx context.Context, ref data.Ref) (*Collection, who, error) {
+	if ref.Namespace == data.Magpie && !t.actor.Trusted() {
 		return nil, who{}, fmt.Errorf("the collections of magpie are not written through magpie.data: %w", api.ErrDenied)
 	}
 	c, err := t.d.Collection(ctx, ref.Namespace, ref.Name)
@@ -170,8 +75,8 @@ func (t *wtx) target(ctx context.Context, ref Ref) (*Collection, who, error) {
 // one: a repeat of the same request with the key answers as the first
 // did (with the rows as they are now), another request with it is
 // invalid.
-func (d *Data) write(ctx context.Context, a api.Actor, key, method string, request any, f func(ctx context.Context, t *wtx) ([]Result, error)) ([]Result, error) {
-	var out []Result
+func (d *Data) write(ctx context.Context, a api.Actor, key, method string, request any, f func(ctx context.Context, t *wtx) ([]data.Result, error)) ([]data.Result, error) {
+	var out []data.Result
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		t := &wtx{d: d, tx: tx, actor: a, whos: map[string]who{}}
 		var scope, hash string
@@ -191,7 +96,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO magpie.idempotency (scope, key, request_hash, response, expires_at)
 				VALUES ($1, $2, $3, 'null', now() + $4::interval) ON CONFLICT DO NOTHING`,
-				scope, key, hash, fmt.Sprintf("%d seconds", int(IdempotentFor.Seconds())))
+				scope, key, hash, fmt.Sprintf("%d seconds", int(data.IdempotentFor.Seconds())))
 			if err != nil {
 				return err
 			}
@@ -241,7 +146,7 @@ type recorded struct {
 	Job        string `json:"job,omitempty"`
 }
 
-func recordOf(rs []Result) (string, error) {
+func recordOf(rs []data.Result) (string, error) {
 	out := make([]recorded, len(rs))
 	for i, r := range rs {
 		switch {
@@ -259,19 +164,19 @@ func recordOf(rs []Result) (string, error) {
 
 // replay answers a repeated request: its rows as they are now (a row
 // deleted for good since is its id alone).
-func (d *Data) replay(ctx context.Context, tx pgx.Tx, resp string) ([]Result, error) {
+func (d *Data) replay(ctx context.Context, tx pgx.Tx, resp string) ([]data.Result, error) {
 	var rec []recorded
 	if err := json.Unmarshal([]byte(resp), &rec); err != nil {
 		return nil, err
 	}
-	out := make([]Result, len(rec))
+	out := make([]data.Result, len(rec))
 	for i, r := range rec {
 		switch {
 		case r.ID != "":
 			id, _ := ids.Parse(r.ID)
-			ref := Ref{r.App, r.Collection}
+			ref := data.Ref{Namespace: r.App, Name: r.Collection}
 			out[i].Collection = ref
-			row := Row{ID: id}
+			row := data.Row{ID: id}
 			if c, err := d.Collection(ctx, r.App, r.Collection); err == nil {
 				rows, err := tx.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1", id)
 				if err != nil {
@@ -317,7 +222,7 @@ func (t *wtx) flush(ctx context.Context) error {
 	return t.tx.SendBatch(ctx, b).Close()
 }
 
-func (t *wtx) record(c *Collection, op string, r *Row) {
+func (t *wtx) record(c *Collection, op string, r *data.Row) {
 	t.changes = append(t.changes, change{c: c, id: r.ID, op: op, rev: r.Rev, space: r.Space, user: r.User})
 }
 
@@ -336,9 +241,9 @@ func (t *wtx) history(ctx context.Context, c *Collection, w who, op string, rev 
 }
 
 func writeErr(err error) error {
-	var oe *OpError
+	var oe *data.OpError
 	if errors.As(err, &oe) {
-		return &OpError{oe.Index, writeErr(oe.Err)}
+		return &data.OpError{Index: oe.Index, Err: writeErr(oe.Err)}
 	}
 	switch {
 	case isUnique(err):
@@ -352,65 +257,65 @@ func writeErr(err error) error {
 // ---- the writes one by one
 
 // Insert inserts a row.
-func (d *Data) Insert(ctx context.Context, a api.Actor, in Insert, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "insert", in, func(ctx context.Context, t *wtx) ([]Result, error) {
+func (d *Data) Insert(ctx context.Context, a api.Actor, in data.Insert, key string) (data.Row, error) {
+	return one(d.write(ctx, a, key, "insert", in, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		r, err := t.insert(ctx, in)
-		return []Result{r}, err
+		return []data.Result{r}, err
 	}))
 }
 
 // Update changes fields of a row.
-func (d *Data) Update(ctx context.Context, a api.Actor, u Update, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "update", u, func(ctx context.Context, t *wtx) ([]Result, error) {
+func (d *Data) Update(ctx context.Context, a api.Actor, u data.Update, key string) (data.Row, error) {
+	return one(d.write(ctx, a, key, "update", u, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		r, err := t.update(ctx, u)
-		return []Result{r}, err
+		return []data.Result{r}, err
 	}))
 }
 
 // Upsert inserts a row or updates the one whose On fields match.
-func (d *Data) Upsert(ctx context.Context, a api.Actor, u Upsert, key string) (Row, error) {
-	return one(d.write(ctx, a, key, "upsert", u, func(ctx context.Context, t *wtx) ([]Result, error) {
+func (d *Data) Upsert(ctx context.Context, a api.Actor, u data.Upsert, key string) (data.Row, error) {
+	return one(d.write(ctx, a, key, "upsert", u, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		r, _, err := t.upsert(ctx, u)
-		return []Result{r}, err
+		return []data.Result{r}, err
 	}))
 }
 
 // Delete deletes a row, to the trash when its collection has one.
-func (d *Data) Delete(ctx context.Context, a api.Actor, del Delete) (Row, error) {
-	return one(d.write(ctx, a, "", "delete", del, func(ctx context.Context, t *wtx) ([]Result, error) {
+func (d *Data) Delete(ctx context.Context, a api.Actor, del data.Delete) (data.Row, error) {
+	return one(d.write(ctx, a, "", "delete", del, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		r, err := t.delete(ctx, del)
-		return []Result{r}, err
+		return []data.Result{r}, err
 	}))
 }
 
 // Restore takes a row out of the trash.
-func (d *Data) Restore(ctx context.Context, a api.Actor, r Restore) (Row, error) {
-	return one(d.write(ctx, a, "", "restore", r, func(ctx context.Context, t *wtx) ([]Result, error) {
+func (d *Data) Restore(ctx context.Context, a api.Actor, r data.Restore) (data.Row, error) {
+	return one(d.write(ctx, a, "", "restore", r, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		res, err := t.restore(ctx, r)
-		return []Result{res}, err
+		return []data.Result{res}, err
 	}))
 }
 
 // Purge deletes a row for good, from the trash too.
-func (d *Data) Purge(ctx context.Context, a api.Actor, ref Ref, id [16]byte) (Row, error) {
-	return d.Delete(ctx, a, Delete{Collection: ref, ID: id, Purge: true})
+func (d *Data) Purge(ctx context.Context, a api.Actor, ref data.Ref, id [16]byte) (data.Row, error) {
+	return d.Delete(ctx, a, data.Delete{Collection: ref, ID: id, Purge: true})
 }
 
-func one(rs []Result, err error) (Row, error) {
+func one(rs []data.Result, err error) (data.Row, error) {
 	if err != nil {
-		return Row{}, err
+		return data.Row{}, err
 	}
 	return *rs[0].Row, nil
 }
 
 // Batch runs writes, topic messages and jobs in one transaction: all of
 // them or none. Only an app publishes and enqueues in a batch.
-func (d *Data) Batch(ctx context.Context, a api.Actor, ops []Op, key string) ([]Result, error) {
-	if len(ops) == 0 || len(ops) > MaxBatch {
-		return nil, fmt.Errorf("a batch has 1 to %d ops: %w", MaxBatch, api.ErrInvalid)
+func (d *Data) Batch(ctx context.Context, a api.Actor, ops []data.Op, key string) ([]data.Result, error) {
+	if len(ops) == 0 || len(ops) > data.MaxBatch {
+		return nil, fmt.Errorf("a batch has 1 to %d ops: %w", data.MaxBatch, api.ErrInvalid)
 	}
-	return d.write(ctx, a, key, "batch", ops, func(ctx context.Context, t *wtx) ([]Result, error) {
-		out := make([]Result, len(ops))
+	return d.write(ctx, a, key, "batch", ops, func(ctx context.Context, t *wtx) ([]data.Result, error) {
+		out := make([]data.Result, len(ops))
 		for i, op := range ops {
 			var err error
 			switch {
@@ -432,31 +337,31 @@ func (d *Data) Batch(ctx context.Context, a api.Actor, ops []Op, key string) ([]
 				err = fmt.Errorf("an empty op: %w", api.ErrInvalid)
 			}
 			if err != nil {
-				return nil, &OpError{i, err}
+				return nil, &data.OpError{Index: i, Err: err}
 			}
 		}
 		return out, nil
 	})
 }
 
-func (t *wtx) publish(ctx context.Context, p Publish) (Result, error) {
+func (t *wtx) publish(ctx context.Context, p data.Publish) (data.Result, error) {
 	if !t.node() {
-		return Result{}, fmt.Errorf("only an app's node publishes in a batch: %w", api.ErrDenied)
+		return data.Result{}, fmt.Errorf("only an app's node publishes in a batch: %w", api.ErrDenied)
 	}
 	if p.Topic == "" || len(p.Topic) > 200 {
-		return Result{}, fmt.Errorf("a topic is 1 to 200 bytes: %w", api.ErrInvalid)
+		return data.Result{}, fmt.Errorf("a topic is 1 to 200 bytes: %w", api.ErrInvalid)
 	}
 	raw, err := dyn.Marshal(p.Payload)
 	if err != nil {
-		return Result{}, fmt.Errorf("%v: %w", err, api.ErrInvalid)
+		return data.Result{}, fmt.Errorf("%v: %w", err, api.ErrInvalid)
 	}
 	if _, err := t.tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", p.Topic, int64(1128370324)); err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
 	var seq int64
 	err = t.tx.QueryRow(ctx, `INSERT INTO magpie.topic_messages (topic, payload, published_by) VALUES ($1, $2::jsonb, $3) RETURNING seq`,
 		p.Topic, string(raw), t.by()).Scan(&seq)
-	return Result{Published: uint64(seq)}, err
+	return data.Result{Published: uint64(seq)}, err
 }
 
 func (t *wtx) by() string { return t.actor.Principal }
@@ -465,12 +370,12 @@ func (t *wtx) by() string { return t.actor.Principal }
 // neither publish nor enqueue.
 func (t *wtx) node() bool { return t.actor.Trusted() || strings.HasPrefix(t.actor.Principal, "node:") }
 
-func (t *wtx) enqueue(ctx context.Context, e Enqueue) (Result, error) {
+func (t *wtx) enqueue(ctx context.Context, e data.Enqueue) (data.Result, error) {
 	if !t.node() {
-		return Result{}, fmt.Errorf("only an app's node enqueues in a batch: %w", api.ErrDenied)
+		return data.Result{}, fmt.Errorf("only an app's node enqueues in a batch: %w", api.ErrDenied)
 	}
 	if err := jobs.CheckKind(e.Kind); err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
 	params := e.Params
 	if params == nil {
@@ -478,7 +383,7 @@ func (t *wtx) enqueue(ctx context.Context, e Enqueue) (Result, error) {
 	}
 	raw, err := dyn.Marshal(params)
 	if err != nil {
-		return Result{}, fmt.Errorf("%v: %w", err, api.ErrInvalid)
+		return data.Result{}, fmt.Errorf("%v: %w", err, api.ErrInvalid)
 	}
 	var subject *string
 	if e.Subject != "" {
@@ -487,26 +392,26 @@ func (t *wtx) enqueue(ctx context.Context, e Enqueue) (Result, error) {
 	id := ids.New()
 	_, err = t.tx.Exec(ctx, `INSERT INTO magpie.jobs (id, kind, subject, params, state, max_attempts, created_by)
 		VALUES ($1, $2, $3, $4::jsonb, 'queued', 1, $5)`, id, e.Kind, subject, string(raw), t.by())
-	return Result{Job: &id}, err
+	return data.Result{Job: &id}, err
 }
 
 // ---- insert
 
-func (t *wtx) insert(ctx context.Context, in Insert) (Result, error) {
+func (t *wtx) insert(ctx context.Context, in data.Insert) (data.Result, error) {
 	c, w, err := t.target(ctx, in.Collection)
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
 	r, err := t.insertRow(ctx, c, w, in.Space, in.Values)
-	return Result{Collection: in.Collection, Row: r}, err
+	return data.Result{Collection: in.Collection, Row: r}, err
 }
 
 // rowScope is the space or user a new row belongs to, once the caller
 // may write there.
 func (t *wtx) rowScope(ctx context.Context, c *Collection, w who, space *[16]byte) (*[16]byte, *[16]byte, error) {
-	need := level(c.Def.access().Write)
-	switch c.Def.scope() {
-	case ScopeSpace:
+	need := data.Level(c.Def.AccessOf().Write)
+	switch c.Def.ScopeOf() {
+	case data.ScopeSpace:
 		if space == nil {
 			return nil, nil, fmt.Errorf("a row of %s.%s is in a space; name it: %w", c.App, c.Def.Name, api.ErrInvalid)
 		}
@@ -522,13 +427,13 @@ func (t *wtx) rowScope(ctx context.Context, c *Collection, w who, space *[16]byt
 			return nil, nil, err
 		}
 		if l < need {
-			if l < level(c.Def.access().Read) {
+			if l < data.Level(c.Def.AccessOf().Read) {
 				return nil, nil, fmt.Errorf("no space %s: %w", filter.FormatUUID(*space), api.ErrNotFound)
 			}
 			return nil, nil, fmt.Errorf("writing in this space needs %s: %w", need, api.ErrDenied)
 		}
 		return space, nil, nil
-	case ScopeUser:
+	case data.ScopeUser:
 		if space != nil {
 			return nil, nil, fmt.Errorf("%s.%s holds a person's rows, in no space: %w", c.App, c.Def.Name, api.ErrInvalid)
 		}
@@ -540,27 +445,27 @@ func (t *wtx) rowScope(ctx context.Context, c *Collection, w who, space *[16]byt
 	if space != nil {
 		return nil, nil, fmt.Errorf("%s.%s is global, in no space: %w", c.App, c.Def.Name, api.ErrInvalid)
 	}
-	l, err := t.d.levelOn(ctx, w, AppURI(c.App))
+	l, err := t.d.levelOn(ctx, w, data.AppURI(c.App))
 	if err != nil {
 		return nil, nil, err
 	}
 	if l < need {
-		return nil, nil, fmt.Errorf("adding to %s.%s needs %s on %s: %w", c.App, c.Def.Name, need, AppURI(c.App), api.ErrDenied)
+		return nil, nil, fmt.Errorf("adding to %s.%s needs %s on %s: %w", c.App, c.Def.Name, need, data.AppURI(c.App), api.ErrDenied)
 	}
 	return nil, nil, nil
 }
 
-func scopeKey(s Scope, space, user *[16]byte) string {
+func scopeKey(s data.Scope, space, user *[16]byte) string {
 	switch {
-	case s == ScopeSpace && space != nil:
+	case s == data.ScopeSpace && space != nil:
 		return ids.Hex(*space)
-	case s == ScopeUser && user != nil:
+	case s == data.ScopeUser && user != nil:
 		return ids.Hex(*user)
 	}
 	return ""
 }
 
-func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]byte, vals api.Values) (*Row, error) {
+func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]byte, vals api.Values) (*data.Row, error) {
 	space, user, err := t.rowScope(ctx, c, w, space)
 	if err != nil {
 		return nil, err
@@ -599,11 +504,11 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 			continue
 		}
 		if !set && len(f.Default) > 0 {
-			if v, err = decodeJSON(f.Default); err != nil {
+			if v, err = data.DecodeJSON(f.Default); err != nil {
 				return nil, err
 			}
 		}
-		nv, err := f.normalize(v)
+		nv, err := f.Normalize(v)
 		if err != nil {
 			return nil, err
 		}
@@ -616,7 +521,7 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 		full[f.Name] = v
 		changes[f.Name] = map[string]any{"a": v}
 		cols = append(cols, quote(f.Name))
-		params = append(params, a.add(nv)+"::"+f.sqlType())
+		params = append(params, a.add(nv)+"::"+f.SQLType())
 	}
 	if !c.Def.IsLog() {
 		cols = append(cols, "_search")
@@ -632,7 +537,7 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 		return nil, err
 	}
 	r := &got[0]
-	if c.Def.scope() == ScopeGlobal && !c.Def.IsLog() {
+	if c.Def.ScopeOf() == data.ScopeGlobal && !c.Def.IsLog() {
 		if _, err := t.tx.Exec(ctx, "INSERT INTO magpie.owners (resource, principal) VALUES ($1, $2) ON CONFLICT DO NOTHING",
 			RowURI(c.App, c.Def.Name, r.ID), w.by()); err != nil {
 			return nil, err
@@ -649,7 +554,7 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 
 // lock reads a row for a write, locked, and checks the caller may read
 // it (else it is not found) and holds need on it.
-func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need api.Level) (*Row, error) {
+func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need api.Level) (*data.Row, error) {
 	rows, err := t.tx.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1 FOR UPDATE", id)
 	if err != nil {
 		return nil, err
@@ -667,7 +572,7 @@ func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need 
 	if err != nil {
 		return nil, err
 	}
-	if l < level(c.Def.access().Read) {
+	if l < data.Level(c.Def.AccessOf().Read) {
 		return nil, notFound
 	}
 	if l < need {
@@ -676,27 +581,27 @@ func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need 
 	return r, nil
 }
 
-func checkRev(r *Row, want *uint64) error {
+func checkRev(r *data.Row, want *uint64) error {
 	if want != nil && *want != r.Rev {
 		return fmt.Errorf("the row is at revision %d, not %d: %w", r.Rev, *want, api.ErrConflict)
 	}
 	return nil
 }
 
-func (t *wtx) update(ctx context.Context, u Update) (Result, error) {
+func (t *wtx) update(ctx context.Context, u data.Update) (data.Result, error) {
 	c, w, err := t.target(ctx, u.Collection)
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
 	r, err := t.updateRow(ctx, c, w, u.ID, u.Patch, u.Ops, u.IfRev)
-	return Result{Collection: u.Collection, Row: r}, err
+	return data.Result{Collection: u.Collection, Row: r}, err
 }
 
-func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, patch api.Values, ops []FieldOp, ifRev *uint64) (*Row, error) {
+func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, patch api.Values, ops []data.FieldOp, ifRev *uint64) (*data.Row, error) {
 	if c.Def.IsLog() {
 		return nil, fmt.Errorf("the rows of a log are only appended: %w", api.ErrInvalid)
 	}
-	old, err := t.lock(ctx, c, w, id, level(c.Def.access().Write))
+	old, err := t.lock(ctx, c, w, id, data.Level(c.Def.AccessOf().Write))
 	if err != nil {
 		return nil, err
 	}
@@ -742,11 +647,11 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 		if f.Type == "sequence" {
 			continue
 		}
-		nv, err := f.normalize(next[f.Name])
+		nv, err := f.Normalize(next[f.Name])
 		if err != nil {
 			return nil, err
 		}
-		ov, _ := f.normalize(old.Values[f.Name])
+		ov, _ := f.Normalize(old.Values[f.Name])
 		if reflect.DeepEqual(nv, ov) {
 			continue
 		}
@@ -767,7 +672,7 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 		if nv == nil {
 			sets = append(sets, quote(f.Name)+" = NULL")
 		} else {
-			sets = append(sets, quote(f.Name)+" = "+a.add(nv)+"::"+f.sqlType())
+			sets = append(sets, quote(f.Name)+" = "+a.add(nv)+"::"+f.SQLType())
 		}
 	}
 	if len(sets) == 0 {
@@ -794,7 +699,7 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 
 // checkTransition holds an enum field to its transitions: a value with
 // no entry is terminal, and a set value is not cleared.
-func checkTransition(f *FieldDef, old, nw api.Value) error {
+func checkTransition(f *data.FieldDef, old, nw api.Value) error {
 	if f.Type != "enum" || f.Transitions == nil || old == nil {
 		return nil
 	}
@@ -803,7 +708,7 @@ func checkTransition(f *FieldDef, old, nw api.Value) error {
 	if from == to {
 		return nil
 	}
-	if nw != nil && contains(f.Transitions[from], to) {
+	if nw != nil && data.Contains(f.Transitions[from], to) {
 		return nil
 	}
 	if nw == nil {
@@ -812,7 +717,7 @@ func checkTransition(f *FieldDef, old, nw api.Value) error {
 	return fmt.Errorf("%s cannot go from %s to %s: %w", f.Name, from, to, api.ErrInvalid)
 }
 
-func applyOp(f *FieldDef, old api.Value, op FieldOp) (api.Value, error) {
+func applyOp(f *data.FieldDef, old api.Value, op data.FieldOp) (api.Value, error) {
 	bad := func(why string) error {
 		return fmt.Errorf("%s of %s, a %s field: %s: %w", op.Op, f.Name, f.Type, why, api.ErrInvalid)
 	}
@@ -939,7 +844,7 @@ func (c *Collection) uniqueOn(on []string) bool {
 		}
 		all := true
 		for _, n := range on {
-			all = all && contains(u, n)
+			all = all && data.Contains(u, n)
 		}
 		if all {
 			return true
@@ -948,16 +853,16 @@ func (c *Collection) uniqueOn(on []string) bool {
 	return false
 }
 
-func (t *wtx) upsert(ctx context.Context, u Upsert) (Result, bool, error) {
+func (t *wtx) upsert(ctx context.Context, u data.Upsert) (data.Result, bool, error) {
 	c, w, err := t.target(ctx, u.Collection)
 	if err != nil {
-		return Result{}, false, err
+		return data.Result{}, false, err
 	}
 	r, inserted, err := t.upsertRow(ctx, c, w, u.Space, u.On, u.Values)
-	return Result{Collection: u.Collection, Row: r}, inserted, err
+	return data.Result{Collection: u.Collection, Row: r}, inserted, err
 }
 
-func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]byte, on []string, vals api.Values) (*Row, bool, error) {
+func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]byte, on []string, vals api.Values) (*data.Row, bool, error) {
 	if c.Def.IsLog() {
 		return nil, false, fmt.Errorf("the rows of a log are only appended: %w", api.ErrInvalid)
 	}
@@ -975,23 +880,23 @@ func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]by
 	}
 	var a args
 	var conds []string
-	switch c.Def.scope() {
-	case ScopeSpace:
+	switch c.Def.ScopeOf() {
+	case data.ScopeSpace:
 		conds = append(conds, "space_id = "+a.add(*sp)+"::uuid")
-	case ScopeUser:
+	case data.ScopeUser:
 		conds = append(conds, "user_id = "+a.add(*user)+"::uuid")
 	}
 	conds = append(conds, "deleted_at IS NULL")
 	for _, name := range on {
 		f := c.Def.Field(name)
-		nv, err := f.normalize(vals[name])
+		nv, err := f.Normalize(vals[name])
 		if err != nil {
 			return nil, false, err
 		}
 		if nv == nil {
 			return nil, false, fmt.Errorf("upsert needs a value for %s: %w", name, api.ErrInvalid)
 		}
-		col, p := quote(name), a.add(nv)+"::"+f.sqlType()
+		col, p := quote(name), a.add(nv)+"::"+f.SQLType()
 		if f.CaseInsensitive && len(on) == 1 {
 			col, p = "lower("+col+")", "lower("+p+")"
 		}
@@ -1008,7 +913,7 @@ func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]by
 	}
 	patch := api.Values{}
 	for k, v := range vals {
-		if !contains(on, k) {
+		if !data.Contains(on, k) {
 			patch[k] = v
 		}
 	}
@@ -1018,23 +923,23 @@ func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]by
 
 // ---- delete, restore
 
-func (t *wtx) delete(ctx context.Context, del Delete) (Result, error) {
+func (t *wtx) delete(ctx context.Context, del data.Delete) (data.Result, error) {
 	c, w, err := t.target(ctx, del.Collection)
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
-	need := level(c.Def.access().Delete)
+	need := data.Level(c.Def.AccessOf().Delete)
 	if del.Purge {
 		need = api.LevelManage
 	}
 	old, err := t.lock(ctx, c, w, del.ID, need)
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
 	if err := checkRev(old, del.IfRev); err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
-	res := Result{Collection: del.Collection}
+	res := data.Result{Collection: del.Collection}
 	if c.Def.Trash && !del.Purge {
 		if old.DeletedAt != nil {
 			res.Row = old
@@ -1056,7 +961,7 @@ func (t *wtx) delete(ctx context.Context, del Delete) (Result, error) {
 	if _, err := t.tx.Exec(ctx, "DELETE FROM "+c.Table+" WHERE id = $1", del.ID); err != nil {
 		return res, err
 	}
-	if c.Def.scope() == ScopeGlobal {
+	if c.Def.ScopeOf() == data.ScopeGlobal {
 		uri := RowURI(c.App, c.Def.Name, del.ID)
 		for _, q := range []string{"DELETE FROM magpie.grants WHERE resource = $1", "DELETE FROM magpie.owners WHERE resource = $1",
 			"DELETE FROM magpie.parents WHERE resource = $1 OR parent = $1"} {
@@ -1074,16 +979,16 @@ func (t *wtx) delete(ctx context.Context, del Delete) (Result, error) {
 	return res, nil
 }
 
-func (t *wtx) restore(ctx context.Context, rs Restore) (Result, error) {
+func (t *wtx) restore(ctx context.Context, rs data.Restore) (data.Result, error) {
 	c, w, err := t.target(ctx, rs.Collection)
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
-	old, err := t.lock(ctx, c, w, rs.ID, level(c.Def.access().Delete))
+	old, err := t.lock(ctx, c, w, rs.ID, data.Level(c.Def.AccessOf().Delete))
 	if err != nil {
-		return Result{}, err
+		return data.Result{}, err
 	}
-	res := Result{Collection: rs.Collection, Row: old}
+	res := data.Result{Collection: rs.Collection, Row: old}
 	if old.DeletedAt == nil {
 		return res, nil
 	}
@@ -1103,35 +1008,14 @@ func (t *wtx) restore(ctx context.Context, rs Restore) (Result, error) {
 
 // ---- import
 
-// Import is rows to import in one transaction.
-type Import struct {
-	Collection Ref
-	Space      *[16]byte
-	Rows       []api.Values
-	Upsert     bool
-	On         []string
-}
-
-// ImportFailure is a row that was not imported.
-type ImportFailure struct {
-	Index int
-	Err   error
-}
-
-// ImportResult is how an import went.
-type ImportResult struct {
-	Inserted, Updated int
-	Failed            []ImportFailure
-}
-
 // Import inserts or upserts up to 500 rows, each on its own: a row that
 // fails is reported by index and the rest commit.
-func (d *Data) Import(ctx context.Context, a api.Actor, im Import) (ImportResult, error) {
-	var out ImportResult
-	if len(im.Rows) > MaxImport {
-		return out, fmt.Errorf("an import has at most %d rows: %w", MaxImport, api.ErrInvalid)
+func (d *Data) Import(ctx context.Context, a api.Actor, im data.Import) (data.ImportResult, error) {
+	var out data.ImportResult
+	if len(im.Rows) > data.MaxImport {
+		return out, fmt.Errorf("an import has at most %d rows: %w", data.MaxImport, api.ErrInvalid)
 	}
-	_, err := d.write(ctx, a, "", "import", nil, func(ctx context.Context, t *wtx) ([]Result, error) {
+	_, err := d.write(ctx, a, "", "import", nil, func(ctx context.Context, t *wtx) ([]data.Result, error) {
 		c, w, err := t.target(ctx, im.Collection)
 		if err != nil {
 			return nil, err
@@ -1159,7 +1043,7 @@ func (d *Data) Import(ctx context.Context, a api.Actor, im Import) (ImportResult
 					return nil, rerr
 				}
 				t.changes = t.changes[:mark]
-				out.Failed = append(out.Failed, ImportFailure{i, writeErr(err)})
+				out.Failed = append(out.Failed, data.ImportFailure{Index: i, Err: writeErr(err)})
 				continue
 			}
 			if err := sp.Commit(ctx); err != nil {

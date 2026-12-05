@@ -6,9 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	pgblobs "github.com/aiviarium/magpie/pg/blobs"
-	pgentities "github.com/aiviarium/magpie/pg/entities"
-	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"io"
 	"slices"
 	"strings"
@@ -16,6 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	pgblobs "github.com/aiviarium/magpie/pg/blobs"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/messages"
+	pgdata "github.com/aiviarium/magpie/pg/data"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
@@ -101,7 +103,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st, Signals: st})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st, Signals: st})
 	if err != nil {
 		t.Fatal(err)
 	}

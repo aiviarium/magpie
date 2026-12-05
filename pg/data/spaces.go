@@ -7,8 +7,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
+
+	"github.com/aiviarium/magpie/data"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,38 +19,11 @@ import (
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
-// Space is a space as a caller sees it.
-type Space struct {
-	ID        [16]byte
-	Slug      string
-	Name      string
-	Kind      string
-	Owner     string
-	Personal  bool
-	CreatedAt time.Time
-	Level     api.Level // the caller's
-	// Parent is the space it sits in, nil at the top.
-	Parent      *[16]byte
-	Description string
-	Archived    bool
-	// Key is short, unique and never changes; references such as ROOK-12
-	// start with it. Personal spaces have none.
-	Key string
-}
-
-// SpaceKind is a kind of space an app contributes.
-type SpaceKind struct {
-	Kind, App, Label, Description string
-}
-
-// PersonalKind is the kind of personal spaces.
-const PersonalKind = "personal"
-
 const spaceCols = "id, slug, name, kind, owner, personal, created_at, parent, description, archived, coalesce(key, '')"
 
-func scanSpaces(rows pgx.Rows) ([]Space, error) {
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Space, error) {
-		var s Space
+func scanSpaces(rows pgx.Rows) ([]data.Space, error) {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (data.Space, error) {
+		var s data.Space
 		err := r.Scan(&s.ID, &s.Slug, &s.Name, &s.Kind, &s.Owner, &s.Personal, &s.CreatedAt, &s.Parent, &s.Description, &s.Archived, &s.Key)
 		s.CreatedAt = s.CreatedAt.UTC()
 		return s, err
@@ -173,11 +147,11 @@ func freeSlug(ctx context.Context, tx pgx.Tx, base string) (string, error) {
 
 // EnsurePersonal makes a person's personal space unless they have one,
 // and returns it. Sign-in calls it; reading the personal space does too.
-func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, error) {
+func (d *Data) EnsurePersonal(ctx context.Context, principal string) (data.Space, error) {
 	if !strings.HasPrefix(principal, "user:") {
-		return Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrInvalid)
+		return data.Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrInvalid)
 	}
-	get := func() ([]Space, error) {
+	get := func() ([]data.Space, error) {
 		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM magpie.spaces WHERE owner = $1 AND personal", principal)
 		if err != nil {
 			return nil, err
@@ -186,7 +160,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 	}
 	if ss, err := get(); err != nil || len(ss) == 1 {
 		if err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		return ss[0], nil
 	}
@@ -201,7 +175,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 			local = u.Name
 		}
 	} else if !errors.Is(err, api.ErrNotFound) {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	var made bool
 	id := ids.New()
@@ -214,31 +188,31 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO magpie.spaces (id, slug, name, kind, owner, personal) VALUES ($1, $2, $3, $4, $5, true)
-			ON CONFLICT (owner) WHERE personal DO NOTHING`, id, slug, name, PersonalKind, principal)
+			ON CONFLICT (owner) WHERE personal DO NOTHING`, id, slug, name, data.PersonalKind, principal)
 		made = err == nil && tag.RowsAffected() == 1
 		return err
 	})
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if made {
 		if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), principal); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	ss, err := get()
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if len(ss) == 0 {
-		return Space{}, fmt.Errorf("the personal space of %s: %w", principal, api.ErrNotFound)
+		return data.Space{}, fmt.Errorf("the personal space of %s: %w", principal, api.ErrNotFound)
 	}
 	return ss[0], nil
 }
 
 // Spaces lists the spaces the actor may view: their personal space
 // first, then by name.
-func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
+func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]data.Space, error) {
 	w, err := d.resolve(ctx, a, "")
 	if err != nil {
 		return nil, err
@@ -256,7 +230,7 @@ func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
 	if err != nil {
 		return nil, err
 	}
-	var mine []Space
+	var mine []data.Space
 	for _, s := range ss {
 		// In a list, nobody sees another's personal space.
 		if !s.Personal || s.Owner == w.person {
@@ -276,7 +250,7 @@ func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
 		for _, u := range ok {
 			keep[u] = true
 		}
-		var out []Space
+		var out []data.Space
 		for _, s := range mine {
 			if keep[SpaceURI(s.ID)] {
 				out = append(out, s)
@@ -293,28 +267,21 @@ func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
 	return mine, nil
 }
 
-// SpaceRef names a space: by ID, by Slug, or the actor's Personal one.
-type SpaceRef struct {
-	ID       *[16]byte
-	Slug     string
-	Personal bool
-}
-
 // Space returns one space with the actor's level on it. One the actor
 // may not view is not found.
-func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, error) {
+func (d *Data) Space(ctx context.Context, a api.Actor, ref data.SpaceRef) (data.Space, error) {
 	w, err := d.resolve(ctx, a, "")
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
-	var s Space
+	var s data.Space
 	switch {
 	case ref.Personal:
 		if w.person == "" {
-			return Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrNotFound)
+			return data.Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrNotFound)
 		}
 		if s, err = d.EnsurePersonal(ctx, w.person); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	default:
 		q, arg, what := "SELECT "+spaceCols+" FROM magpie.spaces WHERE slug = $1", any(ref.Slug), ref.Slug
@@ -323,36 +290,28 @@ func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, err
 		}
 		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, q, arg)
 		if err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		ss, err := scanSpaces(rows)
 		if err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		notFound := fmt.Errorf("no space %s: %w", what, api.ErrNotFound)
 		if len(ss) == 0 {
-			return Space{}, notFound
+			return data.Space{}, notFound
 		}
 		s = ss[0]
 		if s.Personal && s.Owner != w.person && !w.admin {
-			return Space{}, notFound
+			return data.Space{}, notFound
 		}
 	}
 	if s.Level, err = d.levelOn(ctx, w, SpaceURI(s.ID)); err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if s.Level < api.LevelView {
-		return Space{}, fmt.Errorf("no space %s: %w", s.Slug, api.ErrNotFound)
+		return data.Space{}, fmt.Errorf("no space %s: %w", s.Slug, api.ErrNotFound)
 	}
 	return s, nil
-}
-
-// NewSpace is a space to make.
-type NewSpace struct {
-	// Key is made from the name when empty.
-	Name, Slug, Kind, Description, Key string
-	// Parent is the space to make it in, which needs manage there.
-	Parent *[16]byte
 }
 
 func checkDescription(s string) (string, error) {
@@ -366,7 +325,7 @@ func checkDescription(s string) (string, error) {
 // parentFor checks a space may hold another: the actor manages it, and it
 // is no one's personal space.
 func (d *Data) parentFor(ctx context.Context, a api.Actor, id [16]byte) error {
-	p, err := d.Space(ctx, a, SpaceRef{ID: &id})
+	p, err := d.Space(ctx, a, data.SpaceRef{ID: &id})
 	if err != nil {
 		return err
 	}
@@ -381,39 +340,39 @@ func (d *Data) parentFor(ctx context.Context, a api.Actor, id [16]byte) error {
 
 // CreateSpace makes a space of a kind Magpie or an app contributes,
 // owned by the actor, at the top or in another space.
-func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space, error) {
+func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n data.NewSpace) (data.Space, error) {
 	w, err := d.resolve(ctx, a, "")
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	name, slug, kind := n.Name, n.Slug, n.Kind
 	if name, err = checkSpaceName(name); err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	desc, err := checkDescription(n.Description)
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if slug != "" {
 		if err := checkSlug(slug); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	if n.Key != "" {
 		if err := checkKey(n.Key); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	var known bool
 	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
-	if !known || kind == PersonalKind {
-		return Space{}, fmt.Errorf("no app contributes the space kind %q: %w", kind, api.ErrInvalid)
+	if !known || kind == data.PersonalKind {
+		return data.Space{}, fmt.Errorf("no app contributes the space kind %q: %w", kind, api.ErrInvalid)
 	}
 	if n.Parent != nil {
 		if err := d.parentFor(ctx, a, *n.Parent); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	id := ids.New()
@@ -441,16 +400,16 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 	if isUnique(err) {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.ConstraintName == "spaces_key" {
-			return Space{}, fmt.Errorf("a space has the key %s: %w", n.Key, api.ErrExists)
+			return data.Space{}, fmt.Errorf("a space has the key %s: %w", n.Key, api.ErrExists)
 		}
-		return Space{}, fmt.Errorf("a space has the slug %s: %w", slug, api.ErrExists)
+		return data.Space{}, fmt.Errorf("a space has the slug %s: %w", slug, api.ErrExists)
 	}
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
-	undo := func(err error) (Space, error) {
+	undo := func(err error) (data.Space, error) {
 		_, _ = dbtx.On(ctx, d.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM magpie.spaces WHERE id = $1", id)
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), owner); err != nil {
 		return undo(err)
@@ -460,47 +419,36 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 			return undo(err)
 		}
 	}
-	return d.Space(ctx, a, SpaceRef{ID: &id})
-}
-
-// SpaceChange is what to change about a space; nil fields stay.
-type SpaceChange struct {
-	Name, Slug, Description *string
-	Archived                *bool
-	// Parent moves it into another space, which needs manage there;
-	// TopLevel moves it out of its parent, which needs manage on the
-	// installation.
-	Parent   *[16]byte
-	TopLevel bool
+	return d.Space(ctx, a, data.SpaceRef{ID: &id})
 }
 
 // UpdateSpace changes a space or moves it; it needs manage on it.
-func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch SpaceChange) (Space, error) {
-	s, err := d.Space(ctx, a, SpaceRef{ID: &id})
+func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch data.SpaceChange) (data.Space, error) {
+	s, err := d.Space(ctx, a, data.SpaceRef{ID: &id})
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if s.Level < api.LevelManage {
-		return Space{}, fmt.Errorf("changing a space needs manage on %s: %w", SpaceURI(id), api.ErrDenied)
+		return data.Space{}, fmt.Errorf("changing a space needs manage on %s: %w", SpaceURI(id), api.ErrDenied)
 	}
 	if ch.Name != nil {
 		if s.Name, err = checkSpaceName(*ch.Name); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	if ch.Slug != nil {
 		slug := *ch.Slug
 		if err := checkSlug(strings.TrimPrefix(slug, "~")); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		if s.Personal && !strings.HasPrefix(slug, "~") || !s.Personal && strings.HasPrefix(slug, "~") {
-			return Space{}, fmt.Errorf("the slugs of personal spaces, and only they, start with ~: %w", api.ErrInvalid)
+			return data.Space{}, fmt.Errorf("the slugs of personal spaces, and only they, start with ~: %w", api.ErrInvalid)
 		}
 		s.Slug = slug
 	}
 	if ch.Description != nil {
 		if s.Description, err = checkDescription(*ch.Description); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	if ch.Archived != nil {
@@ -509,13 +457,13 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 	moved := false
 	switch {
 	case ch.Parent != nil && ch.TopLevel:
-		return Space{}, fmt.Errorf("a space moves into a parent or to the top, not both: %w", api.ErrInvalid)
+		return data.Space{}, fmt.Errorf("a space moves into a parent or to the top, not both: %w", api.ErrInvalid)
 	case ch.Parent != nil:
 		if s.Personal {
-			return Space{}, fmt.Errorf("a personal space sits in no other: %w", api.ErrInvalid)
+			return data.Space{}, fmt.Errorf("a personal space sits in no other: %w", api.ErrInvalid)
 		}
 		if err := d.parentFor(ctx, a, *ch.Parent); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		var cycle bool
 		if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
@@ -523,30 +471,30 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 				UNION ALL
 				SELECT s.id, s.parent, up.depth + 1 FROM magpie.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
 			) SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, *ch.Parent, id).Scan(&cycle); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		if cycle {
-			return Space{}, fmt.Errorf("a space cannot sit in itself or in a space inside it: %w", api.ErrInvalid)
+			return data.Space{}, fmt.Errorf("a space cannot sit in itself or in a space inside it: %w", api.ErrInvalid)
 		}
 		p := *ch.Parent
 		s.Parent, moved = &p, true
 	case ch.TopLevel && s.Parent != nil:
 		w, err := d.resolve(ctx, a, "")
 		if err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 		if !w.admin {
-			return Space{}, fmt.Errorf("moving a space to the top needs an administrator: %w", api.ErrDenied)
+			return data.Space{}, fmt.Errorf("moving a space to the top needs an administrator: %w", api.ErrDenied)
 		}
 		s.Parent, moved = nil, true
 	}
 	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, `UPDATE magpie.spaces SET name = $2, slug = $3, description = $4, archived = $5, parent = $6, updated_at = now()
 		WHERE id = $1`, id, s.Name, s.Slug, s.Description, s.Archived, s.Parent)
 	if isUnique(err) {
-		return Space{}, fmt.Errorf("a space has the slug %s: %w", s.Slug, api.ErrExists)
+		return data.Space{}, fmt.Errorf("a space has the slug %s: %w", s.Slug, api.ErrExists)
 	}
 	if err != nil {
-		return Space{}, err
+		return data.Space{}, err
 	}
 	if moved {
 		parent := ""
@@ -554,20 +502,20 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 			parent = SpaceURI(*s.Parent)
 		}
 		if err := d.o.Platform.Access().SetParent(ctx, SpaceURI(id), parent); err != nil {
-			return Space{}, err
+			return data.Space{}, err
 		}
 	}
 	return s, nil
 }
 
 // SpaceKinds lists the kinds of space apps contribute.
-func (d *Data) SpaceKinds(ctx context.Context) ([]SpaceKind, error) {
+func (d *Data) SpaceKinds(ctx context.Context) ([]data.SpaceKind, error) {
 	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, app, label, coalesce(description, '') FROM magpie.space_kinds ORDER BY app, kind")
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SpaceKind, error) {
-		var k SpaceKind
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (data.SpaceKind, error) {
+		var k data.SpaceKind
 		return k, r.Scan(&k.Kind, &k.App, &k.Label, &k.Description)
 	})
 }

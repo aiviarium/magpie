@@ -8,16 +8,18 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aiviarium/magpie/data"
+
 	"github.com/aiviarium/magpie/api"
 )
 
 // manifestOf reads collections as JSON, unchecked: Install checks them.
-func manifestOf(collections string) Declarations {
-	var cols []CollectionDef
+func manifestOf(collections string) data.Declarations {
+	var cols []data.CollectionDef
 	if err := json.Unmarshal([]byte(collections), &cols); err != nil {
 		panic(err)
 	}
-	return Declarations{Collections: cols}
+	return data.Declarations{Collections: cols}
 }
 
 func TestDefinitionsAreValidated(t *testing.T) {
@@ -38,11 +40,11 @@ func TestDefinitionsAreValidated(t *testing.T) {
 		`[{"name": "a", "entity": {"scheme": "space", "title": "t"}, "fields": [{"name": "t", "type": "text"}]}]`,
 	}
 	for _, b := range bad {
-		if _, err := ParseCollections([]byte(b)); !errors.Is(err, api.ErrInvalid) {
+		if _, err := data.ParseCollections([]byte(b)); !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%s: %v", b, err)
 		}
 	}
-	if err := ValidApp("Bad"); err == nil {
+	if err := data.ValidApp("Bad"); err == nil {
 		t.Error("a bad app id")
 	}
 }
@@ -60,8 +62,8 @@ func TestSchemaChanges(t *testing.T) {
 	if _, err := st.Pool().Exec(ctx, "INSERT INTO magpie.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
 		t.Fatal(err)
 	}
-	ref := Ref{"shop", "items"}
-	r, err := d.Insert(ctx, api.System, Insert{Collection: ref, Space: &space, Values: api.Values{"title": "kept", "state": "a"}}, "")
+	ref := data.Ref{Namespace: "shop", Name: "items"}
+	r, err := d.Insert(ctx, api.System, data.Insert{Collection: ref, Space: &space, Values: api.Values{"title": "kept", "state": "a"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestSchemaChanges(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Values["title"] != "kept" || got[0].Values["price"] != nil {
 		t.Fatalf("the row after an additive change: %+v %v", got, err)
 	}
-	if p, err := d.Find(ctx, api.System, Query{Collection: ref, Search: "kept"}); err != nil || len(p.Rows) != 1 {
+	if p, err := d.Find(ctx, api.System, data.Query{Collection: ref, Search: "kept"}); err != nil || len(p.Rows) != 1 {
 		t.Fatalf("search on a field that gained it: %+v %v", p, err)
 	}
 	// Not additive: each difference is named, and nothing changes.
@@ -88,7 +90,7 @@ func TestSchemaChanges(t *testing.T) {
 		{`[{"name": "items", "fields": [{"name": "title", "type": "text"}, {"name": "state", "type": "enum", "values": ["a", "b", "c"]}, {"name": "price", "type": "number"}]}]`, "orders"},
 	} {
 		err := d.Install(ctx, "shop", manifestOf(c.manifest))
-		var se *SchemaError
+		var se *data.SchemaError
 		if !errors.As(err, &se) || !errors.Is(err, api.ErrPrecondition) || !strings.Contains(err.Error(), c.names) {
 			t.Errorf("%s: %v", c.names, err)
 		}
@@ -101,7 +103,7 @@ func TestSchemaChanges(t *testing.T) {
 	if err := d.Install(ctx, "two", manifestOf(ent)); !errors.Is(err, api.ErrExists) {
 		t.Fatalf("a second app takes a scheme: %v", err)
 	}
-	if err := d.Install(ctx, Magpie, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
+	if err := d.Install(ctx, data.Magpie, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("installing as magpie: %v", err)
 	}
 
@@ -137,28 +139,28 @@ func TestAlter(t *testing.T) {
 	if err := d.Install(ctx, "shop", manifestOf(v1)); err != nil {
 		t.Fatal(err)
 	}
-	ref := Ref{"shop", "items"}
-	r, err := d.Insert(ctx, api.System, Insert{Collection: ref, Space: &space, Values: api.Values{"title": "t", "old": "o", "n": int64(42)}}, "")
+	ref := data.Ref{Namespace: "shop", Name: "items"}
+	r, err := d.Insert(ctx, api.System, data.Insert{Collection: ref, Space: &space, Values: api.Values{"title": "t", "old": "o", "n": int64(42)}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Delete(ctx, api.System, Delete{Collection: ref, ID: r.ID}); err != nil {
+	if _, err := d.Delete(ctx, api.System, data.Delete{Collection: ref, ID: r.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Restore(ctx, api.System, Restore{Collection: ref, ID: r.ID}); err != nil {
+	if _, err := d.Restore(ctx, api.System, data.Restore{Collection: ref, ID: r.ID}); err != nil {
 		t.Fatal(err)
 	}
-	r2, _ := d.Insert(ctx, api.System, Insert{Collection: ref, Space: &space, Values: api.Values{"title": "gone"}}, "")
-	if _, err := d.Delete(ctx, api.System, Delete{Collection: ref, ID: r2.ID}); err != nil {
+	r2, _ := d.Insert(ctx, api.System, data.Insert{Collection: ref, Space: &space, Values: api.Values{"title": "gone"}}, "")
+	if _, err := d.Delete(ctx, api.System, data.Delete{Collection: ref, ID: r2.ID}); err != nil {
 		t.Fatal(err)
 	}
 	v2 := `[{"name": "goods", "history": true, "fields": [{"name": "name", "type": "text"}, {"name": "n", "type": "integer"}]}]`
 	// The new definition alone needs steps first.
-	var se *SchemaError
+	var se *data.SchemaError
 	if err := d.Install(ctx, "shop", manifestOf(v2)); !errors.As(err, &se) {
 		t.Fatalf("without the steps: %v", err)
 	}
-	for _, s := range []Step{
+	for _, s := range []data.Step{
 		{Op: "renameField", Collection: "items", From: "title", To: "name"},
 		{Op: "dropField", Collection: "items", Field: "old"},
 		{Op: "purgeTrash", Collection: "items"},
@@ -171,7 +173,7 @@ func TestAlter(t *testing.T) {
 	if err := d.Install(ctx, "shop", manifestOf(v2)); err != nil {
 		t.Fatal(err)
 	}
-	goods := Ref{"shop", "goods"}
+	goods := data.Ref{Namespace: "shop", Name: "goods"}
 	got, err := d.Get(ctx, api.System, goods, [][16]byte{r.ID, r2.ID}, true)
 	if err != nil || len(got) != 1 || got[0].Values["name"] != "t" || got[0].Values["n"] != int64(42) {
 		t.Fatalf("after the steps: %+v %v", got, err)
@@ -182,7 +184,7 @@ func TestAlter(t *testing.T) {
 	if h, _, err := d.History(ctx, api.System, goods, r.ID, 0, ""); err != nil || len(h) != 3 {
 		t.Fatalf("history follows a renamed collection: %d %v", len(h), err)
 	}
-	for _, s := range []Step{{Op: "nosuch", Collection: "goods"}, {Op: "renameField", Collection: "goods", From: "nosuch", To: "x"},
+	for _, s := range []data.Step{{Op: "nosuch", Collection: "goods"}, {Op: "renameField", Collection: "goods", From: "nosuch", To: "x"},
 		{Op: "dropField", Collection: "nosuch", Field: "n"}} {
 		if err := d.Alter(ctx, "shop", s); !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%+v: %v", s, err)
@@ -223,8 +225,8 @@ func TestConcurrentInstalls(t *testing.T) {
 	}
 }
 
-func mustDecl(s string) Declarations {
-	d, err := ParseDeclarations([]byte(s))
+func mustDecl(s string) data.Declarations {
+	d, err := data.ParseDeclarations([]byte(s))
 	if err != nil {
 		panic(err)
 	}

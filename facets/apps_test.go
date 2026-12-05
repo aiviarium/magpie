@@ -3,10 +3,11 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
-	pgapps "github.com/aiviarium/magpie/pg/apps"
-	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"testing"
 	"time"
+
+	pgapps "github.com/aiviarium/magpie/pg/apps"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/status"
@@ -19,6 +20,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	pgdata "github.com/aiviarium/magpie/pg/data"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
@@ -41,7 +43,7 @@ const (
 
 type appsEnv struct {
 	*env
-	data     *data.Data
+	data     data.Storage
 	settings *settings.Settings
 }
 
@@ -57,7 +59,7 @@ func newAppsEnv(t *testing.T) appsEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}

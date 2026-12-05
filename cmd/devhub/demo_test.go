@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	pgentities "github.com/aiviarium/magpie/pg/entities"
 	"log/slog"
 	"testing"
 	"time"
+
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/entities"

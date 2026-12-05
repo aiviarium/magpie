@@ -4,14 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"slices"
 	"testing"
 	"time"
 
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
+
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/issues"
+	pgdata "github.com/aiviarium/magpie/pg/data"
 	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
@@ -35,7 +37,7 @@ func TestSeedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st, Signals: st})
+	d, err := pgdata.New(pgdata.Options{Pool: st.Pool(), Platform: st, Signals: st})
 	if err != nil {
 		t.Fatal(err)
 	}
