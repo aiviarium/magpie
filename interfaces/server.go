@@ -3,7 +3,8 @@ package interfaces
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // magpie.server@1: the server itself: the version of the magpie program
-// it, and nothing more: no backup.
+// it runs, the newest release its release source offers, and upgrades to
+// it.
 func serverDef(b *Builder) {
 	blocker := b.Struct(128, "ReleaseBlocker", "Why an upgrade to a release would be refused without force.",
 		F("message", String, "What would break and what to do, in a sentence for people."))

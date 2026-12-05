@@ -93,7 +93,7 @@ func (i *Installer) pickSparrow(ctx context.Context) (string, map[string][]byte,
 	src := i.sparrowSource()
 	tags, err := src.Releases(ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("Sparrow's releases: %w", err)
+		return "", nil, fmt.Errorf("the releases of Sparrow: %w", err)
 	}
 	requires := release.Manifest(i.o.Version, "").Requires
 	var why []string

@@ -1,0 +1,125 @@
+package facets_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aiviarium/sparrow/go/node"
+	"github.com/aiviarium/sparrow/go/session"
+	"github.com/aiviarium/sparrow/go/status"
+	"github.com/aiviarium/sparrow/go/transport/mem"
+
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/api/apitest"
+	"github.com/aiviarium/magpie/facets"
+	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/release"
+	"github.com/aiviarium/magpie/upgrade"
+)
+
+const (
+	serverAdmin  = "user:ada@login.example.test"
+	serverMember = "user:mo@login.example.test"
+)
+
+// newServerEnv serves magpie.server with a release source whose newest
+// release, v0.2.0, has no release.json, and an upgrade channel in a
+// directory of the test's.
+func newServerEnv(t *testing.T) (*env, upgrade.Channel) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("v0.2.0")) })
+	src := httptest.NewServer(mux)
+	t.Cleanup(src.Close)
+	root := t.TempDir()
+	ch := upgrade.Channel{L: upgrade.Layout{Dir: filepath.Join(root, "upgrade"), RequestDir: filepath.Join(root, "request"), UnitDir: filepath.Join(root, "units")}}
+	for _, d := range []string{ch.L.RequestDir, ch.L.UnitDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := apitest.NewFake().Open()
+	caller := func(_ context.Context, call *session.ServerCall) api.Actor {
+		pr, _ := call.Principal()
+		a := api.Actor{Principal: pr}
+		if pr == serverAdmin {
+			a.Groups = []string{"group:admin@login.example.test"}
+		}
+		return a
+	}
+	fs, err := facets.Build(facets.Deps{Platform: p, Caller: caller, AdminGroups: []string{"group:admin@login.example.test"},
+		Server: &facets.Server{Version: "0.1.0", Source: release.Source{URL: src.URL}, Upgrade: &ch}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := node.New(node.Options{ID: "magpie"})
+	for _, f := range fs {
+		if _, err := srv.Add(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, s := mem.Pipe(mem.Options{})
+	go func() { _ = srv.Serve(ctx, s, nil) }()
+	client := node.New(node.Options{})
+	if err := client.Connect(ctx, c, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	e := &env{t: t, ctx: ctx, p: p, client: client, types: map[string]*sval.Types{}}
+	for _, f := range fs {
+		e.types[f.Def.Name] = sval.New(&f.Def)
+	}
+	return e, ch
+}
+
+// Everyone reads the server's status; administrators alone check, change
+// and upgrade it. An upgrade needs the upgrade unit, and a release without
+// a manifest to check needs force.
+func TestServerFacet(t *testing.T) {
+	e, ch := newServerEnv(t)
+	st := e.ty("magpie.server")
+	e.must(serverAdmin, "magpie.server", "Server.status", nil) // the first person seen
+	info := e.fields("magpie.server", "ServerInfo", e.must(serverMember, "magpie.server", "Server.status", nil))
+	if info["version"] != "0.1.0" || info["canUpgrade"] != false || info["autoUpgrade"] != false {
+		t.Fatalf("status: %v", info)
+	}
+	for _, m := range []struct {
+		method string
+		in     any
+	}{{"Server.checkRelease", nil}, {"Server.setAutoUpgrade", true}, {"Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{})}} {
+		_, err := e.call(serverMember, "magpie.server", m.method, m.in)
+		wantCode(t, "a member's "+m.method, err, status.PermissionDenied)
+	}
+
+	info = e.fields("magpie.server", "ServerInfo", e.must(serverAdmin, "magpie.server", "Server.checkRelease", nil))
+	rel := e.fields("magpie.server", "ReleaseCheck", info["release"])
+	if rel["latest"] != "0.2.0" || rel["newer"] != true || len(rel["blockers"].([]any)) != 1 {
+		t.Fatalf("the check: %v", rel)
+	}
+	info = e.fields("magpie.server", "ServerInfo", e.must(serverAdmin, "magpie.server", "Server.setAutoUpgrade", true))
+	if info["autoUpgrade"] != true {
+		t.Fatalf("auto-upgrade: %v", info)
+	}
+
+	_, err := e.call(serverAdmin, "magpie.server", "Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{}))
+	wantCode(t, "an upgrade without the unit", err, status.FailedPrecondition)
+	if err := os.WriteFile(filepath.Join(ch.L.UnitDir, upgrade.UpgradePath), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.call(serverAdmin, "magpie.server", "Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{}))
+	wantCode(t, "an upgrade past a blocker", err, status.FailedPrecondition)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{"version": "latest; reboot"}))
+	wantCode(t, "a version that is not one", err, status.InvalidArgument)
+	ref := e.fields("magpie.server", "JobRef", e.must(serverAdmin, "magpie.server", "Server.upgrade",
+		st.MustStruct("UpgradeRequest", map[string]any{"force": true})))
+	if ref["kind"] != facets.UpgradeKind {
+		t.Fatalf("the job: %v", ref)
+	}
+}

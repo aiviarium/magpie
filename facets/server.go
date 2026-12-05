@@ -96,7 +96,7 @@ func (f *serverFacet) info(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	v := f.srv().Version
-	rel := map[string]any{"source": f.srv().Source.Name(), "newer": c.Newer(v), "latest": opt(c.Latest), "notes": opt(c.Notes), "problem": opt(c.Problem)}
+	rel := map[string]any{"source": f.srv().Source.Name(), "newer": c.Newer(v), "latest": opt(strings.TrimPrefix(c.Latest, "v")), "notes": opt(c.Notes), "problem": opt(c.Problem)}
 	if !c.Checked.IsZero() {
 		rel["checkedAt"] = c.Checked
 	}

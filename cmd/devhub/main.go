@@ -13,7 +13,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -146,11 +145,11 @@ func run(ctx context.Context, opts options) error {
 	wsURL := "ws://" + ln.Addr().String() + "/sparrow/ws"
 
 	owner, member, bootstrap := token(), token(), token()
-	_, tk, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
 		return err
 	}
-	tickets := &web.Tickets{Key: tk, Audience: wsURL}
+	tickets := &web.Tickets{Secret: secret, Audience: wsURL}
 	store, err := admin.OpenStore(filepath.Join(dir, "hub"))
 	if err != nil {
 		return err
