@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +43,7 @@ type Server struct {
 	Documents     Docs     `json:"documents"`
 	Release       Release  `json:"release"`
 	Settings      Settings `json:"settings"`
+	SignIn        SignIn   `json:"signIn"`
 }
 
 // Database says where the store is.
@@ -92,6 +95,40 @@ type Settings struct {
 	Fixed    map[string]json.RawMessage `json:"fixed,omitempty"`
 }
 
+// SignIn configures Magpie's own sign-in: an OpenID Connect issuer the
+// hub trusts.
+type SignIn struct {
+	Enabled bool `json:"enabled"`
+	// Issuer is its https URL, such as https://hub.example.test:8443.
+	Issuer string `json:"issuer,omitempty"`
+	// IssuerID is the name the hub's issuers entry gives it (default the
+	// issuer's host name): a person is user:<account id>@<IssuerID>.
+	IssuerID string `json:"issuerId,omitempty"`
+	// Listen is the HTTPS listener's address (default :8443).
+	Listen string `json:"listen,omitempty"`
+	// Passwords allows passwords besides passkeys (default true).
+	Passwords *bool `json:"passwords,omitempty"`
+	// Redirects are redirects besides loopback ones magpie-client may
+	// use, such as web clients the hub serves.
+	Redirects []string `json:"redirects,omitempty"`
+	// TrustedProxies are the addresses or prefixes that may set
+	// X-Forwarded-For.
+	TrustedProxies []string `json:"trustedProxies,omitempty"`
+	// TLSCert and TLSKey are the operator's certificate and key. Without
+	// them Magpie keeps a CA of its own, whose certificate CAFile the hub
+	// trusts for this issuer, and renews the listener's certificate
+	// itself.
+	TLSCert string `json:"tlsCert,omitempty"`
+	TLSKey  string `json:"tlsKey,omitempty"`
+}
+
+// CAFile is the certificate of the sign-in's own CA, which the hub's
+// issuers entry names as caFile when there is no operator certificate.
+func (c *Server) CAFile() string { return filepath.Join(c.DataDir, "signin-ca.crt") }
+
+// CAKeyFile is its key.
+func (c *Server) CAKeyFile() string { return filepath.Join(c.DataDir, "secrets", "signin-ca.key") }
+
 // Read reads a JSON file into v, refusing unknown fields.
 func Read(path string, v any) error {
 	b, err := os.ReadFile(path)
@@ -140,12 +177,66 @@ func (c *Server) check() error {
 	if c.Hub.LinkCredentialFile == "" {
 		c.Hub.LinkCredentialFile = filepath.Join(c.DataDir, "secrets", "link-credential")
 	}
+	if err := c.checkSignIn(); err != nil {
+		return err
+	}
 	for _, g := range append(append([]string{}, c.Access.Admins...), c.Access.Members...) {
 		if !strings.HasPrefix(g, "group:") || !names.IsPrincipal(g) {
 			return fmt.Errorf("access: %q is not a group (group:<name>@<issuer>)", g)
 		}
 	}
 	return nil
+}
+
+func (c *Server) checkSignIn() error {
+	s := &c.SignIn
+	if !s.Enabled {
+		return nil
+	}
+	u, err := url.Parse(s.Issuer)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
+		return fmt.Errorf("signIn.issuer: %q is not an https URL without a path", s.Issuer)
+	}
+	if s.IssuerID == "" {
+		s.IssuerID = u.Hostname()
+	}
+	if !names.IsNodeID(s.IssuerID) {
+		return fmt.Errorf("signIn.issuerId: %q is not a node ID", s.IssuerID)
+	}
+	if s.Listen == "" {
+		s.Listen = ":8443"
+	}
+	if s.Passwords == nil {
+		yes := true
+		s.Passwords = &yes
+	}
+	if (s.TLSCert == "") != (s.TLSKey == "") {
+		return errors.New("signIn: tlsCert and tlsKey go together")
+	}
+	for _, p := range s.TrustedProxies {
+		if _, err := ParsePrefix(p); err != nil {
+			return fmt.Errorf("signIn.trustedProxies: %w", err)
+		}
+	}
+	// The issuer's own groups are the default access.
+	if len(c.Access.Admins) == 0 && len(c.Access.Members) == 0 {
+		c.Access.Admins = []string{names.IssuerGroup(s.IssuerID, "admin")}
+		c.Access.Members = []string{names.IssuerGroup(s.IssuerID, "member")}
+	}
+	return nil
+}
+
+// ParsePrefix reads an address or a prefix, such as 10.0.0.1 or
+// 10.0.0.0/8.
+func ParsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		return netip.ParsePrefix(s)
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 // ReadSecret reads a secret file, trimmed.

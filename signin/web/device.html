@@ -1,0 +1,12 @@
+{{template "head" .}}
+<p>Signed in as <strong>{{.Who}}</strong>. Check that the code matches the one your device shows.</p>
+<form method="post" action="/device">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="user_code">Code</label>
+<input id="user_code" name="user_code" value="{{.UserCode}}" autocomplete="off" autocapitalize="characters" spellcheck="false" required {{if not .UserCode}}autofocus{{end}}>
+<div class="actions">
+<button type="submit" name="action" value="approve">Sign in the device</button>
+<button type="submit" name="action" value="deny" class="secondary">Refuse</button>
+</div>
+</form>
+{{template "foot" .}}

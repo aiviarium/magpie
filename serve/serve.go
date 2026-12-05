@@ -9,10 +9,15 @@ package serve
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +39,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/parts"
 	"github.com/aiviarium/magpie/seal"
+	"github.com/aiviarium/magpie/signin"
 	"github.com/aiviarium/magpie/slicectl"
 	"github.com/aiviarium/magpie/store"
 )
@@ -59,11 +65,14 @@ type Options struct {
 
 // Server is a running magpie serve.
 type Server struct {
-	o     Options
-	log   *slog.Logger
-	store *store.Store
-	parts *parts.Parts
-	ctl   *slicectl.Controller
+	o      Options
+	log    *slog.Logger
+	store  *store.Store
+	parts  *parts.Parts
+	ctl    *slicectl.Controller
+	issuer *signin.Issuer
+	// signInAddr is the sign-in listener's address.
+	signInAddr net.Addr
 }
 
 // Run serves until ctx ends.
@@ -152,6 +161,15 @@ func Run(ctx context.Context, o Options) error {
 	for _, f := range p.Background() {
 		start("parts", f)
 	}
+	if c.SignIn.Enabled {
+		bg, err := s.startSignIn(ctx, key)
+		if err != nil {
+			return err
+		}
+		for name, f := range bg {
+			start(name, f)
+		}
+	}
 	if o.SocketPath != "" {
 		local, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: LocalCaller, Log: log}))
 		if err != nil {
@@ -178,6 +196,71 @@ func Run(ctx context.Context, o Options) error {
 	}
 	return nil
 }
+
+// startSignIn makes Magpie's own issuer and listens for it; the work it
+// returns serves the listener, rotates keys and renews the certificate.
+func (s *Server) startSignIn(ctx context.Context, key *seal.Key) (map[string]func(context.Context) error, error) {
+	c := s.o.Config
+	si := c.SignIn
+	var proxies []netip.Prefix
+	for _, p := range si.TrustedProxies {
+		pr, _ := config.ParsePrefix(p) // checked by config
+		proxies = append(proxies, pr)
+	}
+	iss, err := signin.New(ctx, signin.Options{Pool: s.store.Pool(), Key: key, Audit: s.store.Audit(), Issuer: si.Issuer, IssuerID: si.IssuerID,
+		Passwords: *si.Passwords, Redirects: si.Redirects, TrustedProxies: proxies, HSTS: si.TLSCert != "", Log: s.log.With("part", "signin")})
+	if err != nil {
+		return nil, err
+	}
+	var certs *signin.Certs
+	if si.TLSCert != "" {
+		certs, err = signin.OperatorCerts(si.TLSCert, si.TLSKey)
+	} else {
+		u, _ := url.Parse(si.Issuer)
+		certs, err = signin.OwnCerts(c.CAFile(), c.CAKeyFile(), []string{u.Hostname()}, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", si.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("the sign-in cannot listen on signIn.listen %s: %w", si.Listen, err)
+	}
+	s.issuer, s.signInAddr = iss, ln.Addr()
+	srv := &http.Server{Handler: iss.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig: &tls.Config{GetCertificate: certs.GetCertificate, MinVersion: tls.VersionTLS12},
+		ErrorLog:  slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
+	return map[string]func(context.Context) error{
+		"signin": iss.Run,
+		"signin-listener": func(ctx context.Context) error {
+			go func() {
+				<-ctx.Done()
+				_ = srv.Close()
+			}()
+			if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		},
+		"signin-certificate": func(ctx context.Context) error {
+			t := time.NewTicker(24 * time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-t.C:
+					if err := certs.Renew(); err != nil {
+						s.log.Warn("renewing the sign-in's certificate failed", "err", err)
+					}
+				}
+			}
+		},
+	}, nil
+}
+
+// SignInAddr is the sign-in listener's address; nil while sign-in is off.
+func (s *Server) SignInAddr() net.Addr { return s.signInAddr }
 
 // HubCaller is who a call over the hub acts for: the principal and groups
 // the hub forwards on node magpie's trusted link.
@@ -251,11 +334,40 @@ func (s *Server) localFacet() (*node.Facet, error) {
 			}
 			return t.Struct("LocalStatus", out)
 		}),
+		"Local.invite": session.HandlerFunc(s.localInvite(t)),
 	})
 }
 
 // Parts are the parts the server runs on.
 func (s *Server) Parts() *parts.Parts { return s.parts }
+
+// localInvite makes an invite to Magpie's own sign-in, for `magpie
+// account invite --local`.
+func (s *Server) localInvite(t *sval.Types) func(context.Context, *session.ServerCall) (any, error) {
+	return func(ctx context.Context, call *session.ServerCall) (any, error) {
+		if s.issuer == nil {
+			return nil, &session.Error{Code: status.FailedPrecondition, Message: "Magpie's own sign-in is off (signIn.enabled in server.json)"}
+		}
+		in, err := call.Input()
+		if err != nil {
+			return nil, err
+		}
+		m, err := t.Fields("LocalInvite", in)
+		if err != nil {
+			return nil, err
+		}
+		role := signin.Member
+		if m["admin"] == true {
+			role = signin.Admin
+		}
+		inv, err := s.issuer.Invite(ctx, signin.Invitation{Role: role, Name: sval.String(m, "name"), Email: sval.String(m, "email"),
+			Lifetime: time.Duration(sval.Uint(m, "hours")) * time.Hour, By: "local"})
+		if err != nil {
+			return nil, err
+		}
+		return t.Struct("LocalInvited", map[string]any{"link": inv.Link, "expiresAt": inv.Expires})
+	}
+}
 
 // Status is the hub link's status.
 func (s *Server) Status() slicectl.Status { return s.ctl.Status() }

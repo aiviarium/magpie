@@ -13,6 +13,7 @@ One Go module, `github.com/aiviarium/magpie`, at the root.
 | `documents/`, `issues/`, `messages/`, `sources/` | The first-party apps on them |
 | `cmd/magpie/`, `cli/` | The `magpie` program and its commands |
 | `config/`, `serve/`, `slicectl/` | `server.json`; `magpie serve`, which opens everything and serves the local socket; the controller of Magpie's slice of the hub's document, which dials in as node magpie |
+| `signin/` | Magpie's own sign-in: the OpenID Connect issuer on `zitadel/oidc`, accounts, invites, passwords, sessions, rate limits and lockout, its TLS, and the pages in `signin/web/` |
 | `store/` | Postgres: the pool, the migrations and the schema |
 | `facets/` | The Sparrow facets that serve it all |
 | `interfaces/` | The interface definitions (`idl`, `conform`), and `cmd/gen`, which writes `vectors/`, `docs/` and `packages/api/src/index.ts` from them |

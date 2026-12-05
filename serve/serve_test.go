@@ -1,10 +1,15 @@
 package serve_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +18,7 @@ import (
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/transport/pipe"
 
+	"github.com/aiviarium/magpie/cli"
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/internal/hubtest"
@@ -147,5 +153,88 @@ func writeJSON(t *testing.T, path string, v any) {
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With sign-in on, magpie serve listens for its issuer over TLS from its
+// own CA, and `magpie account invite --local` makes an invite on the
+// local socket.
+func TestServeSignIn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	h := hubtest.New(t, ctx)
+	dir := t.TempDir()
+	secrets := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secrets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, v string) string {
+		p := filepath.Join(secrets, name)
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	path := filepath.Join(dir, "server.json")
+	writeJSON(t, path, map[string]any{"dataDir": dir, "secretKeyFile": write("seal.key", seal.Generate()),
+		"database": map[string]any{"urlFile": write("database-url", pgtest.URL(t))},
+		"hub":      map[string]any{"link": "sparrow://node?url=wss://hub.example.test/sparrow/ws&id=magpie", "keyFile": filepath.Join(secrets, "controller.key")},
+		"signIn":   map[string]any{"enabled": true, "issuer": "https://localhost:8443", "listen": "127.0.0.1:0"}})
+	c, err := config.ReadServer(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := keyauth.LoadOrCreate(c.Hub.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Slices(key.Principal(), "magpie")
+	socket := filepath.Join(dir, "local.sock")
+	ready := make(chan *serve.Server, 1)
+	rctx, rcancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- serve.Run(rctx, serve.Options{Config: c, SocketPath: socket, Connect: h.Connect,
+			Hub:   slicectl.Options{ConfirmWithin: 3 * time.Second, Timeout: 3 * time.Second, Retry: 20 * time.Millisecond},
+			Ready: func(s *serve.Server) { ready <- s }})
+	}()
+	defer func() {
+		rcancel()
+		if err := <-done; err != nil {
+			t.Errorf("magpie serve: %v", err)
+		}
+	}()
+	var s *serve.Server
+	select {
+	case s = <-ready:
+	case err := <-done:
+		t.Fatalf("magpie serve ended: %v", err)
+	}
+
+	// The hub trusts the CA's file, as its issuers entry's caFile.
+	pem, err := os.ReadFile(c.CAFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(pem)
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost"}}}
+	res, err := hc.Get("https://" + s.SignInAddr().String() + "/.well-known/openid-configuration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disc struct {
+		Issuer string `json:"issuer"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&disc)
+	_ = res.Body.Close()
+	if disc.Issuer != "https://localhost:8443" {
+		t.Fatalf("the discovery document's issuer: %q", disc.Issuer)
+	}
+
+	var out bytes.Buffer
+	if code := cli.Run(ctx, &cli.Env{Stdout: &out, Stderr: &out}, []string{"account", "invite", "--local", "--admin", "--socket", socket}); code != 0 ||
+		!strings.HasPrefix(out.String(), "https://localhost:8443/invite#") {
+		t.Fatalf("account invite: %d %s", code, out.String())
 	}
 }

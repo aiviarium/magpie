@@ -33,7 +33,22 @@ func TestReadServer(t *testing.T) {
 	if c.Hub.Slice != "magpie" || c.Hub.LinkCredentialFile != "/var/lib/magpie/secrets/link-credential" {
 		t.Fatalf("defaults: %+v", c.Hub)
 	}
+	// Sign-in fills in its defaults, and its groups are the default access.
+	noAccess := strings.Replace(good, `"access": {"admins": ["group:admin@login.example.test"], "members": ["group:member@login.example.test"]}`,
+		`"signIn": {"enabled": true, "issuer": "https://hub.example.test:8443", "trustedProxies": ["10.0.0.0/8", "192.0.2.1"]}`, 1)
+	c, err = read(noAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.SignIn; s.IssuerID != "hub.example.test" || s.Listen != ":8443" || s.Passwords == nil || !*s.Passwords ||
+		c.Access.Admins[0] != "group:admin@hub.example.test" || c.Access.Members[0] != "group:member@hub.example.test" ||
+		c.CAFile() != "/var/lib/magpie/signin-ca.crt" {
+		t.Fatalf("sign-in defaults: %+v %+v", s, c.Access)
+	}
 	for _, bad := range []struct{ json, want string }{
+		{strings.Replace(noAccess, "https://hub", "http://hub", 1), "not an https URL"},
+		{strings.Replace(noAccess, `"10.0.0.0/8"`, `"ten"`, 1), "signIn.trustedProxies"},
+		{strings.Replace(noAccess, `"enabled": true`, `"enabled": true, "tlsCert": "/etc/ssl/a.crt"`, 1), "go together"},
 		{strings.Replace(good, `"dataDir"`, `"dataDirectory"`, 1), "unknown field"},
 		{strings.Replace(good, `"keyFile"`, `"key"`, 1), "unknown field"},
 		{strings.Replace(good, `"group:admin@login.example.test"`, `"user:ada@login.example.test"`, 1), "not a group"},

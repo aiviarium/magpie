@@ -3,12 +3,14 @@ package slicectl_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aiviarium/sparrow/go/admin"
 	"github.com/aiviarium/sparrow/go/adminiface"
 	"github.com/aiviarium/sparrow/go/keyauth"
+	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
 
 	"github.com/aiviarium/magpie/api"
@@ -28,6 +30,8 @@ type env struct {
 	*hubtest.Hub
 	t   *testing.T
 	key *keyauth.Key
+	// connect, if set, replaces the hub's Connect.
+	connect slicectl.Connect
 }
 
 func newEnv(t *testing.T) *env {
@@ -50,7 +54,11 @@ func (e *env) controller(onChange func(slicectl.Status)) *slicectl.Controller {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return slicectl.New(slicectl.Options{Connect: e.Connect, Key: e.key, Slice: "magpie", Node: "magpie",
+	connect := e.connect
+	if connect == nil {
+		connect = e.Connect
+	}
+	return slicectl.New(slicectl.Options{Connect: connect, Key: e.key, Slice: "magpie", Node: "magpie",
 		LinkSecret: "magpie-link", LinkCredential: linkCred, Admins: []string{hubtest.AdminGroup}, Members: []string{hubtest.MemberGroup},
 		Facets: fs, Interfaces: interfaces.Docs(interfaces.All()...),
 		ConfirmWithin: 3 * time.Second, Timeout: 3 * time.Second, Retry: 20 * time.Millisecond, OnChange: onChange})
@@ -169,4 +177,34 @@ func TestSliceController(t *testing.T) {
 	if !hubtest.Sees(e.Client(hubtest.MemberToken), "magpie.users") {
 		t.Fatal("a member does not see magpie.users after a restart")
 	}
+}
+
+// A node whose connection closes as it dials in has no session: the
+// controller says so and dials again instead of panicking.
+func TestNodeClosedAtOnce(t *testing.T) {
+	e := newEnv(t)
+	e.Slices(e.key.Principal(), "magpie")
+	var once sync.Once
+	connect := e.Connect
+	e.connect = func(ctx context.Context, n *node.Node, trusted bool) error {
+		err := connect(ctx, n, trusted)
+		if trusted {
+			once.Do(n.Close)
+		}
+		return err
+	}
+	problems := make(chan string, 100)
+	c := e.controller(func(st slicectl.Status) {
+		select {
+		case problems <- st.Problem:
+		default:
+		}
+	})
+	e.run(c)
+	for p := range problems {
+		if strings.Contains(p, "session ended") {
+			break
+		}
+	}
+	e.ready(c)
 }

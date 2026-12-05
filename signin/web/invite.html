@@ -1,0 +1,19 @@
+{{template "head" .}}
+<form method="post" action="/invite">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="token" value="{{.Token}}">
+{{if eq .Kind "invite"}}
+<label for="name">Your name</label>
+<input id="name" name="name" value="{{.Name}}" maxlength="100" autocomplete="name" required autofocus>
+<p class="note">You sign in with this name or your e-mail address.</p>
+{{end}}
+{{if .Passwords}}
+<label for="password">Password</label>
+<input id="password" name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>
+<p class="note">At least 12 characters.</p>
+<label for="password2">The password again</label>
+<input id="password2" name="password2" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>
+<button type="submit">{{if eq .Kind "invite"}}Make my account{{else}}Set the password{{end}}</button>
+{{end}}
+</form>
+{{template "foot" .}}
