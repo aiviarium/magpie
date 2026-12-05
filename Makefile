@@ -19,7 +19,7 @@ PG_URL   ?= postgres://magpie:magpie-test@127.0.0.1:$(PG_PORT)/postgres?sslmode=
 UNIT = ./api ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
 	./cli ./config ./install ./slicectl ./release ./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
 
-.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dev-hub dist sh-check
+.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dev-hub dist sh-check replica-deps replica-check replica-bundle
 
 help:
 	@echo "go-check       build, vet, lint, gofmt, the generated files and the unit tests (CI's check and test jobs)"
@@ -30,6 +30,8 @@ help:
 	@echo "dev-hub        the dev host on a fresh database of MAGPIE_TEST_POSTGRES (FRONTEND=DIR serves a client's build); prints one line of JSON"
 	@echo "dist           the release's files in $(DIST): magpie for each system, install.sh, release.json, SHA256SUMS"
 	@echo "sh-check       sh -n and shellcheck (when installed) on install.sh"
+	@echo "replica-check  the replica's lint, types and bun tests, and that replica/bundle is current"
+	@echo "replica-bundle build replica/bundle from packages/replica"
 
 go-check: build vet fmt-check lint gen-check test
 
@@ -69,6 +71,26 @@ pg-up:
 
 pg-down:
 	docker rm -f $(PG_NAME) >/dev/null 2>&1 || true
+
+# The live documents' replica, packages/replica, on Bun: its checks, and
+# the bundle in replica/bundle that magpie embeds, which replica-check
+# finds stale when it differs from a fresh build.
+BUN ?= bun
+
+replica-deps:
+	cd packages/replica && $(BUN) install --frozen-lockfile
+
+replica-check: replica-deps
+	cd packages/replica && $(BUN) run check
+	cp replica/bundle/main.js replica/.bundle-committed.js
+	cd packages/replica && $(BUN) run build >/dev/null
+	@if ! cmp -s replica/bundle/main.js replica/.bundle-committed.js; then \
+	  mv replica/.bundle-committed.js replica/bundle/main.js; \
+	  echo "replica/bundle is stale: run make replica-bundle and commit it"; exit 1; fi
+	rm -f replica/.bundle-committed.js
+
+replica-bundle: replica-deps
+	cd packages/replica && $(BUN) run build
 
 dev-hub:
 	$(GO) run ./cmd/devhub $(if $(FRONTEND),-frontend $(FRONTEND))

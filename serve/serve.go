@@ -38,6 +38,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/parts"
+	"github.com/aiviarium/magpie/replica"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
 	"github.com/aiviarium/magpie/slicectl"
@@ -58,6 +59,9 @@ type Options struct {
 	// Hub tunes the slice controller: its intervals and Session. Its
 	// other fields are filled in.
 	Hub slicectl.Options
+	// ReplicaEnv is added to the live documents' replica's environment,
+	// such as its tuning in tests.
+	ReplicaEnv []string
 	// Ready, if set, is called once node magpie has dialed in.
 	Ready func(*Server)
 	Log   *slog.Logger
@@ -73,6 +77,8 @@ type Server struct {
 	issuer *signin.Issuer
 	// signInAddr is the sign-in listener's address.
 	signInAddr net.Addr
+	// documents says why live documents are off, when they are.
+	documents string
 }
 
 // Run serves until ctx ends.
@@ -169,6 +175,15 @@ func Run(ctx context.Context, o Options) error {
 		for name, f := range bg {
 			start(name, f)
 		}
+	}
+	if err := replica.CheckBun(c.Documents.Bun); err != nil {
+		s.documents = err.Error()
+		log.Warn("live documents are off: the live methods of magpie.documents answer unavailable", "why", err)
+	} else {
+		r := replica.New(replica.Options{Bun: c.Documents.Bun, Dir: filepath.Join(c.DataDir, "replica"), Table: p.Documents.TableFacet,
+			Env: o.ReplicaEnv, Log: log.With("part", "replica")})
+		p.Documents.SetLink(r)
+		start("replica", r.Run)
 	}
 	if o.SocketPath != "" {
 		local, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: LocalCaller, Log: log}))
@@ -331,6 +346,9 @@ func (s *Server) localFacet() (*node.Facet, error) {
 			}
 			if v.Problem != "" {
 				out["problem"] = v.Problem
+			}
+			if s.documents != "" {
+				out["documents"] = s.documents
 			}
 			return t.Struct("LocalStatus", out)
 		}),

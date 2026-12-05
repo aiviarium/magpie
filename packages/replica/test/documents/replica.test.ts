@@ -5,9 +5,9 @@ import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
-import type { BuiltinLink } from "../../src/builtins"
 import { DEFAULT_TUNING, initialState, MSG, Replicas, Sub, type Tuning } from "../../src/documents/replica"
 import { FRAGMENT, insertBlocks, paragraph, plainTextOf, text, toJSON } from "../../src/documents/schema"
+import type { Link } from "../../src/link"
 
 const HEX = "0123456789abcdef0123456789abcdef"
 
@@ -22,7 +22,7 @@ class Table {
   /** Slows appends, to see that writes stay in order. */
   delay = 0
 
-  link(): BuiltinLink & { stop(): void } {
+  link(): Link & { stop(): void } {
     const ac = new AbortController()
     const self = this
     return {

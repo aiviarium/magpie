@@ -13,11 +13,10 @@ import (
 	"github.com/aiviarium/magpie/internal/ids"
 )
 
-// TableName is the facet Go serves the replica on the extension host's
-// pipe session.
+// TableName is the facet Go serves the replica on its pipe session.
 const TableName = "magpie.doctable"
 
-// TableFacet is magpie.doctable, for the extension host's pipe session
+// TableFacet is magpie.doctable, for the replica's pipe session
 // only (never the hub): it gives the replica a document's rows and keeps
 // what it writes. Documents are named by their 32 hex digits.
 //

@@ -16,7 +16,7 @@ import * as authProtocol from "y-protocols/auth"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
-import type { BuiltinLink } from "../builtins"
+import type { Link } from "../link"
 import { applyEdits, type EditOp } from "./edit"
 import {
   contentOf,
@@ -30,7 +30,7 @@ import {
   toJSON,
 } from "./schema"
 
-/** The table facet Go serves (platform/documents/table.go). */
+/** The table facet Go serves (documents/table.go). */
 export const TABLE = "magpie.doctable"
 
 /** The outer y-protocols message types. */
@@ -141,7 +141,7 @@ export class Replica {
 
   constructor(
     readonly hex: string,
-    private readonly link: BuiltinLink,
+    private readonly link: Link,
     private readonly tuning: Tuning,
     private readonly onStop: (r: Replica) => void,
   ) {
@@ -481,7 +481,7 @@ export class Replicas {
   private readonly open = new Map<string, Promise<Replica>>()
 
   constructor(
-    private readonly link: BuiltinLink,
+    private readonly link: Link,
     readonly tuning: Tuning = DEFAULT_TUNING,
   ) {
     link.stopping.addEventListener("abort", () => {

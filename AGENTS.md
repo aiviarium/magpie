@@ -18,7 +18,7 @@ One Go module, `github.com/aiviarium/magpie`, at the root.
 | `facets/` | The Sparrow facets that serve it all |
 | `interfaces/` | The interface definitions (`idl`, `conform`), and `cmd/gen`, which writes `vectors/`, `docs/` and `packages/api/src/index.ts` from them |
 | `packages/api/` | The generated TypeScript package for clients |
-| `packages/replica/` | The live documents' replica in TypeScript, not built yet |
+| `packages/replica/`, `replica/` | The live documents' Yjs replica in TypeScript, and the Go side that runs its embedded bundle (`replica/bundle`, `make replica-bundle`) on Bun over a stdio pipe |
 | `internal/` | Helpers: transactions, ids, names, ranks, signals, and `hubtest`, a Sparrow hub in memory for tests |
 | `pgtest/` | A database per test, cloned from a migrated template |
 
@@ -29,6 +29,7 @@ make go-check            # build, vet, golangci-lint, gofmt, the generated files
 make test                # the tests that need no Postgres
 make pg-up               # a local Postgres for the tests; export what it prints
 make test-pg             # every test, on Postgres
+make replica-check       # the replica: biome, tsc, bun test (Bun 1.4.3), and that replica/bundle is current
 make gen                 # after changing interfaces/: vectors, docs and packages/api
 make dist                # the release's files in dist/: magpie for each system, install.sh, release.json, SHA256SUMS
 ```
