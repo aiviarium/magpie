@@ -59,7 +59,7 @@ func TestDemoAnswersRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := src.Register(ctx, sources.NewRepository{Name: "Studio", Provider: "rookery.p.depot.vcs", Locator: "depot/studio", By: ownerPrincipal})
+	repo, err := src.Register(ctx, sources.NewRepository{Name: "Studio", Provider: "acme.p.depot.vcs", Locator: "depot/studio", By: ownerPrincipal})
 	if err != nil {
 		t.Fatal(err)
 	}

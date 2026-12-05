@@ -19,7 +19,7 @@ import (
 
 // The demo plugin is a stand-in for a plugin's server half, so a client has
 // an action on change requests to run and a run to watch. Only the dev host starts
-// it; it is not part of Rookery.
+// it; it is not part of Magpie.
 const (
 	demoNamespace = "demo"
 	demoAction    = "check"
