@@ -181,7 +181,7 @@ func (p *pages) session(r *http.Request) (Account, bool, error) {
 		return Account{}, false, nil
 	}
 	a, err := p.i.store.Session(r.Context(), hash(c.Value), p.i.now(), SessionIdle)
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return Account{}, false, nil
 	}
 	return a, err == nil, err
@@ -238,7 +238,7 @@ func (p *pages) request(ctx context.Context, id string) (*authRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.i.store.AuthRequest(ctx, rid, p.i.now())
+	return authRequestOf(p.i.store.AuthRequest(ctx, rid, p.i.now()))
 }
 
 const requestExpired = "This sign-in has expired. Start again from the app."
@@ -248,7 +248,7 @@ const requestExpired = "This sign-in has expired. Start again from the app."
 func (p *pages) signInForm(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	req, err := p.request(r.Context(), id)
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		p.expired(w, r, requestExpired)
 		return
 	}
@@ -281,7 +281,7 @@ func (p *pages) signIn(w http.ResponseWriter, r *http.Request) {
 	var req *authRequest
 	if pg.Next == "" {
 		var err error
-		if req, err = p.request(r.Context(), pg.RequestID); errors.Is(err, errNotFound) {
+		if req, err = p.request(r.Context(), pg.RequestID); errors.Is(err, ErrNotFound) {
 			p.expired(w, r, requestExpired)
 			return
 		} else if err != nil {
@@ -326,7 +326,7 @@ const inviteExpired = "This link has been used or has expired. Ask your administ
 func (p *pages) inviteForm(w http.ResponseWriter, r *http.Request) {
 	token := r.PostForm.Get("token")
 	kind, a, err := p.i.store.Invite(r.Context(), hash(token), p.i.now())
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		p.expired(w, r, inviteExpired)
 		return
 	}
@@ -358,7 +358,7 @@ func (p *pages) redeem(w http.ResponseWriter, r *http.Request) {
 	token := f.Get("token")
 	ctx := r.Context()
 	kind, a, err := p.i.store.Invite(ctx, hash(token), p.i.now())
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		p.expired(w, r, inviteExpired)
 		return
 	}
@@ -394,10 +394,10 @@ func (p *pages) redeem(w http.ResponseWriter, r *http.Request) {
 	red.PasswordHash = HashPassword(pw)
 	_, a, err = p.i.store.Redeem(ctx, hash(token), p.i.now(), red)
 	switch {
-	case errors.Is(err, errTaken):
+	case errors.Is(err, ErrTaken):
 		again("Someone already uses that name. Choose another.")
 		return
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, ErrNotFound):
 		p.expired(w, r, inviteExpired)
 		return
 	case err != nil:
@@ -452,7 +452,7 @@ func (p *pages) device(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("user_code")))
 	deny := r.PostForm.Get("action") == "deny"
 	err = p.i.store.CompleteDevice(r.Context(), code, a.ID, p.i.now(), deny)
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		p.render(w, r, http.StatusNotFound, "device", page{Title: "Sign in a device", UserCode: code, Who: a.Name,
 			Error: "That code is wrong or has expired. Check it on your device."})
 		return

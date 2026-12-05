@@ -17,7 +17,6 @@ var waiting = map[string]string{
 	"data":       "mono#92's second step",
 	"entities":   "mono#92's second step",
 	"sources":    "mono#92's second step",
-	"signin":     "mono#92's second step",
 	"parts":      "mono#92's second step: it hands the pool to the parts above",
 	"cmd/devhub": "mono#92's second step",
 }

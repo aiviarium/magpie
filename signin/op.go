@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -93,7 +94,7 @@ func subject(id [16]byte, ok bool) string {
 
 // refreshRequest is a refresh token's grant, an op.RefreshTokenRequest.
 type refreshRequest struct {
-	t      refreshToken
+	t      RefreshToken
 	token  string
 	scopes []string
 }
@@ -147,7 +148,7 @@ func parseID(s string) ([16]byte, error) {
 	var id [16]byte
 	b, err := hex.DecodeString(s)
 	if err != nil || len(b) != 16 {
-		return id, errNotFound
+		return id, ErrNotFound
 	}
 	copy(id[:], b)
 	return id, nil
@@ -165,7 +166,11 @@ func (s storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, _ s
 		ResponseType: string(r.ResponseType), ResponseMode: string(r.ResponseMode),
 		CodeChallenge: r.CodeChallenge, CodeMethod: string(r.CodeChallengeMethod), Prompt: r.Prompt,
 	}}
-	return a, s.i.store.SaveAuthRequest(ctx, a, s.i.now().Add(requestLifetime))
+	b, err := json.Marshal(a.Request)
+	if err != nil {
+		return nil, err
+	}
+	return a, s.i.store.SaveAuthRequest(ctx, a.ID, b, s.i.now().Add(requestLifetime))
 }
 
 func (s storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
@@ -173,11 +178,11 @@ func (s storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest
 	if err != nil {
 		return nil, err
 	}
-	return s.i.store.AuthRequest(ctx, rid, s.i.now())
+	return authRequestOf(s.i.store.AuthRequest(ctx, rid, s.i.now()))
 }
 
 func (s storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRequest, error) {
-	return s.i.store.AuthRequestByCode(ctx, code, s.i.now())
+	return authRequestOf(s.i.store.AuthRequestByCode(ctx, hash(code), s.i.now()))
 }
 
 func (s storage) SaveAuthCode(ctx context.Context, id, code string) error {
@@ -185,7 +190,7 @@ func (s storage) SaveAuthCode(ctx context.Context, id, code string) error {
 	if err != nil {
 		return err
 	}
-	return s.i.store.SetAuthCode(ctx, rid, code)
+	return s.i.store.SetAuthCode(ctx, rid, hash(code))
 }
 
 func (s storage) DeleteAuthRequest(ctx context.Context, id string) error {
@@ -203,7 +208,7 @@ func (s storage) CreateAccessToken(context.Context, op.TokenRequest) (string, ti
 
 func (s storage) CreateAccessAndRefreshTokens(ctx context.Context, req op.TokenRequest, current string) (string, string, time.Time, error) {
 	now := s.i.now()
-	t := refreshToken{Family: ids.New(), ClientID: ClientID, Scopes: req.GetScopes(), AuthTime: authTime(req), CreatedAt: now,
+	t := RefreshToken{Family: ids.New(), ClientID: ClientID, Scopes: req.GetScopes(), AuthTime: authTime(req), CreatedAt: now,
 		Expires: now.Add(RefreshLifetime)}
 	var err error
 	if t.Account, err = parseID(req.GetSubject()); err != nil {
@@ -219,7 +224,7 @@ func (s storage) CreateAccessAndRefreshTokens(ctx context.Context, req op.TokenR
 	token := randomToken()
 	t.Hash = hash(token)
 	if err := s.i.store.CreateRefresh(ctx, t, old); err != nil {
-		if errors.Is(err, errReused) {
+		if errors.Is(err, ErrReused) {
 			return "", "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("the refresh token was used already")
 		}
 		return "", "", time.Time{}, err
@@ -229,8 +234,8 @@ func (s storage) CreateAccessAndRefreshTokens(ctx context.Context, req op.TokenR
 }
 
 func (s storage) TokenRequestByRefreshToken(ctx context.Context, token string) (op.RefreshTokenRequest, error) {
-	t, err := s.i.store.Refresh(ctx, token, s.i.now())
-	if errors.Is(err, errReused) {
+	t, err := s.i.store.Refresh(ctx, hash(token), s.i.now())
+	if errors.Is(err, ErrReused) {
 		s.i.log.Warn("a refresh token was used again; its sign-in is revoked", "account", subject(t.Account, true))
 		s.i.audit(ctx, "", "signin.refreshReused", "user://"+subject(t.Account, true), nil, true)
 		return nil, oidc.ErrInvalidGrant().WithDescription("the refresh token was used already")
@@ -250,7 +255,7 @@ func (s storage) TerminateSession(ctx context.Context, userID, clientID string) 
 }
 
 func (s storage) GetRefreshTokenInfo(ctx context.Context, clientID, token string) (string, string, error) {
-	t, err := s.i.store.Refresh(ctx, token, s.i.now())
+	t, err := s.i.store.Refresh(ctx, hash(token), s.i.now())
 	if err != nil || t.ClientID != clientID {
 		return "", "", op.ErrInvalidRefreshToken
 	}
@@ -355,8 +360,8 @@ func (s storage) StoreDeviceAuthorization(ctx context.Context, clientID, deviceC
 	if clientID != ClientID {
 		return fmt.Errorf("no client %q", clientID)
 	}
-	err := s.i.store.SaveDevice(ctx, clientID, deviceCode, userCode, expires, scopes)
-	if errors.Is(err, errTaken) {
+	err := s.i.store.SaveDevice(ctx, clientID, hash(deviceCode), userCode, expires, scopes)
+	if errors.Is(err, ErrTaken) {
 		return op.ErrDuplicateUserCode
 	}
 	return err
@@ -365,7 +370,7 @@ func (s storage) StoreDeviceAuthorization(ctx context.Context, clientID, deviceC
 // GetDeviceAuthorizatonState answers a device's poll; one within the
 // interval of the last makes op answer slow_down (RFC 8628 3.5).
 func (s storage) GetDeviceAuthorizatonState(ctx context.Context, clientID, deviceCode string) (*op.DeviceAuthorizationState, error) {
-	d, err := s.i.store.PollDevice(ctx, clientID, deviceCode, s.i.now(), devicePoll)
+	d, err := s.i.store.PollDevice(ctx, clientID, hash(deviceCode), s.i.now(), devicePoll)
 	if err != nil {
 		return nil, err
 	}
@@ -380,4 +385,19 @@ func (s storage) GetDeviceAuthorizatonState(ctx context.Context, clientID, devic
 		}
 	}
 	return st, nil
+}
+
+// authRequestOf reads a kept authorization request.
+func authRequestOf(rec AuthRecord, err error) (*authRequest, error) {
+	if err != nil {
+		return nil, err
+	}
+	r := &authRequest{ID: rec.ID, AMR: rec.AMR}
+	if rec.Account != nil {
+		r.Account, r.IsDone = *rec.Account, true
+	}
+	if rec.AuthTime != nil {
+		r.AuthTime = *rec.AuthTime
+	}
+	return r, json.Unmarshal(rec.Request, &r.Request)
 }

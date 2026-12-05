@@ -18,6 +18,7 @@ import (
 	"github.com/aiviarium/magpie/facets"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/pg/pgtest"
+	pgsignin "github.com/aiviarium/magpie/pg/signin"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
@@ -45,7 +46,7 @@ func newAccountsEnv(t *testing.T) *accountsEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	iss, err := signin.New(ctx, signin.Options{Pool: st.Pool(), Key: key, Audit: st.Audit(), Issuer: "https://" + accountsIssuer,
+	iss, err := signin.New(ctx, signin.Options{Storage: pgsignin.Storage{Pool: st.Pool()}, Key: key, Audit: st.Audit(), Issuer: "https://" + accountsIssuer,
 		IssuerID: accountsIssuer, Passwords: true})
 	if err != nil {
 		t.Fatal(err)

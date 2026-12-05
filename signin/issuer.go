@@ -22,7 +22,6 @@ import (
 	"github.com/aiviarium/sparrow/go/names"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"golang.org/x/text/language"
 
@@ -32,8 +31,8 @@ import (
 
 // Options configure New.
 type Options struct {
-	Pool *pgxpool.Pool
-	Key  *seal.Key
+	Storage Storage
+	Key     *seal.Key
 	// Audit records sign-ins, pauses and invites.
 	Audit api.Audit
 	// Issuer is the issuer's https URL, such as
@@ -59,7 +58,7 @@ type Options struct {
 // Issuer is the running sign-in.
 type Issuer struct {
 	o        Options
-	store    *pgStore
+	store    Storage
 	keys     *keyring
 	client   *client
 	provider *op.Provider
@@ -83,7 +82,7 @@ func New(ctx context.Context, o Options) (*Issuer, error) {
 		return nil, fmt.Errorf("signin: the issuer id %q is not a node id", o.IssuerID)
 	}
 	o.Issuer = strings.TrimSuffix(o.Issuer, "/")
-	i := &Issuer{o: o, store: &pgStore{pool: o.Pool}, now: o.Now, log: o.Log, addr: clientAddr(o.TrustedProxies)}
+	i := &Issuer{o: o, store: o.Storage, now: o.Now, log: o.Log, addr: clientAddr(o.TrustedProxies)}
 	if i.now == nil {
 		i.now = time.Now
 	}
@@ -203,7 +202,7 @@ func (i *Issuer) invite(ctx context.Context, n NewInvite, lifetime time.Duration
 	token := randomToken()
 	n.Hash, n.Expires, n.Principal = hash(token), i.now().Add(lifetime), i.Principal
 	a, err := i.store.CreateInvite(ctx, n)
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return Invited{}, api.ErrNotFound
 	}
 	if err != nil {
@@ -228,7 +227,7 @@ var errSignIn = errors.New("the name or password is wrong, or sign-in is paused;
 // one argon2id hash and answers errSignIn.
 func (i *Issuer) checkPassword(ctx context.Context, login, password string) (Account, error) {
 	a, phc, err := i.store.AccountByLogin(ctx, login)
-	if errors.Is(err, errNotFound) || err == nil && phc == "" {
+	if errors.Is(err, ErrNotFound) || err == nil && phc == "" {
 		CheckPassword(dummyHash, password)
 		i.audit(ctx, "", "signin.failed", "", nil, true)
 		return Account{}, errSignIn

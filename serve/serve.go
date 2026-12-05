@@ -40,6 +40,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/parts"
+	pgsignin "github.com/aiviarium/magpie/pg/signin"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/release"
 	"github.com/aiviarium/magpie/replica"
@@ -238,7 +239,7 @@ func (s *Server) startSignIn(ctx context.Context, key *seal.Key) (map[string]fun
 		pr, _ := config.ParsePrefix(p) // checked by config
 		proxies = append(proxies, pr)
 	}
-	iss, err := signin.New(ctx, signin.Options{Pool: s.store.Pool(), Key: key, Audit: s.store.Audit(), Issuer: si.Issuer, IssuerID: si.IssuerID,
+	iss, err := signin.New(ctx, signin.Options{Storage: pgsignin.Storage{Pool: s.store.Pool()}, Key: key, Audit: s.store.Audit(), Issuer: si.Issuer, IssuerID: si.IssuerID,
 		Passwords: *si.Passwords, Redirects: si.Redirects, TrustedProxies: proxies, HSTS: si.TLSCert != "", Log: s.log.With("part", "signin")})
 	if err != nil {
 		return nil, err
