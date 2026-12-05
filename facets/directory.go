@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiviarium/sparrow/go/names"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
@@ -52,7 +53,7 @@ func (b base) fill(ctx context.Context, u api.User) api.User {
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, profileTimeout)
 	defer cancel()
-	a, err := p.idp.Account(ctx, strings.TrimPrefix(u.Principal, "user:"))
+	a, err := p.idp.Account(ctx, subjectOf(u.Principal))
 	if err == nil {
 		var nu api.User
 		if nu, err = b.d.Platform.Users().Record(ctx, u.Principal, profileOf(a)); err == nil {
@@ -98,9 +99,9 @@ var accountStates = map[api.AccountState]string{api.AccountActive: "active", api
 
 // accountOut is an account with Rookery's record of them, if any.
 func (f *usersFacet) accountOut(ctx context.Context, a api.Account) (value.Struct, error) {
-	fields := map[string]any{"subject": a.Subject, "principal": "user:" + a.Subject, "name": a.Name, "login": a.Login,
+	fields := map[string]any{"subject": a.Subject, "principal": f.principalOf(a.Subject), "name": a.Name, "login": a.Login,
 		"email": opt(a.Email), "state": f.t.Enum("AccountState." + accountStates[a.State]), "machine": a.Machine}
-	u, err := f.d.Platform.Users().GetByPrincipal(ctx, "user:"+a.Subject)
+	u, err := f.d.Platform.Users().GetByPrincipal(ctx, f.principalOf(a.Subject))
 	switch {
 	case err == nil:
 		// The record follows the provider: a name changed there shows
@@ -179,11 +180,11 @@ func (f *usersFacet) invite(ctx context.Context, call *session.ServerCall, c cal
 		}
 	}
 	res, err := idp.Invite(ctx, inv)
-	f.audit(ctx, c, "rookery.users.invite", "user:"+res.Account.Subject, api.Values{"email": inv.Email, "mail": inv.Mail}, err)
+	f.audit(ctx, c, "rookery.users.invite", f.principalOf(res.Account.Subject), api.Values{"email": inv.Email, "mail": inv.Mail}, err)
 	if err != nil {
 		return nil, err
 	}
-	u, err := f.d.Platform.Users().Record(ctx, "user:"+res.Account.Subject, profileOf(res.Account))
+	u, err := f.d.Platform.Users().Record(ctx, f.principalOf(res.Account.Subject), profileOf(res.Account))
 	if err != nil {
 		return nil, err
 	}
@@ -199,13 +200,25 @@ func (f *usersFacet) invite(ctx context.Context, call *session.ServerCall, c cal
 	return f.mustStruct("Invited", map[string]any{"account": acc, "link": opt(res.Link)}), nil
 }
 
+// principalOf is the principal of the identity provider's account with a
+// subject: user:<subject>@<issuer ID>.
+func (f *usersFacet) principalOf(subject string) string {
+	return names.PersonPrincipal(f.d.IssuerID, subject)
+}
+
+// subjectOf is the subject of an account's principal.
+func subjectOf(principal string) string {
+	sub, _ := api.PersonSubject(principal)
+	return sub
+}
+
 // notSelf refuses an administrator's change to their own account, which
 // would lock them out.
-func notSelf(c caller, subject, what string) error {
+func (f *usersFacet) notSelf(c caller, subject, what string) error {
 	if subject == "" {
 		return invalid("name the account by its subject")
 	}
-	if c.Principal == "user:"+subject {
+	if c.Principal == f.principalOf(subject) {
 		return session.Errorf(status.FailedPrecondition, "you cannot %s your own account; ask another administrator", what)
 	}
 	return nil
@@ -214,7 +227,7 @@ func notSelf(c caller, subject, what string) error {
 // stop disables a person's record in Rookery, which refuses the last
 // administrator before anything changes at the provider.
 func (f *usersFacet) stop(ctx context.Context, subject string, disabled bool) error {
-	u, err := f.d.Platform.Users().GetByPrincipal(ctx, "user:"+subject)
+	u, err := f.d.Platform.Users().GetByPrincipal(ctx, f.principalOf(subject))
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
@@ -239,7 +252,7 @@ func (f *usersFacet) setActive(ctx context.Context, call *session.ServerCall, c 
 	}
 	subject, active := sval.String(in, "subject"), in["active"] == true
 	if !active {
-		if err := notSelf(c, subject, "deactivate"); err != nil {
+		if err := f.notSelf(c, subject, "deactivate"); err != nil {
 			return nil, err
 		}
 	}
@@ -247,7 +260,7 @@ func (f *usersFacet) setActive(ctx context.Context, call *session.ServerCall, c 
 		return nil, err
 	}
 	a, err := idp.SetActive(ctx, subject, active)
-	f.audit(ctx, c, "rookery.users.setActive", "user:"+subject, api.Values{"active": active}, err)
+	f.audit(ctx, c, "rookery.users.setActive", f.principalOf(subject), api.Values{"active": active}, err)
 	if err != nil {
 		return nil, err
 	}
@@ -264,14 +277,14 @@ func (f *usersFacet) remove(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	subject, _ := in.(string)
-	if err := notSelf(c, subject, "remove"); err != nil {
+	if err := f.notSelf(c, subject, "remove"); err != nil {
 		return nil, err
 	}
 	if err := f.stop(ctx, subject, true); err != nil {
 		return nil, err
 	}
 	err = idp.Remove(ctx, subject)
-	f.audit(ctx, c, "rookery.users.remove", "user:"+subject, nil, err)
+	f.audit(ctx, c, "rookery.users.remove", f.principalOf(subject), nil, err)
 	return nil, err
 }
 
@@ -289,7 +302,7 @@ func (f *usersFacet) resetPassword(ctx context.Context, call *session.ServerCall
 		return nil, invalid("name the account by its subject")
 	}
 	link, err := idp.ResetPassword(ctx, subject, mail)
-	f.audit(ctx, c, "rookery.users.resetPassword", "user:"+subject, api.Values{"mail": mail}, err)
+	f.audit(ctx, c, "rookery.users.resetPassword", f.principalOf(subject), api.Values{"mail": mail}, err)
 	if err != nil {
 		return nil, err
 	}

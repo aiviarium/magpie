@@ -48,7 +48,7 @@ func newEnvWith(t *testing.T, idp api.IdentityProvider) *env {
 			return api.Actor{Principal: pr}
 		}
 		return api.Actor{Principal: "local", Local: true}
-	}, Identity: idp})
+	}, Identity: idp, IssuerID: testIssuer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,18 @@ func wantCode(t *testing.T, what string, err error, c status.Code) {
 
 func text(t *sval.Types, s string) value.Union { return t.MustUnion("Value", "text", s) }
 
+// The identity provider of the test's people: their principals are
+// user:<subject>@<testIssuer>.
+const testIssuer = "login.example.test"
+
 const (
-	ada = "user:ada" // seen first, so an administrator
-	mo  = "user:mo"
+	ada = "user:ada@" + testIssuer // seen first, so an administrator
+	mo  = "user:mo@" + testIssuer
 	hst = "node:host.0a"
 )
+
+// moNS is the prefix of the names that are mo's own.
+var moNS = api.UserNamespace(mo)
 
 // seen makes ada the administrator and mo a person.
 func (e *env) seen() {
@@ -181,7 +188,7 @@ func TestJobs(t *testing.T) {
 	e.seen()
 	jt := e.ty("rookery.jobs")
 	done := make(chan struct{})
-	e.p.Jobs().Handle("user.mo.echo", api.JobHandlerFunc(func(ctx context.Context, r api.JobRun) (api.Value, error) {
+	e.p.Jobs().Handle(moNS+".echo", api.JobHandlerFunc(func(ctx context.Context, r api.JobRun) (api.Value, error) {
 		_ = r.Log(ctx, api.LogLine{Level: api.LogInfo, Text: "echoing"})
 		select {
 		case <-done:
@@ -199,7 +206,7 @@ func TestJobs(t *testing.T) {
 	}
 	_, err := enq(mo, "hosts.status")
 	wantCode(t, "a kind outside one's namespace", err, status.PermissionDenied)
-	ref, err := enq(mo, "user.mo.echo")
+	ref, err := enq(mo, moNS+".echo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,17 +400,17 @@ func TestNotifyStorageAudit(t *testing.T) {
 	}
 	_, err = e.call(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key("host.0a", "global"), "value": text(st, "v")}))
 	wantCode(t, "another's namespace", err, status.PermissionDenied)
-	rev := e.must(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key("user.mo", "user"), "value": text(st, "v"), "ifRevision": uint64(0)}))
+	rev := e.must(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "v"), "ifRevision": uint64(0)}))
 	if rev != uint64(1) {
 		t.Fatalf("revision %v", rev)
 	}
-	_, err = e.call(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key("user.mo", "user"), "value": text(st, "w"), "ifRevision": uint64(0)}))
+	_, err = e.call(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "w"), "ifRevision": uint64(0)}))
 	wantCode(t, "a stale revision", err, status.Aborted)
-	got := e.fields("rookery.storage", "Entry", e.must(mo, "rookery.storage", "Storage.get", key("user.mo", "user")))
+	got := e.fields("rookery.storage", "Entry", e.must(mo, "rookery.storage", "Storage.get", key(moNS, "user")))
 	if _, v := st.Variant("Value", got["value"]); v != "v" {
 		t.Fatalf("stored %v", got)
 	}
-	if e.must(ada, "rookery.storage", "Storage.get", key("user.mo", "user")) != nil {
+	if e.must(ada, "rookery.storage", "Storage.get", key(moNS, "user")) != nil {
 		t.Fatal("a person's value is another's")
 	}
 

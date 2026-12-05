@@ -1054,6 +1054,7 @@ func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 	if !ok || kind != "user" || sub == "" {
 		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
 	}
+	sub, _ = api.PersonSubject(principal) // a person is named for their subject, not the issuer
 	var id [16]byte
 	var fresh bool
 	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, `UPDATE rookery.users SET last_seen_at = now()
@@ -1089,6 +1090,7 @@ func (x users) Record(ctx context.Context, principal string, p api.Profile) (api
 	if !ok || kind != "user" || sub == "" {
 		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
 	}
+	sub, _ = api.PersonSubject(principal) // a person is named for their subject, not the issuer
 	name := p.Name
 	if name == "" {
 		name = sub

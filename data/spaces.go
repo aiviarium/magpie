@@ -190,7 +190,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 		}
 		return ss[0], nil
 	}
-	name, local := "Personal", strings.TrimPrefix(principal, "user:")
+	name, local := "Personal", personName(principal)
 	if u, err := d.o.Platform.Users().GetByPrincipal(ctx, principal); err == nil {
 		if u.Name != "" {
 			name = u.Name
@@ -570,4 +570,11 @@ func (d *Data) SpaceKinds(ctx context.Context) ([]SpaceKind, error) {
 		var k SpaceKind
 		return k, r.Scan(&k.Kind, &k.Plugin, &k.Label, &k.Description)
 	})
+}
+
+// personName is a person's name in their personal space until the record
+// says another: the subject of their principal.
+func personName(principal string) string {
+	sub, _ := api.PersonSubject(principal)
+	return sub
 }

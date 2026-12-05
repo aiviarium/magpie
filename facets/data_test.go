@@ -34,7 +34,7 @@ const boardManifest = `{
 
 const (
 	board   = "plugin:board"
-	boardMo = "plugin:board@user:mo"
+	boardMo = "plugin:board@user:mo@login.example.test"
 )
 
 // newDataEnv serves rookery.data and rookery.spaces over a store, with
@@ -209,7 +209,7 @@ func TestDataFacet(t *testing.T) {
 		"where": dt.MustUnion("Where", "field", dt.MustStruct("FieldCondition", map[string]any{"field": "nosuch",
 			"condition": dt.MustStruct("Condition", map[string]any{"eq": text(dt, "x")})}))}))
 	wantCode(t, "an unknown field", err, status.InvalidArgument)
-	_, err = e.call("plugin:other@user:mo", "rookery.data", "Rows.find", full("Query", map[string]any{"collection": coll}))
+	_, err = e.call("plugin:other@user:mo@login.example.test", "rookery.data", "Rows.find", full("Query", map[string]any{"collection": coll}))
 	wantCode(t, "another plugin", err, status.PermissionDenied)
 
 	op := dt.MustStruct("FieldOp", map[string]any{"field": "points", "op": dt.Enum("FieldOpKind.increment"), "value": dt.MustUnion("Value", "int", int64(3))})

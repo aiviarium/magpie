@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/hub"
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -177,8 +176,7 @@ func (r *Runtime) Facets() []*node.Facet { return r.Plugins.Facets() }
 func (r *Runtime) Changed() <-chan struct{} { return r.Plugins.Changed() }
 
 // Extensions implements hubctl.Dynamic: ref.web with the plugins'
-// certificates, and ref.interfaces with the interface documents the
-// enabled plugins bring, which the controller adds to Rookery's own.
+// certificates.
 func (r *Runtime) Extensions(ctx context.Context) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	b, err := r.Plugins.WebExtension(ctx)
@@ -188,16 +186,11 @@ func (r *Runtime) Extensions(ctx context.Context) (map[string][]byte, error) {
 	if b != nil {
 		out[hub.WebExtension] = b
 	}
-	docs, err := r.Plugins.Interfaces(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(docs) > 0 {
-		l := cbor.AppendArrayHead(nil, len(docs))
-		for _, d := range docs {
-			l = cbor.AppendBytes(l, d)
-		}
-		out[hub.InterfacesExtension] = l
-	}
 	return out, nil
+}
+
+// Interfaces implements hubctl.Dynamic: the interface documents the
+// enabled plugins bring, which the controller adds to Rookery's own.
+func (r *Runtime) Interfaces(ctx context.Context) ([][]byte, error) {
+	return r.Plugins.Interfaces(ctx)
 }

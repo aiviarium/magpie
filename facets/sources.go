@@ -71,7 +71,7 @@ func (c caller) sourceNamespace() string {
 	case c.Plugin != "":
 		return c.Plugin
 	case strings.HasPrefix(c.Principal, "user:"):
-		return "user." + strings.TrimPrefix(c.Principal, "user:")
+		return api.UserNamespace(c.Principal)
 	}
 	return strings.ReplaceAll(c.by(), ":", ".")
 }

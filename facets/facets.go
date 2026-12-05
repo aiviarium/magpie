@@ -80,6 +80,9 @@ type Deps struct {
 	// rookery.users) and gives people's records their names; nil when the
 	// provider is one Rookery does not set up.
 	Identity api.IdentityProvider
+	// IssuerID is the identity provider's ID at the hub, which qualifies
+	// its people's principals: user:<subject>@<IssuerID>.
+	IssuerID string
 
 	profiles *profiles
 	people   *people
@@ -313,7 +316,7 @@ func (c caller) namespace() string {
 	if id, ok := strings.CutPrefix(c.Principal, "node:"); ok {
 		return id
 	}
-	return "user." + strings.TrimPrefix(c.Principal, "user:")
+	return api.UserNamespace(c.Principal)
 }
 
 // own checks that a name is the caller's.

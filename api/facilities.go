@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -767,19 +766,15 @@ type Group struct {
 // installation.
 const AdminsGroup = "admins"
 
-// AdminGroup is the identity provider's group of administrators, which
-// the hub forwards with a call (Actor.Groups).
-const AdminGroup = "group:admin"
-
 // IsAdmin is the one rule for who administers Rookery: a person in the
-// identity provider's admin group, or in the built-in admins group, which
+// identity provider's admin group (AdminGroup), or in the built-in admins group, which
 // serves installations without one and the first person seen. A plugin's
 // call never is, even for an administrator.
 func IsAdmin(ctx context.Context, users Users, a Actor) (bool, error) {
 	if a.Plugin != "" {
 		return false, nil
 	}
-	if slices.Contains(a.Groups, AdminGroup) {
+	if InAdminGroup(a.Principal, a.Groups) {
 		return true, nil
 	}
 	return users.IsAdmin(ctx, a.Principal)

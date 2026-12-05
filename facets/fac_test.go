@@ -78,8 +78,8 @@ func notesDeclared(t *testing.T) ([]settings.Declaration, []connections.Type) {
 
 const (
 	notes   = "plugin:notes"
-	notesMo = "plugin:notes@user:mo"
-	other   = "plugin:other@user:mo"
+	notesMo = "plugin:notes@user:mo@login.example.test"
+	other   = "plugin:other@user:mo@login.example.test"
 )
 
 type facDeps struct {
@@ -369,7 +369,7 @@ func TestClientValuesFacet(t *testing.T) {
 	}
 	wantCode(t, "mo resetting the shared one", reset(mo, "space", sp), status.PermissionDenied)
 	wantCode(t, "a global value", set(ada, "global", nil, "all"), status.InvalidArgument)
-	wantCode(t, "a plugin's host half", set("plugin:notes@user:mo", "user", nil, "x"), status.PermissionDenied)
+	wantCode(t, "a plugin's host half", set("plugin:notes@user:mo@login.example.test", "user", nil, "x"), status.PermissionDenied)
 }
 
 // A plugin calls only the facets its manifest's permissions grant.
@@ -387,13 +387,13 @@ func TestPluginPermissions(t *testing.T) {
 		t.Fatalf("a plugin with the permission: %v", err)
 	}
 	// Its types of connection need none.
-	if _, err := e.call("plugin:bare@user:mo", "rookery.connections", "Connections.types", nil); err != nil {
+	if _, err := e.call("plugin:bare@user:mo@login.example.test", "rookery.connections", "Connections.types", nil); err != nil {
 		t.Fatalf("connections: %v", err)
 	}
 	// The people of the installation need people:view; the caller does not.
-	_, err = e.call("plugin:bare@user:mo", "rookery.users", "Users.list", e.ty("rookery.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
+	_, err = e.call("plugin:bare@user:mo@login.example.test", "rookery.users", "Users.list", e.ty("rookery.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
 	wantCode(t, "a plugin without people:view", err, status.PermissionDenied)
-	if _, err := e.call("plugin:bare@user:mo", "rookery.users", "Users.me", nil); code(err) == status.PermissionDenied {
+	if _, err := e.call("plugin:bare@user:mo@login.example.test", "rookery.users", "Users.me", nil); code(err) == status.PermissionDenied {
 		t.Fatalf("Users.me: %v", err)
 	}
 }

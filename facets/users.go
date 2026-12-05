@@ -263,7 +263,7 @@ func matchesPublic(u api.User, text string) bool {
 	}
 	name := u.Name
 	if name == "" {
-		name = strings.TrimPrefix(u.Principal, "user:")
+		name = subjectOf(u.Principal)
 	}
 	hay := strings.ToLower(u.Handle + " " + name)
 	for _, w := range words {

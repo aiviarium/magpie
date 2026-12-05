@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -217,7 +216,7 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 }
 
 // check is who may call: a person, a node, or the local socket; for a
-// method at manage, a member of group:admin, which the hub forwards.
+// method at manage, a member of the admin group of their issuer, which the hub forwards.
 func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, error) {
 	if r.m.o.Caller == nil {
 		return api.Actor{}, session.Errorf(status.PermissionDenied, "no caller")
@@ -232,7 +231,7 @@ func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, er
 	if !strings.HasPrefix(a.Principal, "user:") && !strings.HasPrefix(a.Principal, "node:") {
 		return api.Actor{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
-	if r.manage && !slices.Contains(a.Groups, api.AdminGroup) {
+	if r.manage && !api.InAdminGroup(a.Principal, a.Groups) {
 		return api.Actor{}, session.Errorf(status.PermissionDenied, "only an administrator may call this method of %s", r.plugin)
 	}
 	return a, nil

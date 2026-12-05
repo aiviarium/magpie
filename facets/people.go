@@ -54,7 +54,7 @@ func (b base) indexPerson(ctx context.Context, u api.User) {
 	}
 	title := u.Name
 	if title == "" {
-		title = strings.TrimPrefix(u.Principal, "user:")
+		title = subjectOf(u.Principal)
 	}
 	_, err := b.d.Entities.Register(ctx, "", entities.Record{URI: UserURI(u.ID), Title: title, Subtitle: sub, Icon: "user",
 		Parent: PeopleURI, SearchText: strings.Join([]string{u.Handle, u.Login, u.Principal}, " ")})

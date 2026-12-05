@@ -1547,6 +1547,7 @@ func (x fakeUsers) Seen(_ context.Context, principal string) (api.User, error) {
 	if !ok || kind != "user" || sub == "" {
 		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
 	}
+	sub, _ = api.PersonSubject(principal) // a person is named for their subject, not the issuer
 	x.b.mu.Lock()
 	defer x.b.mu.Unlock()
 	now := time.Now()
@@ -1568,6 +1569,7 @@ func (x fakeUsers) Record(_ context.Context, principal string, p api.Profile) (a
 	if !ok || kind != "user" || sub == "" {
 		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
 	}
+	sub, _ = api.PersonSubject(principal) // a person is named for their subject, not the issuer
 	x.b.mu.Lock()
 	defer x.b.mu.Unlock()
 	u := x.byPrincipal(principal)

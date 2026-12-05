@@ -77,7 +77,7 @@ func newEntEnv(t *testing.T) (*env, *store.Store) {
 }
 
 const (
-	notesFor  = "plugin:notes@user:mo"
+	notesFor  = "plugin:notes@user:mo@login.example.test"
 	notesSelf = "plugin:notes"
 	tasksSelf = "plugin:tasks"
 )
@@ -220,7 +220,7 @@ func TestSchedulesFacet(t *testing.T) {
 		t.Fatal(err)
 	}
 	moSpec := func(subj string) value.Struct {
-		m := map[string]any{"kind": "user.mo.tick", "params": map[string]any{}}
+		m := map[string]any{"kind": moNS + ".tick", "params": map[string]any{}}
 		if subj != "" {
 			m["subject"] = subj
 		}
