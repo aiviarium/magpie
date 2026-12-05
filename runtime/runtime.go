@@ -1,7 +1,7 @@
 // Package runtime assembles the extension host and the plugins for
 // `rookery serve`: the platform's facets that plugins call plug in through
-// Options, and rookery/cmd wires the rest (plan section 17: cmd is where the domain
-// meets the platform's implementation).
+// Options, and rookery/cmd wires the rest: cmd is where the domain meets the
+// platform's implementation.
 //
 // A Runtime runs beside rookery serve: its host's plugins publish their
 // facets on node rookery, and their jobs run where the platform's jobs run.

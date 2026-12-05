@@ -3,7 +3,7 @@
 // are compacted into, its saved versions), the permissions, and the link
 // to the live replica.
 //
-// The live replica is Yjs in the extension host (plan section 5),
+// The live replica is Yjs in the extension host (spec: rookery.platform.documents),
 // as the built-in host half in host/src/documents. It loads a document
 // from rookery.doctable, which Go serves it on the extension host's pipe
 // session (TableFacet), and writes every update back through it. Go asks

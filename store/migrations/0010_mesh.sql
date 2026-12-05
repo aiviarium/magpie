@@ -1,4 +1,4 @@
--- The Nebula mesh (plan section 6): overlay addresses Rookery allocated,
+-- The Nebula mesh: overlay addresses Rookery allocated,
 -- the certificates it signed and revoked, and one-time invites. The CAs
 -- are settings (their certificates) and sealed secrets (the online key).
 -- Numbered 0010 so the platform's own first migrations keep the numbers
