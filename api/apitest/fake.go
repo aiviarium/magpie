@@ -12,7 +12,6 @@ import (
 	"unicode"
 
 	"github.com/aiviarium/rookery/platform/api"
-	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/events"
 	"github.com/aiviarium/rookery/platform/internal/dyn"
 	"github.com/aiviarium/rookery/platform/internal/ids"
@@ -1236,7 +1235,7 @@ func checkPrincipal(p string) error {
 	kind, id, ok := strings.Cut(p, ":")
 	if ok && kind == "plugin" {
 		// A plugin acting on its own holds what it is granted, like a person.
-		return plugindef.ValidID(id)
+		return names.PluginID(id)
 	}
 	if !ok || id == "" || kind != "user" && kind != "group" && kind != "node" {
 		return fmt.Errorf("%q is not a principal such as user:<sub>, group:<name>, node:<id>, plugin:<id>, peer:<hub>/user:<sub> or *: %w", p, api.ErrInvalid)

@@ -22,7 +22,6 @@ import (
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/apitest"
-	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/blobs"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
@@ -43,14 +42,16 @@ func testCaller(_ context.Context, call *session.ServerCall) api.Actor {
 		id, person, _ := strings.Cut(rest, "@")
 		a := api.Actor{Plugin: id, Principal: person}
 		if id != "bare" {
-			for p := range plugindef.Permissions {
-				a.Permissions = append(a.Permissions, p)
-			}
+			a.Permissions = append(a.Permissions, pluginPermissions...)
 		}
 		return a
 	}
 	return api.Actor{Principal: pr}
 }
+
+// pluginPermissions are the permissions of plugin.json the platform's
+// facets check.
+var pluginPermissions = []string{"data", "storage", "jobs", "secrets:read", "people:view", "hosts:view"}
 
 // notesDeclared are the settings the plugin notes declares.
 func notesDeclared() []settings.Declaration {
