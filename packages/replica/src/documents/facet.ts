@@ -125,12 +125,14 @@ export function documentsHandlers(
       (b) => ctx.send(b),
     )
     let r: Replica | undefined
-    // Ends on GoAway, on Cancel, or when the replica drops the subscriber.
+    // Ends on GoAway, on Cancel, or when the replica drops the subscriber. The host's stopping signal outlives every
+    // stream, so a listener left on it by each one that ended would pile up for as long as the host runs.
+    const unlisten = new AbortController()
     const stop = new Promise<typeof STOP>((resolve) => {
       const done = () => resolve(STOP)
       if (link.stopping.aborted || ctx.signal.aborted) done()
-      link.stopping.addEventListener("abort", done, { once: true })
-      ctx.signal.addEventListener("abort", done, { once: true })
+      link.stopping.addEventListener("abort", done, { signal: unlisten.signal })
+      ctx.signal.addEventListener("abort", done, { signal: unlisten.signal })
       sub.stopped.then(done)
     })
     const it = input[Symbol.asyncIterator]()
@@ -150,6 +152,7 @@ export function documentsHandlers(
         }
       }
     } finally {
+      unlisten.abort()
       r?.leave(sub)
       void it.return?.()
       await sub.drain()
