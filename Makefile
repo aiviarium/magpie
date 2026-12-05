@@ -19,7 +19,7 @@ PG_URL   ?= postgres://magpie:magpie-test@127.0.0.1:$(PG_PORT)/postgres?sslmode=
 UNIT = ./api ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
 	./cli ./config ./slicectl ./release ./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
 
-.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dist sh-check
+.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dev-hub dist sh-check
 
 help:
 	@echo "go-check       build, vet, lint, gofmt, the generated files and the unit tests (CI's check and test jobs)"
@@ -27,6 +27,7 @@ help:
 	@echo "test-pg        every test, on Postgres (make pg-up first)"
 	@echo "gen            write the files generated from interfaces/: vectors, docs and packages/api"
 	@echo "pg-up, pg-down a local Postgres for the tests ($(PG_NAME) on 127.0.0.1:$(PG_PORT))"
+	@echo "dev-hub        the dev host on a fresh database of MAGPIE_TEST_POSTGRES (FRONTEND=DIR serves a client's build); prints one line of JSON"
 	@echo "dist           the release's files in $(DIST): magpie for each system, install.sh, release.json, SHA256SUMS"
 	@echo "sh-check       sh -n and shellcheck (when installed) on install.sh"
 
@@ -68,6 +69,9 @@ pg-up:
 
 pg-down:
 	docker rm -f $(PG_NAME) >/dev/null 2>&1 || true
+
+dev-hub:
+	$(GO) run ./cmd/devhub $(if $(FRONTEND),-frontend $(FRONTEND))
 
 # The release: magpie for every system, from one Linux machine (no C), and
 # the files install.sh and the upgrader read beside them.

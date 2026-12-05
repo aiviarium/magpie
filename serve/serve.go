@@ -62,6 +62,7 @@ type Server struct {
 	o     Options
 	log   *slog.Logger
 	store *store.Store
+	parts *parts.Parts
 	ctl   *slicectl.Controller
 }
 
@@ -102,7 +103,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{o: o, log: log, store: st}
+	s := &Server{o: o, log: log, store: st, parts: p}
 	hubFacets, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Log: log}))
 	if err != nil {
 		return err
@@ -252,6 +253,9 @@ func (s *Server) localFacet() (*node.Facet, error) {
 		}),
 	})
 }
+
+// Parts are the parts the server runs on.
+func (s *Server) Parts() *parts.Parts { return s.parts }
 
 // Status is the hub link's status.
 func (s *Server) Status() slicectl.Status { return s.ctl.Status() }
