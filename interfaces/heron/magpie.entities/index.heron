@@ -1,0 +1,211 @@
+// magpie.entities 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Entities.
+entities: service {
+  /// Registers or updates an entity of a scheme the caller declares.
+  register(request: RegisterEntity): call(EntityInfo)
+  /// Removes an entity of the caller's scheme.
+  remove(request: Uri): call
+  /// Makes a URI of the caller's scheme resolve to another entity.
+  alias(request: AliasRequest): call
+  /// The entities of some URIs that the caller may view, aliases followed.
+  resolve(request: List(Uri)): call(List(EntityInfo))
+  /// Entities the caller may view that match words, best first, with counts by scheme.
+  search(request: EntitySearch): call(SearchResult)
+  /// The text of entities the caller may read, to read, search or give a model.
+  text(request: TextRequest): call(TextResult)
+  /// What an entity refers to, or what refers to it, across apps, as far as the caller may view.
+  references(request: ReferenceQuery): call(List(Reference))
+}
+
+/// An entity.
+EntityInfo: type {
+  /// Its URI.
+  uri: Uri
+  /// Its scheme.
+  scheme: String
+  /// Its title.
+  title: String
+  /// Its subtitle.
+  subtitle?: String
+  /// Its icon's name.
+  icon?: String
+  /// Its space.
+  space?: SpaceId
+  /// What it is in.
+  parent?: Uri
+  /// Whether only its owner sees it.
+  private: Bool
+  /// When it last changed.
+  updated_at: Timestamp
+}
+
+/// An entity to register or update, of a scheme the caller declares.
+RegisterEntity: type {
+  /// Its URI.
+  uri: Uri
+  /// Its title.
+  title: String
+  /// Its subtitle.
+  subtitle?: String
+  /// Its icon's name.
+  icon?: String
+  /// Its space.
+  space?: SpaceId
+  /// What it is in.
+  parent?: Uri
+  /// Only its owner sees it.
+  private: Bool
+  /// What it refers to.
+  refs: List(Uri)
+  /// Text to find it by, beyond its title.
+  search_text?: String
+}
+
+/// A URI that resolves to another entity.
+AliasRequest: type {
+  /// The alias, of the caller's scheme.
+  uri: Uri
+  /// The entity.
+  target: Uri
+}
+
+/// Entities to search.
+EntitySearch: type {
+  /// Words to match.
+  text: String
+  /// Only these schemes. Empty: all.
+  schemes: List(String)
+  /// Only these spaces. Empty: all the caller may view.
+  spaces: List(SpaceId)
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A search result.
+Hit: type {
+  /// The entity.
+  entity: EntityInfo
+  /// How well it matches; higher is better.
+  score: Float
+  /// The text that matched.
+  snippet?: String
+}
+
+/// Entities that match, best first.
+SearchResult: type {
+  /// The entities the caller may view.
+  hits: List(Hit)
+  /// How many match, by scheme.
+  counts: Map(String, u64)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// Entities whose text to read.
+TextRequest: type {
+  /// The entities, at most 100.
+  uris: List(Uri)
+  /// At most this many characters each.
+  max_chars?: u64
+}
+
+/// An entity's text.
+EntityText: type {
+  /// The entity.
+  uri: Uri
+  /// Its text.
+  text: String
+  /// Whether it was cut.
+  truncated: Bool
+}
+
+/// Entities' text.
+TextResult: type {
+  /// Those the caller may read.
+  texts: List(EntityText)
+  /// Those that are not there or the caller may not read.
+  missing: List(Uri)
+}
+
+/// Which way references go.
+Direction: enum {
+  /// What the entity refers to.
+  from: Self
+  /// What refers to the entity.
+  to: Self
+}
+
+/// References of an entity.
+ReferenceQuery: type {
+  /// The entity.
+  uri: Uri
+  /// Which way.
+  direction: Direction
+}
+
+/// A reference between entities.
+Reference: type {
+  /// The entity that refers.
+  from: Uri
+  /// The entity referred to.
+  to: Uri
+  /// The other end, when the caller may view it.
+  entity?: EntityInfo
+  /// Whether the other end is gone.
+  dangling: Bool
+}
+
+magpie_entities_v1: sparrow.interface("magpie.entities", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(entities, id = 0, name = "Entities") {
+    register = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    remove = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    alias = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    resolve = method<idempotent, unwrap>(3) {
+      annotation("sparrow.level", "use")
+    }
+    search = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    text = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    references = method<idempotent, unwrap>(6) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Uri = alias(65)
+  Cursor = alias(66)
+  SpaceId = alias(71)
+  EntityInfo = struct(128)
+  RegisterEntity = struct(129)
+  AliasRequest = struct(130)
+  EntitySearch = struct(131)
+  Hit = struct(132)
+  SearchResult = struct(133)
+  TextRequest = struct(134)
+  EntityText = struct(135)
+  TextResult = struct(136)
+  Direction = enum(137, sigils = [128, 129])
+  ReferenceQuery = struct(138)
+  Reference = struct(139)
+}

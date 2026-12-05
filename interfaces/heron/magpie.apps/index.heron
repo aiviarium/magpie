@@ -1,0 +1,95 @@
+// magpie.apps 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Apps.
+apps: service {
+  /// Applies a declaration: new collections, fields, indexes and settings are added, and a change that would lose data fails with failed_precondition naming it. Running it again changes nothing.
+  declare(request: AppDeclaration): call(App)
+  /// Every app that declared itself.
+  list(): call(List(App))
+  /// One app, by namespace.
+  get(request: String): call(App)
+  /// Removes an app: its collections stop being served and its settings declared.
+  remove(request: RemoveApp): call
+}
+
+/// A kind of space an app brings.
+AppSpaceKind: type {
+  /// Its id, unique within the app.
+  id: String
+  /// Its name for people.
+  title: String
+  /// What it is for.
+  description?: String
+}
+
+/// An app as it declared itself.
+App: type {
+  /// Its namespace, the app's id.
+  namespace: String
+  /// The version it declared.
+  version: String
+  /// Who declared it last.
+  declared_by: Principal
+  /// When.
+  declared_at: Timestamp
+  /// Its collections, by name.
+  collections: List(String)
+  /// The kinds of space it brings, by id.
+  space_kinds: List(String)
+  /// Its settings, by key.
+  settings: List(String)
+}
+
+/// What an app declares.
+AppDeclaration: type {
+  /// The app. Absent: the caller's own, node:\<id> declaring \<id>.
+  namespace?: String
+  /// Its version, such as 1.4.0: 1 to 100 characters.
+  version: String
+  /// Its collections, as a JSON list of collection definitions (magpie.data's reference).
+  collections?: Bytes
+  /// The kinds of space it brings. Absent: none.
+  space_kinds?: List(AppSpaceKind)
+  /// Its settings, as a JSON list of declarations: key \<app>.\<name>, title, type, and optionally description, default, enum, scopes, category, unit, minimum and maximum.
+  settings?: Bytes
+  /// Also remove the collections and settings it no longer lists. A collection that still holds rows fails the declaration with failed_precondition.
+  prune?: Bool
+}
+
+/// An app to remove.
+RemoveApp: type {
+  /// The app.
+  namespace: String
+  /// Also drop its rows and setting values. Absent: they stay, and declaring it again brings them back.
+  purge?: Bool
+}
+
+magpie_apps_v1: sparrow.interface("magpie.apps", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(apps, id = 0, name = "Apps") {
+    declare = method<idempotent, unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent>(1) {
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    remove = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "manage")
+    }
+  }
+
+  Principal = alias(64)
+  AppSpaceKind = struct(128)
+  App = struct(129)
+  AppDeclaration = struct(130)
+  RemoveApp = struct(131)
+}

@@ -1,0 +1,406 @@
+// magpie.messages 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Channels, and direct and group conversations.
+conversations: service {
+  /// Makes a channel in a space. Needs use on it.
+  create_channel(request: CreateChannel): call(Conversation)
+  /// The direct conversation, or the unnamed group, of the caller and these people, made if it is new.
+  open(request: OpenConversation): call(Conversation)
+  /// One conversation.
+  conversation(request: ConversationId): call(Conversation)
+  /// The conversations the caller may read, the latest message first.
+  conversations(request: ConversationQuery): call(List(Conversation))
+  /// Renames a conversation, sets its topic or archives it: manage on a channel's space, or a member of a direct or group conversation. A direct conversation has no name.
+  update_conversation(request: UpdateConversation): call(Conversation)
+  /// Adds people to a group. Needs to be in it.
+  add_members(request: Members): call(Conversation)
+  /// Takes people out of a group: oneself, or anyone for who made it.
+  remove_members(request: Members): call(Conversation)
+  /// Records how far the caller has read.
+  mark_read(request: MarkRead): call(Conversation)
+  /// Deletes a channel or a group with its messages: manage on a channel's space, or who made a group.
+  delete_conversation(request: ConversationId): call
+}
+
+/// Messages in conversations.
+messages: service {
+  /// Posts a message, and tells the people it mentions, and in a direct or group conversation the others.
+  post(request: PostMessage): call(Message)
+  /// Changes a message's text. Only its author.
+  edit_message(request: EditMessage): call(Message)
+  /// Deletes a message: its author, or manage on the conversation (a channel's space, or who made a group).
+  delete_message(request: MessageId): call
+  /// Adds the caller's reaction.
+  react(request: React): call(Message)
+  /// Takes the caller's reaction away.
+  unreact(request: React): call(Message)
+  /// A conversation's messages, a page at a time.
+  messages(request: MessageQuery): call(MessagePage)
+  /// One message.
+  message(request: MessageId): call(Message)
+  /// Each change in up to 50 conversations, until the caller ends the call or loses access to one of them.
+  watch(request: List(WatchFrom)): call(Stream(ConversationEvent))
+  /// Every conversation the caller may read, then each summary change and removal, until the caller ends the call.
+  inbox(): call(Stream(InboxEvent))
+}
+
+/// A conversation's id, a UUIDv7.
+ConversationId = Uuid
+
+/// A message's id, a UUIDv7.
+MessageId = Uuid
+
+/// What a conversation is.
+ConversationKind: enum {
+  /// A space's, open to whoever its grants reach.
+  channel: Self
+  /// Between two people, or one person and themselves.
+  direct: Self
+  /// Between the people in it, who can add others.
+  group: Self
+}
+
+/// A conversation, as the caller sees it.
+Conversation: type {
+  /// Its id.
+  id: ConversationId
+  /// Its URI, as an entity: conversation://\<id>.
+  uri: Uri
+  /// What it is.
+  kind: ConversationKind
+  /// A channel's space.
+  space?: SpaceId
+  /// Its name: a channel's, or a group's if it has one.
+  name: String
+  /// What it is for.
+  topic: String
+  /// Who is in a direct or group conversation, in the order they joined. Empty for a channel.
+  members: List(Principal)
+  /// Whether it is archived: read only.
+  archived: Bool
+  /// When it was made.
+  created_at: Timestamp
+  /// Who made it.
+  created_by: Principal
+  /// When its last message was posted.
+  last_message_at?: Timestamp
+  /// The seq of its last message.
+  last_seq: u64
+  /// The seq of the last message the caller has read.
+  read_seq: u64
+  /// Messages outside threads after readSeq, by others.
+  unread: u64
+  /// Messages after readSeq, in threads too, that mention the caller.
+  mentions: u64
+  /// Its latest change, for Messages.watch.
+  version: u64
+  /// The caller's level on it; absent once they have left it.
+  level?: Level
+}
+
+/// A channel to make.
+CreateChannel: type {
+  /// Its space.
+  space: SpaceId
+  /// Its name, unique in the space.
+  name: String
+  /// What it is for.
+  topic?: String
+}
+
+/// A direct or group conversation to open: the one these people have, or a new one.
+OpenConversation: type {
+  /// The others: none for one with oneself, one for a direct conversation, two to 49 for a group.
+  members: List(Principal)
+  /// A name: with one, a new group is made, even for two people or for people who have one.
+  name?: String
+}
+
+/// Changes to a conversation.
+UpdateConversation: type {
+  /// The conversation.
+  id: ConversationId
+  /// A new name.
+  name?: String
+  /// A new topic.
+  topic?: String
+  /// Archive it, or bring it back.
+  archived?: Bool
+}
+
+/// People to add to a group, or to take out of it.
+Members: type {
+  /// The group.
+  conversation: ConversationId
+  /// The people.
+  members: List(Principal)
+}
+
+/// Which conversations.
+ConversationQuery: type {
+  /// Only these kinds. Empty: all.
+  kinds: List(ConversationKind)
+  /// Only channels of these spaces, with direct and group ones left out. Empty: all.
+  spaces: List(SpaceId)
+  /// Archived ones too.
+  archived: Bool
+}
+
+/// A file attached to a message.
+Attachment: type {
+  /// The blob, which whoever may read the message may read.
+  blob: BlobId
+  /// Its file name.
+  name: String
+  /// Its media type.
+  content_type: String
+  /// Its size in bytes.
+  size: u64
+}
+
+/// People who reacted to a message the same way.
+Reaction: type {
+  /// The reaction.
+  emoji: String
+  /// How many reacted.
+  count: u64
+  /// Whether the caller is one of them.
+  mine: Bool
+  /// The first of them, at most 20.
+  by: List(Principal)
+}
+
+/// A message.
+Message: type {
+  /// Its id.
+  id: MessageId
+  /// Its URI, as an entity: message://\<id>.
+  uri: Uri
+  /// Its conversation.
+  conversation: ConversationId
+  /// Its place in the conversation, from 1.
+  seq: u64
+  /// The message whose thread it answers.
+  thread?: MessageId
+  /// Who wrote it.
+  author: Principal
+  /// Its text, Markdown. Empty once deleted.
+  body: String
+  /// Its files.
+  attachments: List(Attachment)
+  /// Its reactions, the first first.
+  reactions: List(Reaction)
+  /// The entities it links to, such as user://, issue:// and document://, in order.
+  mentions: List(Uri)
+  /// How many answers its thread has.
+  replies: u64
+  /// When its thread was last answered.
+  last_reply_at?: Timestamp
+  /// When it was posted.
+  created_at: Timestamp
+  /// When it was last edited.
+  edited_at?: Timestamp
+  /// Whether it was deleted: its place stays, for its thread.
+  deleted: Bool
+  /// Its latest change.
+  version: u64
+}
+
+/// A message to post.
+PostMessage: type {
+  /// Where.
+  conversation: ConversationId
+  /// Its text, Markdown: a link to an entity, such as \[Ada](user://\<id>), mentions it.
+  body: String
+  /// A message to answer in its thread. An answer to an answer joins the same thread.
+  thread?: MessageId
+  /// Blobs the caller put, to attach.
+  attachments: List(BlobId)
+}
+
+/// A message's new text.
+EditMessage: type {
+  /// The message.
+  id: MessageId
+  /// Its new text.
+  body: String
+}
+
+/// A reaction to add or take away.
+React: type {
+  /// The message.
+  message: MessageId
+  /// The reaction: an emoji, or a short name such as :ship:.
+  emoji: String
+}
+
+/// Messages of a conversation, newest first back from a point.
+MessageQuery: type {
+  /// The conversation.
+  conversation: ConversationId
+  /// Only this thread's answers. Absent: the messages outside threads.
+  thread?: MessageId
+  /// Only those with a seq before this.
+  before?: u64
+  /// Only those with a seq after this; then oldest first.
+  after?: u64
+  /// At most this many (default 50, at most 200).
+  limit?: u64
+}
+
+/// A page of messages.
+MessagePage: type {
+  /// The messages, oldest first.
+  messages: List(Message)
+  /// Whether there are more beyond the page.
+  more: Bool
+  /// The conversation's latest change when the page was read, to watch from.
+  version: u64
+}
+
+/// How far the caller has read.
+MarkRead: type {
+  /// The conversation.
+  conversation: ConversationId
+  /// The seq of the last message read. Read state only moves forward.
+  seq: u64
+}
+
+/// A conversation to watch, and from which change.
+WatchFrom: type {
+  /// The conversation.
+  conversation: ConversationId
+  /// After this change, such as a page's version. Absent: from now.
+  version?: u64
+}
+
+/// A change in a watched conversation.
+ConversationEvent: union {
+  /// A message posted, edited, deleted or reacted to.
+  message: Message
+  /// The conversation changed, or how far the caller has read it.
+  conversation: Conversation
+  /// A message removed for good, by retention.
+  removed: MessageId
+  /// A conversation the watch no longer follows: it was deleted, or the caller may no longer read it. The watch goes on with the others, and ends when none is left.
+  dropped: ConversationId
+}
+
+/// A change in the caller's conversations.
+InboxEvent: union {
+  /// Every conversation the caller may read when the stream starts.
+  snapshot: List(Conversation)
+  /// A conversation that changed, is new, or whose read state moved.
+  changed: Conversation
+  /// A conversation that was deleted, or that the caller may no longer read.
+  removed: ConversationId
+}
+
+magpie_messages_v1: sparrow.interface("magpie.messages", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(conversations, id = 0, name = "Conversations") {
+    create_channel = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    open = method<unwrap>(1) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    conversation = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    conversations = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    update_conversation = method<unwrap>(4) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    add_members = method<unwrap>(5) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    remove_members = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    mark_read = method<idempotent, unwrap>(7) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    delete_conversation = method<idempotent, unwrap>(8) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(messages, id = 1, name = "Messages") {
+    post = method<unwrap>(20) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    edit_message = method<unwrap>(21) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    delete_message = method<idempotent, unwrap>(22) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    react = method<idempotent, unwrap>(23) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    unreact = method<idempotent, unwrap>(24) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    messages = method<idempotent, unwrap>(25) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    message = method<idempotent, unwrap>(26) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    watch = method<unwrap>(27) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    inbox = method(28) {
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  SpaceId = alias(71)
+  BlobId = alias(75)
+  Level = enum(76, sigils = [64, 65, 66])
+  ConversationId = alias(128)
+  MessageId = alias(129)
+  ConversationKind = enum(130, sigils = [128, 129, 130])
+  Conversation = struct(131)
+  CreateChannel = struct(132)
+  OpenConversation = struct(133)
+  UpdateConversation = struct(134)
+  Members = struct(135)
+  ConversationQuery = struct(136)
+  Attachment = struct(137)
+  Reaction = struct(138)
+  Message = struct(139)
+  PostMessage = struct(140)
+  EditMessage = struct(141)
+  React = struct(142)
+  MessageQuery = struct(143)
+  MessagePage = struct(144)
+  MarkRead = struct(145)
+  WatchFrom = struct(146)
+  ConversationEvent = union(147)
+  InboxEvent = union(148)
+}

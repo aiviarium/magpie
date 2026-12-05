@@ -1,0 +1,299 @@
+// magpie.jobs 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Jobs and how to follow them.
+jobs: service {
+  /// One job.
+  get(request: JobId): call(Job)
+  /// The jobs the caller may see, newest first.
+  list(request: JobQuery): call(JobPage)
+  /// A job's state, then its log and progress as they come, until it ends or the caller ends the call.
+  watch(request: WatchJob): call(Stream(JobEvent))
+  /// A part of a job's log after a seq.
+  log(request: LogRequest): call(LogPage)
+  /// Cancels a job: a queued one at once, a running one at its next check.
+  cancel(request: JobId): call(Job)
+  /// Runs a failed or cancelled job again with the same parameters, as a new job.
+  retry(request: JobId): call(JobRef)
+  /// Starts a job of a kind.
+  enqueue(request: Enqueue): call(JobRef)
+}
+
+/// Leases with fences, for one worker at a time.
+leases: service {
+  /// Takes a lease that is free or lapsed, with a new fence.
+  acquire(request: LeaseRequest): call(Lease)
+  /// Extends a lease the caller holds at its fence.
+  renew(request: LeaseRenew): call(Lease)
+  /// Gives up a lease the caller holds.
+  release(request: LeaseRelease): call
+  /// Who holds a lease, at which fence, until when.
+  inspect(request: String): call(LeaseState)
+}
+
+/// Where a job is. Readers treat values they don't know as running.
+JobState: enum {
+  /// Waiting for a worker or for its time.
+  queued: Self
+  /// A worker runs it.
+  running: Self
+  /// It ended well.
+  succeeded: Self
+  /// It ended badly, after its last attempt.
+  failed: Self
+  /// It was cancelled.
+  cancelled: Self
+}
+
+/// A job.
+Job: type {
+  /// Its id.
+  id: JobId
+  /// What it does, such as apply.
+  kind: String
+  /// What it works on.
+  subject?: Uri
+  /// Where it is.
+  state: JobState
+  /// Its parameters.
+  params: ValueMap
+  /// What it gave, once it succeeded.
+  result?: Value
+  /// Why it failed.
+  failure?: Failure
+  /// How far it is.
+  progress?: Progress
+  /// Its attempt, from 1.
+  attempt: u64
+  /// How many attempts it gets.
+  max_attempts: u64
+  /// Whether someone asked it to stop.
+  cancel_requested: Bool
+  /// The seq of its last log item.
+  log_size: u64
+  /// When it was made.
+  created_at: Timestamp
+  /// Who made it.
+  created_by: Principal
+  /// When it may start, for a delayed job.
+  run_at?: Timestamp
+  /// When its attempt started.
+  started_at?: Timestamp
+  /// When it ended.
+  finished_at?: Timestamp
+  /// The job that started it, such as an import for each of its batches.
+  parent?: JobId
+}
+
+/// Which jobs, newest first.
+JobQuery: type {
+  /// Only these kinds. Empty: all.
+  kinds: List(String)
+  /// Only jobs on this subject.
+  subject?: Uri
+  /// Only these states. Empty: all.
+  states: List(JobState)
+  /// Only jobs this principal made.
+  created_by?: Principal
+  /// Only the jobs this one started.
+  parent?: JobId
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of jobs.
+JobPage: type {
+  /// The jobs.
+  jobs: List(Job)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// Following a job.
+WatchJob: type {
+  /// The job.
+  id: JobId
+  /// Also send its log.
+  log: Bool
+  /// Send log items after this seq. Absent: the whole log.
+  after?: u64
+}
+
+/// One event of a job being watched.
+JobEvent: union {
+  /// The job as it is now. The first event, then one each time its state changes. The stream ends after a final state.
+  state: Job
+  /// A log item.
+  log: LogItem
+  /// How far it is.
+  progress: Progress
+}
+
+/// A part of a job's log.
+LogRequest: type {
+  /// The job.
+  id: JobId
+  /// Items after this seq.
+  after?: u64
+  /// At most this many, up to 1000.
+  limit?: u64
+}
+
+/// A part of a job's log.
+LogPage: type {
+  /// The items.
+  items: List(LogItem)
+  /// The job's state when they were read.
+  state: JobState
+}
+
+/// A job to start.
+Enqueue: type {
+  /// Its kind.
+  kind: String
+  /// Its parameters.
+  params: ValueMap
+  /// What it works on.
+  subject?: Uri
+  /// Enqueueing again with the same key gives the first job.
+  idempotency_key?: String
+  /// Not before this time.
+  run_at?: Timestamp
+  /// How many attempts it gets. 1 by default.
+  max_attempts?: u64
+}
+
+/// A lease to take.
+LeaseRequest: type {
+  /// Its name, in the caller's own namespace.
+  name: String
+  /// Who holds it, for the record.
+  holder: String
+  /// How long it lasts without a renewal.
+  ttl_ms: u64
+}
+
+/// A held lease.
+Lease: type {
+  /// Its name.
+  name: String
+  /// Who holds it.
+  holder: String
+  /// Its fence, which goes up each time it is taken.
+  fence: u64
+  /// When it lapses.
+  expires_at: Timestamp
+}
+
+/// Extending a lease one holds.
+LeaseRenew: type {
+  /// Its name.
+  name: String
+  /// The fence it was taken at.
+  fence: u64
+  /// How long it lasts from now.
+  ttl_ms: u64
+}
+
+/// Giving a lease up.
+LeaseRelease: type {
+  /// Its name.
+  name: String
+  /// The fence it was taken at.
+  fence: u64
+}
+
+/// Who holds a lease.
+LeaseState: type {
+  /// Its name.
+  name: String
+  /// The lease. Absent: free.
+  lease?: Lease
+}
+
+magpie_jobs_v1: sparrow.interface("magpie.jobs", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(jobs, id = 0, name = "Jobs") {
+    get = method<idempotent, unwrap>(0) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(1) {
+      annotation("sparrow.level", "use")
+    }
+    watch = method<unwrap>(2) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    log = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    cancel = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    retry = method<unwrap>(5) {
+      annotation("magpie.errors", ["not_found", "permission_denied", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    enqueue = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(leases, id = 2, name = "Leases") {
+    acquire = method<unwrap>(30) {
+      annotation("magpie.errors", ["aborted"])
+      annotation("sparrow.level", "use")
+    }
+    renew = method<unwrap>(31) {
+      annotation("magpie.errors", ["aborted"])
+      annotation("sparrow.level", "use")
+    }
+    release = method<idempotent, unwrap>(32) {
+      annotation("sparrow.level", "use")
+    }
+    inspect = method<idempotent, unwrap>(33) {
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  JobId = alias(69)
+  Level = enum(76, sigils = [64, 65, 66])
+  JobRef = struct(78)
+  Value = union(79)
+  ValueMap = alias(80)
+  Problem = struct(81)
+  ErrorDetail = union(82)
+  Precondition = struct(83)
+  Conflict = struct(84)
+  Missing = struct(85)
+  Denied = struct(86)
+  Retry = struct(87)
+  Failure = struct(88)
+  LogLevel = enum(89, sigils = [67, 68, 69, 70])
+  LogItem = struct(90)
+  Progress = struct(97)
+  JobState = enum(128, sigils = [128, 129, 130, 131, 132])
+  Job = struct(129)
+  JobQuery = struct(130)
+  JobPage = struct(131)
+  WatchJob = struct(132)
+  JobEvent = union(133)
+  LogRequest = struct(134)
+  LogPage = struct(135)
+  Enqueue = struct(136)
+  LeaseRequest = struct(143)
+  Lease = struct(144)
+  LeaseRenew = struct(145)
+  LeaseRelease = struct(146)
+  LeaseState = struct(147)
+}

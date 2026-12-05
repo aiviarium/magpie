@@ -1,0 +1,197 @@
+// magpie.topics 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Durable topics.
+topics: service {
+  /// Publishes messages to a topic of the caller's, kept for every subscription.
+  publish(request: PublishRequest): call(Published)
+  /// Consumes a subscription: messages out, acknowledgements in, in one call.
+  consume(request: Stream(ConsumeInput)): call(Stream(TopicMessage))
+  /// A topic's newest message, its subscriptions and their lag.
+  inspect(request: String): call(TopicInfo)
+  /// The dead letters of a topic.
+  dead_letters(request: DeadLetterQuery): call(List(DeadLetter))
+  /// Delivers a dead letter to its subscription again, before newer messages.
+  retry(request: DeadLetterRef): call
+  /// Throws a dead letter away.
+  discard(request: DeadLetterRef): call
+}
+
+/// Messages for a topic.
+PublishRequest: type {
+  /// The topic, such as notes.indexed.
+  topic: String
+  /// The messages, in order, at most 500.
+  messages: List(Value)
+}
+
+/// Where the messages went.
+Published: type {
+  /// The seq of the first.
+  first: u64
+  /// The seq of the last.
+  last: u64
+}
+
+/// Where to consume from.
+Subscribe: type {
+  /// The topic.
+  topic: String
+  /// The subscription's name. It is made on first use.
+  subscription: String
+  /// A new subscription starts at the topic's first kept message, not at its end.
+  from_start: Bool
+  /// How many messages may be unacknowledged at once. 1 by default, for strict order.
+  prefetch?: u64
+}
+
+/// A message that could not be handled.
+Nack: type {
+  /// Its seq.
+  seq: u64
+  /// Why.
+  failure: Failure
+  /// When to deliver it again.
+  retry_after_ms?: u64
+}
+
+/// What a consumer sends.
+ConsumeInput: union {
+  /// Where to consume from. Always the first item.
+  start: Subscribe
+  /// Done with the message of this seq.
+  ack: u64
+  /// Could not handle a message; it comes again later, or becomes a dead letter.
+  nack: Nack
+}
+
+/// A message delivered to a subscription.
+TopicMessage: type {
+  /// Its position on the topic.
+  seq: u64
+  /// When it was published.
+  published_at: Timestamp
+  /// Who published it.
+  published_by: Principal
+  /// How often it was delivered, from 1.
+  attempt: u64
+  /// The message.
+  payload: Value
+}
+
+/// A subscription of a topic.
+SubscriptionInfo: type {
+  /// Its name.
+  name: String
+  /// The seq up to which every message is acknowledged.
+  acked: u64
+  /// How many messages wait for it.
+  lag: u64
+  /// How many of its messages are dead letters.
+  dead_letters: u64
+}
+
+/// A topic and its subscriptions.
+TopicInfo: type {
+  /// The topic.
+  topic: String
+  /// The seq of its newest message.
+  head: u64
+  /// Its subscriptions.
+  subscriptions: List(SubscriptionInfo)
+}
+
+/// Which dead letters.
+DeadLetterQuery: type {
+  /// The topic.
+  topic: String
+  /// Only this subscription's.
+  subscription?: String
+  /// After this seq.
+  after?: u64
+  /// At most this many.
+  limit?: u64
+}
+
+/// A message a subscription gave up on.
+DeadLetter: type {
+  /// The subscription.
+  subscription: String
+  /// Its seq.
+  seq: u64
+  /// The message.
+  payload: Value
+  /// Why it failed last.
+  failure: Failure
+  /// How often it was delivered.
+  attempts: u64
+  /// When it became a dead letter.
+  at: Timestamp
+}
+
+/// One dead letter.
+DeadLetterRef: type {
+  /// The topic.
+  topic: String
+  /// The subscription.
+  subscription: String
+  /// Its seq.
+  seq: u64
+}
+
+magpie_topics_v1: sparrow.interface("magpie.topics", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(topics, id = 0, name = "Topics") {
+    publish = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    consume = method(1) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    inspect = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    dead_letters = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    retry = method<unwrap>(4) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    discard = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Level = enum(76, sigils = [64, 65, 66])
+  Value = union(79)
+  ValueMap = alias(80)
+  Problem = struct(81)
+  ErrorDetail = union(82)
+  Precondition = struct(83)
+  Conflict = struct(84)
+  Missing = struct(85)
+  Denied = struct(86)
+  Retry = struct(87)
+  Failure = struct(88)
+  PublishRequest = struct(128)
+  Published = struct(129)
+  Subscribe = struct(130)
+  Nack = struct(131)
+  ConsumeInput = union(132)
+  TopicMessage = struct(133)
+  SubscriptionInfo = struct(134)
+  TopicInfo = struct(135)
+  DeadLetterQuery = struct(136)
+  DeadLetter = struct(137)
+  DeadLetterRef = struct(138)
+}

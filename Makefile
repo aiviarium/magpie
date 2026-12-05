@@ -55,9 +55,11 @@ test-pg:
 	MAGPIE_TEST_POSTGRES=$${MAGPIE_TEST_POSTGRES:-$(PG_URL)} $(GO) test -race -timeout $(TEST_TIMEOUT) ./...
 
 gen:
+	interfaces/heron/generate.sh
 	cd interfaces && $(GO) run ./cmd/gen
 
 gen-check:
+	interfaces/heron/generate.sh --check
 	cd interfaces && $(GO) run ./cmd/gen -check
 
 pg-up:

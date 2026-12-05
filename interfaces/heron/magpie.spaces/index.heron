@@ -1,0 +1,136 @@
+// magpie.spaces 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Spaces.
+spaces: service {
+  /// The spaces the caller may view, their personal space first.
+  list(): call(List(SpaceInfo))
+  /// One space, with the caller's level on it.
+  get(request: SpaceRef): call(SpaceInfo)
+  /// Makes a space owned by the caller.
+  create(request: CreateSpace): call(SpaceInfo)
+  /// Changes a space, or moves it. Needs manage on it.
+  update(request: UpdateSpace): call(SpaceInfo)
+  /// The kinds of space apps contribute.
+  kinds(): call(List(SpaceKind))
+}
+
+/// A space, by id, by slug, or the caller's personal one.
+SpaceRef: union {
+  /// By id.
+  id: SpaceId
+  /// By slug.
+  slug: String
+  /// The caller's personal space.
+  personal: Null
+}
+
+/// A space.
+SpaceInfo: type {
+  /// Its id.
+  id: SpaceId
+  /// Its slug, unique in the installation.
+  slug: String
+  /// Its name.
+  name: String
+  /// Its kind, which an app contributes.
+  kind: String
+  /// Who owns it.
+  owner: Principal
+  /// Whether it is its owner's personal space.
+  personal: Bool
+  /// When it was made.
+  created_at: Timestamp
+  /// The caller's level on it.
+  level: Level
+  /// The space it sits in, whose members and settings it inherits.
+  parent?: SpaceId
+  /// What it is for.
+  description?: String
+  /// Whether it is put away: kept, but out of the way.
+  archived?: Bool
+  /// Its key, short, unique and never changed, which references such as ROOK-12 start with. Personal spaces have none.
+  key?: String
+}
+
+/// A space to make, owned by the caller.
+CreateSpace: type {
+  /// Its name.
+  name: String
+  /// Its slug. Made from the name by default.
+  slug?: String
+  /// Its kind.
+  kind: String
+  /// The space to make it in. Needs manage there.
+  parent?: SpaceId
+  /// What it is for.
+  description?: String
+  /// Its key: 2 to 10 uppercase letters and digits, starting with a letter. Made from the name by default; it never changes.
+  key?: String
+}
+
+/// Changes to a space. Absent fields stay.
+UpdateSpace: type {
+  /// The space.
+  id: SpaceId
+  /// A new name.
+  name?: String
+  /// A new slug.
+  slug?: String
+  /// A new description.
+  description?: String
+  /// Put it away, or bring it back.
+  archived?: Bool
+  /// Move it into this space. Needs manage there.
+  parent?: SpaceId
+  /// Move it out of its parent, to the top. Needs manage on the installation.
+  top_level?: Bool
+}
+
+/// A kind of space an app contributes.
+SpaceKind: type {
+  /// Its id.
+  kind: String
+  /// The app.
+  app: AppId
+  /// Its name for people.
+  label: String
+  /// What it is for.
+  description?: String
+}
+
+magpie_spaces_v1: sparrow.interface("magpie.spaces", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(spaces, id = 0, name = "Spaces") {
+    list = method<idempotent>(0) {
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    create = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists"])
+      annotation("sparrow.level", "use")
+    }
+    update = method<unwrap>(3) {
+      annotation("magpie.errors", ["not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    kinds = method<idempotent>(4) {
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  SpaceId = alias(71)
+  Level = enum(76, sigils = [64, 65, 66])
+  AppId = alias(98)
+  SpaceRef = union(128)
+  SpaceInfo = struct(129)
+  CreateSpace = struct(130)
+  UpdateSpace = struct(131)
+  SpaceKind = struct(132)
+}

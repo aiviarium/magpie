@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/aiviarium/magpie/interfaces"
-	"github.com/aiviarium/magpie/interfaces/idl"
 	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/schema"
 )
@@ -96,7 +95,7 @@ func Doc(d *interfaces.Def) string {
 		d.Version, d.Implementers, hex.EncodeToString(d.Hash()), vectorPath(d), vectorPath(d))
 	b.WriteString("Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.\n\n")
 	for _, s := range iface.Services {
-		fmt.Fprintf(&b, "## Service %d: %s\n\n%s\n\n", s.ID, s.Name, annText(s.Annotations, idl.DocKey))
+		fmt.Fprintf(&b, "## Service %d: %s\n\n%s\n\n", s.ID, s.Name, annText(s.Annotations, interfaces.DocKey))
 		b.WriteString("| ID | Method | Input | Output | Level | Errors | |\n|---|---|---|---|---|---|---|\n")
 		for _, m := range s.Methods {
 			var flags []string
@@ -106,12 +105,12 @@ func Doc(d *interfaces.Def) string {
 			if m.Flags&schema.MethodShared != 0 {
 				flags = append(flags, "shared")
 			}
-			doc := annText(m.Annotations, idl.DocKey)
+			doc := annText(m.Annotations, interfaces.DocKey)
 			if len(flags) > 0 {
 				doc += " (" + strings.Join(flags, ", ") + ")"
 			}
 			fmt.Fprintf(&b, "| %d | `%s` | %s | %s | %s | %s | %s |\n", m.ID, m.Name, cell(n.ref(m.Input)), cell(n.ref(m.Output)),
-				annText(m.Annotations, idl.LevelKey), strings.Join(annList(m.Annotations, idl.ErrorsKey), ", "), cell(doc))
+				annText(m.Annotations, interfaces.LevelKey), strings.Join(annList(m.Annotations, interfaces.ErrorsKey), ", "), cell(doc))
 		}
 		b.WriteString("\n")
 	}
@@ -121,7 +120,7 @@ func Doc(d *interfaces.Def) string {
 		if t.Sparse() {
 			kind = "sparse struct"
 		}
-		fmt.Fprintf(&b, "### %s\n\n%s %d. %s\n\n", t.Name, kind, t.ID, annText(t.Annotations, idl.DocKey))
+		fmt.Fprintf(&b, "### %s\n\n%s %d. %s\n\n", t.Name, kind, t.ID, annText(t.Annotations, interfaces.DocKey))
 		switch t.Kind {
 		case schema.KindAlias:
 			fmt.Fprintf(&b, "Encoded as %s.\n\n", n.ref(t.Target))
@@ -130,7 +129,7 @@ func Doc(d *interfaces.Def) string {
 			for _, v := range t.Values {
 				s := sigils[v]
 				name := s.Name[strings.LastIndexByte(s.Name, '.')+1:]
-				fmt.Fprintf(&b, "| %d | `%s` | %s |\n", v, name, cell(annText(s.Annotations, idl.DocKey)))
+				fmt.Fprintf(&b, "| %d | `%s` | %s |\n", v, name, cell(annText(s.Annotations, interfaces.DocKey)))
 			}
 			b.WriteString("\n")
 		default:
@@ -144,7 +143,7 @@ func Doc(d *interfaces.Def) string {
 				if f.Optional() && !f.Removed() {
 					typ += ", optional"
 				}
-				doc := annText(f.Annotations, idl.DocKey)
+				doc := annText(f.Annotations, interfaces.DocKey)
 				if f.Removed() {
 					doc = "Removed."
 				}

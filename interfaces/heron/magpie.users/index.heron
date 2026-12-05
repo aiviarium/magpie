@@ -1,0 +1,245 @@
+// magpie.users 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// People.
+users: service {
+  /// The caller, with whether they are an administrator.
+  me(): call(Me)
+  /// The people of the installation.
+  list(request: UserQuery): call(UserPage)
+  /// One person.
+  get(request: UserId): call(User)
+  /// People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view.
+  search(request: UserSearch): call(List(User))
+  /// Lets a person sign in, or stops them and ends their sessions.
+  set_disabled(request: SetDisabled): call(User)
+  /// Changes the caller's own name, handle, pronouns or picture.
+  update_me(request: ProfileUpdate): call(User)
+  /// Makes the record of a person who has not signed in yet, such as someone just invited at their identity provider, so they can be put in groups; their first sign-in finds it by principal. A record that exists is answered as it is.
+  ensure(request: EnsureUser): call(User)
+}
+
+/// Groups of people.
+groups: service {
+  /// The groups.
+  groups(): call(List(Group))
+  /// Makes a group.
+  create_group(request: CreateGroup): call(Group)
+  /// Removes a group and the grants that name it. Built-in groups stay.
+  delete_group(request: GroupId): call
+  /// Puts a person in a group.
+  add_member(request: Membership): call
+  /// Takes a person out of a group. The last administrator stays.
+  remove_member(request: Membership): call
+  /// The people in a group.
+  members(request: GroupId): call(List(User))
+}
+
+/// A group's id, a UUIDv7.
+GroupId = Uuid
+
+/// A person.
+User: type {
+  /// Their id.
+  id: UserId
+  /// Their principal, which grants name.
+  principal: Principal
+  /// Their name.
+  name: String
+  /// Their email address.
+  email?: String
+  /// Their picture.
+  avatar?: BlobId
+  /// Whether they may sign in.
+  disabled: Bool
+  /// The groups they are in.
+  groups: List(GroupId)
+  /// When they first signed in, or were invited.
+  created_at: Timestamp
+  /// When they last made a call.
+  last_seen_at?: Timestamp
+  /// How they sign in at the identity provider, such as ada@example.com.
+  login?: String
+  /// What @mentions call them: lowercase, unique.
+  handle?: String
+  /// How they would like to be referred to.
+  pronouns?: String
+  /// For a guest from another hub (principal peer:\<hub>/user:\<sub>), that hub. A guest has no record here: their id is made from their principal, and they have no personal settings.
+  hub?: String
+}
+
+/// The caller.
+Me: type {
+  /// The caller.
+  user: User
+  /// Whether they are in admins.
+  admin: Bool
+  /// Their personal space.
+  personal_space: SpaceId
+}
+
+/// Which people.
+UserQuery: type {
+  /// Also those who may not sign in.
+  include_disabled: Bool
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of people.
+UserPage: type {
+  /// The people.
+  users: List(User)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// People to find, such as for a mention.
+UserSearch: type {
+  /// Words in their handle, name or email address.
+  text: String
+  /// At most this many. 10 by default.
+  limit?: u64
+}
+
+/// Letting a person sign in, or not.
+SetDisabled: type {
+  /// The person.
+  id: UserId
+  /// Whether they may not.
+  disabled: Bool
+}
+
+/// A group.
+Group: type {
+  /// Its id.
+  id: GroupId
+  /// Its principal, which grants name.
+  principal: Principal
+  /// Its name.
+  name: String
+  /// What it is for.
+  description?: String
+  /// Whether Magpie made it, such as admins.
+  builtin: Bool
+  /// How many are in it.
+  members: u64
+}
+
+/// A group to make.
+CreateGroup: type {
+  /// Its name.
+  name: String
+  /// What it is for.
+  description?: String
+}
+
+/// A person in a group.
+Membership: type {
+  /// The group.
+  group: GroupId
+  /// The person.
+  user: UserId
+}
+
+/// Changes to the caller's own profile. Absent fields stay.
+ProfileUpdate: type {
+  /// A new name: 1 to 200 characters, not only spaces.
+  name?: String
+  /// A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away.
+  handle?: String
+  /// New pronouns. Empty takes them away.
+  pronouns?: String
+  /// A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture.
+  avatar?: BlobId
+  /// Take the picture away.
+  remove_avatar?: Bool
+}
+
+/// A person to record before they first sign in.
+EnsureUser: type {
+  /// Their principal: user:\<subject>@\<issuer id>.
+  principal: Principal
+  /// Their name, until they set their own.
+  name?: String
+  /// Their email address.
+  email?: String
+}
+
+magpie_users_v1: sparrow.interface("magpie.users", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(users, id = 0, name = "Users") {
+    me = method<idempotent>(0) {
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(1) {
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    search = method<idempotent, unwrap>(3) {
+      annotation("sparrow.level", "use")
+    }
+    set_disabled = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+    update_me = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists"])
+      annotation("sparrow.level", "use")
+    }
+    ensure = method<idempotent, unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "manage")
+    }
+  }
+  service(groups, id = 1, name = "Groups") {
+    groups = method<idempotent>(10) {
+      annotation("sparrow.level", "use")
+    }
+    create_group = method<unwrap>(11) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists"])
+      annotation("sparrow.level", "manage")
+    }
+    delete_group = method<idempotent, unwrap>(12) {
+      annotation("magpie.errors", ["failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+    add_member = method<idempotent, unwrap>(13) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "manage")
+    }
+    remove_member = method<idempotent, unwrap>(14) {
+      annotation("magpie.errors", ["failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+    members = method<idempotent, unwrap>(15) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Cursor = alias(66)
+  UserId = alias(70)
+  SpaceId = alias(71)
+  BlobId = alias(75)
+  GroupId = alias(128)
+  User = struct(129)
+  Me = struct(130)
+  UserQuery = struct(131)
+  UserPage = struct(132)
+  UserSearch = struct(133)
+  SetDisabled = struct(134)
+  Group = struct(135)
+  CreateGroup = struct(136)
+  Membership = struct(137)
+  ProfileUpdate = struct(148)
+  EnsureUser = struct(149)
+}

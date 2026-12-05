@@ -1,0 +1,204 @@
+// Library types of the interfaces beside it, written once. Generated from
+// their documents by heron's scripts/sparrow-import; edit it as source.
+
+/// Who acts or is granted: user:\<sub>, group:\<id> or node:\<id>, and * for everyone in a grant (core 10.4).
+Principal = String
+
+/// A resource or an entity, as scheme://id, such as space://\<id> or notes.note://\<id>.
+Uri = String
+
+/// An opaque position in a list or a stream. Pass it back as it is.
+Cursor = Bytes
+
+/// A job's id, a UUIDv7.
+JobId = Uuid
+
+/// A person's or a service account's id in Magpie, a UUIDv7.
+UserId = Uuid
+
+/// A space's id, a UUIDv7.
+SpaceId = Uuid
+
+/// A row's id in a collection, a UUIDv7.
+RecordId = Uuid
+
+/// A blob's id, a UUIDv7.
+BlobId = Uuid
+
+/// A level on a resource. Each includes the ones before it.
+Level: enum {
+  /// See it and its state.
+  view: Self
+  /// Work with it: open sessions, read and write its data.
+  use: Self
+  /// Change it, act on it as root, and grant levels on it.
+  manage: Self
+}
+
+/// A level a principal holds on a resource.
+Grant: type {
+  /// Who holds it.
+  principal: Principal
+  /// What it is on.
+  resource: Uri
+  /// The level.
+  level: Level
+  /// When it was granted.
+  created_at: Timestamp
+  /// Who granted it.
+  created_by: Principal
+}
+
+/// A job that a method started. Follow it with magpie.jobs Jobs.watch.
+JobRef: type {
+  /// The job's id.
+  id: JobId
+  /// What the job does, such as apply or resource.create.
+  kind: String
+  /// What the job works on, such as space://\<id>.
+  subject?: Uri
+}
+
+/// A value whose type is known only at run time, like JSON with bytes, times and ids.
+Value: union {
+  /// No value.
+  null: Null
+  /// true or false.
+  bool: Bool
+  /// A signed 64-bit integer.
+  int: Int
+  /// A 64-bit float.
+  float: Float
+  /// A text string.
+  text: String
+  /// A byte string.
+  bytes: Bytes
+  /// A point in time.
+  time: Timestamp
+  /// A UUID.
+  uuid: Uuid
+  /// A list of values.
+  list: List(Value)
+  /// Values by name.
+  map: ValueMap
+}
+
+/// Values by name.
+ValueMap = Map(String, Value)
+
+/// One thing wrong with an input.
+Problem: type {
+  /// Where it is, as field names and list indexes from the input's root, such as \["ops", "3", "values", "title"].
+  path: List(String)
+  /// What is wrong, and what to change.
+  message: String
+  /// A stable code for programs, such as required or too_long.
+  code?: String
+}
+
+/// The typed details of an error. It travels in Error.details as the dynamic value \[82, detail].
+ErrorDetail: union {
+  /// invalid_argument: what is wrong with the input.
+  problems: List(Problem)
+  /// failed_precondition: the state that is missing, and how to get there.
+  precondition: Precondition
+  /// aborted or already_exists: what the input conflicts with.
+  conflict: Conflict
+  /// not_found: what was not found.
+  missing: Missing
+  /// permission_denied: the level that is needed.
+  denied: Denied
+  /// resource_exhausted or unavailable: when to try again.
+  retry: Retry
+}
+
+/// A state that a call needs and that is not there.
+Precondition: type {
+  /// A stable dotted code, such as data.feed.trimmed.
+  reason: String
+  /// What is wrong, for a person.
+  message: String
+  /// What to do next: a command, or the method to call.
+  fix?: String
+}
+
+/// What an input conflicts with.
+Conflict: type {
+  /// The revision that is current now.
+  revision?: u64
+  /// Who holds the lock or lease.
+  holder?: Principal
+  /// The id or name of what already exists.
+  existing?: String
+}
+
+/// What was not found.
+Missing: type {
+  /// What kind of thing, such as space or job.
+  kind: String
+  /// The id or name that was asked for.
+  id: String
+}
+
+/// The level a call needs.
+Denied: type {
+  /// The resource it needs it on.
+  resource?: Uri
+  /// The level it needs.
+  need: Level
+}
+
+/// When a call may be tried again.
+Retry: type {
+  /// Milliseconds to wait first.
+  after_ms: u64
+}
+
+/// An error as data, for results that report failures, such as a job's or one item of a batch.
+Failure: type {
+  /// A core status code (core 8).
+  status: u64
+  /// What went wrong.
+  message: String
+  /// Typed details.
+  detail?: ErrorDetail
+}
+
+/// How much a log item matters.
+LogLevel: enum {
+  /// Detail for debugging.
+  debug: Self
+  /// Normal progress.
+  info: Self
+  /// Something to look at.
+  warn: Self
+  /// Something failed.
+  error: Self
+}
+
+/// One item of a log: a job's, an apply's, a provisioner's.
+LogItem: type {
+  /// Its position in the log, from 1. Pass it as after to read on from it.
+  seq: u64
+  /// When it was written.
+  at: Timestamp
+  /// How much it matters.
+  level: LogLevel
+  /// The line, without its newline.
+  text: String
+  /// Structured data that goes with it, such as the task of an apply.
+  fields?: ValueMap
+}
+
+/// How far some work is.
+Progress: type {
+  /// Units done.
+  done: u64
+  /// Units in all, when known.
+  total?: u64
+  /// What it is doing now.
+  note?: String
+}
+
+/// An app's id, such as notes: lowercase letters, digits and -.
+AppId = String

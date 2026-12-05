@@ -14,7 +14,6 @@ import (
 	"weak"
 
 	"github.com/aiviarium/magpie/interfaces"
-	"github.com/aiviarium/magpie/interfaces/idl"
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/session"
@@ -34,7 +33,7 @@ func Facet(d *interfaces.Def, name string) *schema.Facet {
 		Types: iface.Types, Services: iface.Services, Sigils: iface.Sigils,
 		Implements: d.Hash(), Retired: d.Retired(), Annotations: schema.Annotations{},
 	}
-	ts, ss := idl.ErrorDetailTypes()
+	ts, ss := interfaces.ErrorDetailTypes()
 	for _, t := range ts {
 		if f.Type(t.ID) == nil {
 			f.Types = append(f.Types, t)
@@ -149,7 +148,7 @@ func BindDef(d *interfaces.Def, def *schema.Facet, handlers map[string]session.H
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		svc.RawMethod(n, idl.Unit, idl.Unit, handlers[n], node.MethodID(ids[n]))
+		svc.RawMethod(n, schema.Named(schema.TypeUnit), schema.Named(schema.TypeUnit), handlers[n], node.MethodID(ids[n]))
 	}
 	nf, err := b.Build()
 	if err != nil {
