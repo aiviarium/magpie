@@ -1,0 +1,72 @@
+// magpie.local 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// This server's own state.
+local: service {
+  /// This server's state.
+  status(): call(LocalStatus)
+  /// Makes an account of Magpie's own sign-in, inactive until the link is used.
+  invite(request: LocalInvite): call(LocalInvited)
+}
+
+/// How this magpie serve is.
+LocalStatus: type {
+  /// Its version.
+  version: String
+  /// The store's schema migration.
+  migration: u64
+  /// Whether node magpie is dialed in to the hub.
+  linked: Bool
+  /// When the link came up, or when it was last lost.
+  since?: Timestamp
+  /// The slice of the hub's document it controls.
+  slice: String
+  /// The principal its controller key signs in as, key:\<fingerprint>.
+  controller: Principal
+  /// The slice's revision it last committed or saw; 0 before the first.
+  revision: u64
+  /// What keeps it from the hub, such as a slice that is missing, in words for its administrator.
+  problem?: String
+  /// Why live documents are off, such as Bun missing, when they are.
+  documents?: String
+}
+
+/// An invite to Magpie's own sign-in.
+LocalInvite: type {
+  /// Whether the account is an administrator; otherwise a member.
+  admin: Bool
+  /// The person's name, which they may change when they use the link.
+  name?: String
+  /// Their e-mail address.
+  email?: String
+  /// How long the link lasts; 7 days without.
+  hours?: u64
+}
+
+/// An invite made.
+LocalInvited: type {
+  /// The link that makes the account, once.
+  link: String
+  /// When the link expires.
+  expires_at: Timestamp
+}
+
+magpie_local_v1: sparrow.interface("magpie.local", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(local, id = 0, name = "Local") {
+    status = method<idempotent>(0) {
+      annotation("sparrow.level", "use")
+    }
+    invite = method<unwrap>(1) {
+      annotation("magpie.errors", ["invalid_argument", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  LocalStatus = struct(128)
+  LocalInvite = struct(129)
+  LocalInvited = struct(130)
+}

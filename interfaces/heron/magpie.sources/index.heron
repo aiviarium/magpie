@@ -1,0 +1,886 @@
+// magpie.sources 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Registered repositories.
+repositories: service {
+  /// Registers a repository. Needs use on its space.
+  register(request: RegisterRepository): call(Repository)
+  /// One repository.
+  repository(request: RepositoryId): call(Repository)
+  /// The repositories the caller may view, by name.
+  repositories(request: RepositoryQuery): call(List(Repository))
+  /// Changes a repository. Needs manage on it.
+  update_repository(request: UpdateRepository): call(Repository)
+  /// Forgets a repository, with its change requests, statuses and timeline. The provider keeps the repository. Needs manage on it.
+  remove_repository(request: RepositoryId): call
+}
+
+/// Change requests.
+changes: service {
+  /// Proposes a change, or updates the one mirrored from the same external place. Needs use.
+  create_change(request: CreateChange): call(Change)
+  /// One change request.
+  change(request: ChangeId): call(Change)
+  /// A repository's change requests, the most recently changed first.
+  changes(request: ChangeQuery): call(ChangePage)
+  /// Changes a change request: its author, or manage on the repository; an app with use sets state, category and revisions.
+  update_change(request: UpdateChange): call(Change)
+  /// Reviews a change request. Needs use.
+  review(request: Review): call(Change)
+  /// Comments on a change request. Needs use.
+  comment(request: PostComment): call(Comment)
+  /// A change request's comments and reviews, oldest first.
+  comments(request: ChangeId): call(List(Comment))
+}
+
+/// Statuses any app sets on what it checks.
+statuses: service {
+  /// Sets one of the caller's statuses. Needs use.
+  post_status(request: PostStatus): call(Status)
+  /// The statuses on a target, by namespace and name.
+  statuses(request: Target): call(List(Status))
+}
+
+/// Actions apps offer, which clients draw and people run.
+actions: service {
+  /// Offers an action of the caller's namespace.
+  declare_action(request: DeclareAction): call(Action)
+  /// Takes one of the caller's actions away.
+  remove_action(request: ActionRef): call
+  /// The actions offered on a target, as far as Magpie can tell: a client still checks abilities against the provider.
+  actions(request: Target): call(List(Action))
+  /// Runs an action: records the run for its app, which answers with resolve. Needs use on the repository.
+  invoke(request: Invoke): call(Invocation)
+  /// The runs of the caller's actions waiting for an answer, then each new one, until the caller ends the call.
+  invocations(): call(Stream(Invocation))
+  /// Answers a run of one of the caller's actions.
+  resolve(request: Resolve): call(Invocation)
+  /// One run of an action, by its id. Needs view on the repository it ran on.
+  get(request: Uuid): call(Invocation)
+}
+
+/// What happened, as Magpie and apps record it.
+timeline: service {
+  /// Adds an event of the caller's namespace. Needs use.
+  append_event(request: AppendEvent): call(Event)
+  /// A timeline, oldest first.
+  events(request: EventQuery): call(EventPage)
+  /// A timeline's events after a seq, then each new one, until the caller ends the call or loses access.
+  watch_events(request: EventQuery): call(Stream(Event))
+}
+
+/// What spaces such as projects work from: repositories, folders at facets and documents. View on the space reads the list; use changes it.
+spaces: service {
+  /// Adds a source to a space. Needs use on the space and access to the source.
+  add_source(request: AddSource): call(Source)
+  /// A space's sources, in the space's order.
+  sources(request: SpaceId): call(List(Source))
+  /// Relabels or moves a source. Needs use on its space.
+  update_source(request: UpdateSource): call(Source)
+  /// Takes a source out of its space. The source itself stays. Needs use on its space.
+  remove_source(request: SourceId): call
+}
+
+/// A registered repository's id, a UUIDv7.
+RepositoryId = Uuid
+
+/// A change request's id, a UUIDv7.
+ChangeId = Uuid
+
+/// A registered repository.
+Repository: type {
+  /// Its id.
+  id: RepositoryId
+  /// Its URI, as an entity: repository://\<id>.
+  uri: Uri
+  /// Its name for people.
+  name: String
+  /// The space it belongs to, such as a project.
+  space?: SpaceId
+  /// The version-control facet that holds it.
+  provider: String
+  /// The provider's locator of it: the repo of every call to the provider.
+  locator: String
+  /// What it is.
+  description: String
+  /// When it was registered.
+  created_at: Timestamp
+  /// Who registered it.
+  created_by: Principal
+  /// The caller's level on it.
+  level?: Level
+}
+
+/// A repository to register.
+RegisterRepository: type {
+  /// Its name for people.
+  name: String
+  /// Its space. Absent: none, and it is the caller's.
+  space?: SpaceId
+  /// The version-control facet that holds it.
+  provider: String
+  /// The provider's locator of it.
+  locator: String
+  /// What it is.
+  description?: String
+}
+
+/// Changes to a registered repository.
+UpdateRepository: type {
+  /// The repository.
+  id: RepositoryId
+  /// A new name.
+  name?: String
+  /// A new description.
+  description?: String
+  /// A new locator, as when it moved.
+  locator?: String
+}
+
+/// Which repositories.
+RepositoryQuery: type {
+  /// Only those of these spaces. Empty: all the caller may view.
+  spaces: List(SpaceId)
+}
+
+/// Where a change request stands, whatever its state is called.
+ChangeCategory: enum {
+  /// Proposed, not yet merged or closed.
+  open: Self
+  /// Its changes landed.
+  merged: Self
+  /// Closed without landing.
+  closed: Self
+}
+
+/// What a review says.
+Verdict: enum {
+  /// The change can land.
+  approved: Self
+  /// The change needs work first.
+  changes_requested: Self
+  /// A review with no verdict.
+  commented: Self
+}
+
+/// Someone asked to review, or who reviewed.
+Reviewer: type {
+  /// Who.
+  principal: Principal
+  /// Their latest verdict.
+  verdict?: Verdict
+  /// When they gave it.
+  at?: Timestamp
+}
+
+/// Where a change request lives outside Magpie, as an app mirrors it.
+External: type {
+  /// The system, such as the app's id.
+  system: String
+  /// Its id there.
+  id: String
+  /// Where people see it.
+  url?: String
+}
+
+/// A change request: a proposal to land one branch or revision onto another.
+Change: type {
+  /// Its id.
+  id: ChangeId
+  /// Its URI, as an entity: change://\<id>.
+  uri: Uri
+  /// Its repository.
+  repository: RepositoryId
+  /// Its number in the repository, from 1.
+  number: u64
+  /// One line.
+  title: String
+  /// What it does, Markdown.
+  description: String
+  /// Who proposed it.
+  author: Principal
+  /// The branch or revision proposed.
+  source: String
+  /// The branch it would land on.
+  target: String
+  /// The source's revision when last told.
+  source_revision?: String
+  /// Its state as its provider or app names it, such as open, draft, queued or merged.
+  state: String
+  /// Where it stands.
+  category: ChangeCategory
+  /// Whether it is still a draft.
+  draft: Bool
+  /// Who was asked to review, and who reviewed.
+  reviewers: List(Reviewer)
+  /// How many reviewers' latest verdict is approved.
+  approvals: u64
+  /// Where it lives outside Magpie.
+  external?: External
+  /// The revision it landed as.
+  merged_revision?: String
+  /// When it was proposed.
+  created_at: Timestamp
+  /// When it last changed.
+  updated_at: Timestamp
+  /// When it was merged or closed.
+  closed_at?: Timestamp
+}
+
+/// A change request to propose, or to mirror from elsewhere.
+CreateChange: type {
+  /// The repository.
+  repository: RepositoryId
+  /// One line.
+  title: String
+  /// What it does, Markdown.
+  description?: String
+  /// The branch or revision proposed.
+  source: String
+  /// The branch it would land on.
+  target: String
+  /// The source's revision now.
+  source_revision?: String
+  /// Who to ask to review.
+  reviewers: List(Principal)
+  /// Whether it is a draft.
+  draft: Bool
+  /// Its state. Absent: draft or open.
+  state?: String
+  /// Where it stands. Absent: open.
+  category?: ChangeCategory
+  /// Where it lives outside Magpie. With one, the change request already mirrored from there is updated instead of a new one made.
+  external?: External
+}
+
+/// Changes to a change request. Absent fields stay.
+UpdateChange: type {
+  /// The change request.
+  id: ChangeId
+  /// A new title.
+  title?: String
+  /// A new description.
+  description?: String
+  /// A new source.
+  source?: String
+  /// A new target.
+  target?: String
+  /// The source's new revision.
+  source_revision?: String
+  /// A new state.
+  state?: String
+  /// Where it now stands.
+  category?: ChangeCategory
+  /// Whether it is a draft.
+  draft?: Bool
+  /// Who is asked to review, replacing the list. Verdicts of those who stay are kept.
+  reviewers?: List(Principal)
+  /// The revision it landed as.
+  merged_revision?: String
+}
+
+/// Which change requests, the most recently changed first.
+ChangeQuery: type {
+  /// The repository.
+  repository: RepositoryId
+  /// Only these. Empty: all.
+  categories: List(ChangeCategory)
+  /// Only this person's.
+  author?: Principal
+  /// Only those this person is asked to review.
+  reviewer?: Principal
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of change requests.
+ChangePage: type {
+  /// The change requests.
+  changes: List(Change)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// A review of a change request.
+Review: type {
+  /// The change request.
+  change: ChangeId
+  /// What it says.
+  verdict: Verdict
+  /// Why, Markdown.
+  body?: String
+}
+
+/// A comment on a change request.
+PostComment: type {
+  /// The change request.
+  change: ChangeId
+  /// Markdown.
+  body: String
+  /// The file it is about.
+  path?: String
+  /// The line of that file, from 1.
+  line?: u64
+  /// The revision the line is in.
+  revision?: String
+}
+
+/// A comment on a change request.
+Comment: type {
+  /// Its id.
+  id: Uuid
+  /// The change request.
+  change: ChangeId
+  /// Who wrote it.
+  author: Principal
+  /// Markdown.
+  body: String
+  /// The file it is about.
+  path?: String
+  /// The line of that file.
+  line?: u64
+  /// The revision the line is in.
+  revision?: String
+  /// The review it came with.
+  verdict?: Verdict
+  /// When it was written.
+  created_at: Timestamp
+}
+
+/// What a status, action or event is about.
+TargetKind: enum {
+  /// The repository.
+  repository: Self
+  /// A revision, ref.
+  revision: Self
+  /// A branch, ref.
+  branch: Self
+  /// A change request, change.
+  change: Self
+}
+
+/// What a status, action or event is about.
+Target: type {
+  /// The repository.
+  repository: RepositoryId
+  /// What in it.
+  kind: TargetKind
+  /// The revision or branch, for those kinds.
+  ref?: String
+  /// The change request, for that kind.
+  change?: ChangeId
+}
+
+/// Where a status stands.
+StatusState: enum {
+  /// Waiting to start.
+  pending: Self
+  /// Under way.
+  running: Self
+  /// Passed.
+  success: Self
+  /// Failed: the change is at fault.
+  failure: Self
+  /// Could not run: the check is at fault.
+  error: Self
+  /// Did not apply.
+  skipped: Self
+  /// Informs, neither passing nor failing, such as a place in a queue or who holds a lock.
+  neutral: Self
+}
+
+/// A status to set. The caller's status of the same name on the same target is replaced.
+PostStatus: type {
+  /// What it is about.
+  target: Target
+  /// Its name in the caller's namespace, such as build or queue.
+  name: String
+  /// Where it stands.
+  state: StatusState
+  /// One line for people.
+  summary: String
+  /// Where to read more.
+  details_url?: String
+  /// Its output, at most 64 KiB, the end kept.
+  log?: String
+  /// Anything else, for the app's own use.
+  data?: Value
+}
+
+/// A status an app or person set.
+Status: type {
+  /// What it is about.
+  target: Target
+  /// Whose it is: an app's id, or user.\<id>.
+  namespace: String
+  /// Its name in that namespace.
+  name: String
+  /// Where it stands.
+  state: StatusState
+  /// One line for people.
+  summary: String
+  /// Where to read more.
+  details_url?: String
+  /// Its output.
+  log?: String
+  /// Anything else.
+  data?: Value
+  /// Who set it.
+  by: Principal
+  /// When it was set.
+  at: Timestamp
+}
+
+/// What a form field takes.
+FieldKind: enum {
+  /// One line of text.
+  text: Self
+  /// Text over lines.
+  multiline: Self
+  /// A number.
+  number: Self
+  /// Yes or no.
+  boolean: Self
+  /// One of choices.
+  choice: Self
+  /// A person.
+  principal: Self
+  /// A branch of the repository.
+  branch: Self
+  /// A revision of the repository.
+  revision: Self
+}
+
+/// A field of an action's form, which a client draws as it draws any form.
+FormField: type {
+  /// Its key in the input.
+  name: String
+  /// What it is called.
+  label: String
+  /// What it takes.
+  kind: FieldKind
+  /// A line on what to put.
+  help?: String
+  /// Whether it must be given.
+  required: Bool
+  /// A choice field's choices.
+  choices: List(String)
+  /// What it holds at first.
+  default?: Value
+}
+
+/// An action of the caller's namespace to offer. Declaring it again replaces it.
+DeclareAction: type {
+  /// Its id in the namespace.
+  id: String
+  /// What a button or menu entry says.
+  label: String
+  /// What it does, for people.
+  help?: String
+  /// What it is offered on.
+  applies_to: List(TargetKind)
+  /// Only on these repositories. Empty: all.
+  repositories: List(RepositoryId)
+  /// On change requests, only in these categories. Empty: all.
+  categories: List(ChangeCategory)
+  /// Only where the provider has all these version-control abilities, which a client reads from it.
+  abilities: List(String)
+  /// What it asks before it runs. Empty: nothing.
+  form: List(FormField)
+  /// A question to confirm before it runs.
+  confirm?: String
+  /// A group of related actions, for menus.
+  group?: String
+}
+
+/// An action an app offers.
+Action: type {
+  /// Whose it is.
+  namespace: String
+  /// Its id in the namespace.
+  id: String
+  /// What a button or menu entry says.
+  label: String
+  /// What it does.
+  help?: String
+  /// What it is offered on.
+  applies_to: List(TargetKind)
+  /// Only on these repositories. Empty: all.
+  repositories: List(RepositoryId)
+  /// On change requests, only in these categories.
+  categories: List(ChangeCategory)
+  /// Only where the provider has these abilities.
+  abilities: List(String)
+  /// What it asks before it runs.
+  form: List(FormField)
+  /// A question to confirm first.
+  confirm?: String
+  /// Its group.
+  group?: String
+}
+
+/// One of the caller's actions.
+ActionRef: type {
+  /// Its id in the caller's namespace.
+  id: String
+}
+
+/// Running an action.
+Invoke: type {
+  /// Whose action.
+  namespace: String
+  /// Its id.
+  action: String
+  /// What it runs on.
+  target: Target
+  /// The form's values.
+  input: ValueMap
+}
+
+/// Where a run of an action stands.
+InvocationState: enum {
+  /// Asked for; the app has not answered.
+  pending: Self
+  /// The app did it.
+  succeeded: Self
+  /// The app could not.
+  failed: Self
+}
+
+/// A run of an action.
+Invocation: type {
+  /// Its id.
+  id: Uuid
+  /// Whose action.
+  namespace: String
+  /// Its id.
+  action: String
+  /// What it runs on.
+  target: Target
+  /// The form's values.
+  input: ValueMap
+  /// Who asked.
+  by: Principal
+  /// Where it stands.
+  state: InvocationState
+  /// What the app said.
+  message?: String
+  /// When it was asked for.
+  at: Timestamp
+  /// When the app answered.
+  resolved_at?: Timestamp
+}
+
+/// An app's answer to a run of its action.
+Resolve: type {
+  /// The run.
+  invocation: Uuid
+  /// Whether it did it.
+  succeeded: Bool
+  /// What to tell who asked.
+  message?: String
+}
+
+/// An event to add to a timeline.
+AppendEvent: type {
+  /// Its timeline: the repository's, or a change request's. A revision or branch goes on the repository's.
+  target: Target
+  /// What happened, in the caller's namespace, such as queue.entered.
+  kind: String
+  /// One line for people.
+  summary: String
+  /// Where to read more.
+  link?: String
+  /// Anything else.
+  data?: Value
+}
+
+/// Something that happened, on a repository's timeline and a change request's.
+Event: type {
+  /// Its place among every event, from 1.
+  seq: u64
+  /// What it is about.
+  target: Target
+  /// What happened. Magpie's own start with magpie.: magpie.change.opened, .updated, .reviewed, .commented, magpie.status, magpie.action.invoked and .resolved.
+  kind: String
+  /// Whose it is.
+  namespace: String
+  /// Who did it.
+  actor: Principal
+  /// When.
+  at: Timestamp
+  /// One line for people.
+  summary: String
+  /// Where to read more.
+  link?: String
+  /// Anything else.
+  data?: Value
+}
+
+/// A timeline, oldest first.
+EventQuery: type {
+  /// The repository's timeline, every change request's included.
+  repository: RepositoryId
+  /// Only this change request's.
+  change?: ChangeId
+  /// After this seq.
+  after?: u64
+  /// At most this many (default 100, at most 500).
+  limit?: u64
+}
+
+/// A page of a timeline.
+EventPage: type {
+  /// Oldest first.
+  events: List(Event)
+  /// Whether more follow.
+  more: Bool
+}
+
+/// A space's source's id, a UUIDv7.
+SourceId = Uuid
+
+/// What a space's source is.
+SourceKind: enum {
+  /// A registered repository: the space's code.
+  repository: Self
+  /// A folder at a facet that serves files, which clients call; Magpie never does.
+  folder: Self
+  /// An entity, such as a document or a page an app keeps.
+  document: Self
+}
+
+/// Something a space, such as a project, works from: code, files or documents.
+Source: type {
+  /// Its id.
+  id: SourceId
+  /// Its space.
+  space: SpaceId
+  /// What it is.
+  kind: SourceKind
+  /// The name a member gave it in the space, which everyone who views the space sees.
+  label?: String
+  /// A repository's id, when visible.
+  repository?: RepositoryId
+  /// A folder's facet, whose file methods serve it, when visible.
+  facet?: String
+  /// A folder's absolute path at its facet, when visible.
+  path?: String
+  /// A document's entity URI, or a repository's, when visible.
+  uri?: Uri
+  /// The source's own name, when visible.
+  title?: String
+  /// Whether the caller may reach the source itself, not only the space: view on a repository or an entity. A folder is visible to whoever views the space; the hub checks access to its facet. A source that isn't visible shows only its kind and label.
+  visible: Bool
+  /// When it was added.
+  created_at: Timestamp
+  /// Who added it.
+  created_by: Principal
+}
+
+/// A source to add to a space. A repository registered in a space is added to it by itself.
+AddSource: type {
+  /// The space.
+  space: SpaceId
+  /// What it is.
+  kind: SourceKind
+  /// Its name in the space, for everyone who views it. Absent: none, and callers who may see the source see its own name.
+  label?: String
+  /// A repository, which the caller may view.
+  repository?: RepositoryId
+  /// A folder's facet, a facet name that the client chose by its interface.
+  facet?: String
+  /// A folder's absolute path at its facet.
+  path?: String
+  /// A document's entity URI, which the caller may view.
+  uri?: Uri
+}
+
+/// Changes to a space's source.
+UpdateSource: type {
+  /// The source.
+  id: SourceId
+  /// A new label. Empty: none.
+  label?: String
+  /// A new place in the space's list, from 0.
+  position?: u64
+}
+
+magpie_sources_v1: sparrow.interface("magpie.sources", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(repositories, id = 0, name = "Repositories") {
+    register = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    repository = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    repositories = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    update_repository = method<unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    remove_repository = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(changes, id = 1, name = "Changes") {
+    create_change = method<unwrap>(20) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    change = method<idempotent, unwrap>(21) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    changes = method<idempotent, unwrap>(22) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    update_change = method<unwrap>(23) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    review = method<unwrap>(24) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    comment = method<unwrap>(25) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    comments = method<idempotent, unwrap>(26) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(statuses, id = 2, name = "Statuses") {
+    post_status = method<unwrap>(40) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    statuses = method<idempotent, unwrap>(41) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(actions, id = 3, name = "Actions") {
+    declare_action = method<unwrap>(60) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    remove_action = method<idempotent, unwrap>(61) {
+      annotation("sparrow.level", "use")
+    }
+    actions = method<idempotent, unwrap>(62) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    invoke = method<unwrap>(63) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    invocations = method(64) {
+      annotation("sparrow.level", "use")
+    }
+    resolve = method<idempotent, unwrap>(65) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(66) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(timeline, id = 4, name = "Timeline") {
+    append_event = method<unwrap>(80) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    events = method<idempotent, unwrap>(81) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    watch_events = method<unwrap>(82) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(spaces, id = 5, name = "Spaces") {
+    add_source = method<unwrap>(100) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    sources = method<idempotent, unwrap>(101) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    update_source = method<unwrap>(102) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    remove_source = method<idempotent, unwrap>(103) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  SpaceId = alias(71)
+  Level = enum(76, sigils = [64, 65, 66])
+  Value = union(79)
+  ValueMap = alias(80)
+  RepositoryId = alias(128)
+  ChangeId = alias(129)
+  Repository = struct(130)
+  RegisterRepository = struct(131)
+  UpdateRepository = struct(132)
+  RepositoryQuery = struct(133)
+  ChangeCategory = enum(134, sigils = [128, 129, 130])
+  Verdict = enum(135, sigils = [131, 132, 133])
+  Reviewer = struct(136)
+  External = struct(137)
+  Change = struct(138)
+  CreateChange = struct(139)
+  UpdateChange = struct(140)
+  ChangeQuery = struct(141)
+  ChangePage = struct(142)
+  Review = struct(143)
+  PostComment = struct(144)
+  Comment = struct(145)
+  TargetKind = enum(146, sigils = [134, 135, 136, 137])
+  Target = struct(147)
+  StatusState = enum(148, sigils = [138, 139, 140, 141, 142, 143, 144])
+  PostStatus = struct(149)
+  Status = struct(150)
+  FieldKind = enum(151, sigils = [145, 146, 147, 148, 149, 150, 151, 152])
+  FormField = struct(152)
+  DeclareAction = struct(153)
+  Action = struct(154)
+  ActionRef = struct(155)
+  Invoke = struct(156)
+  InvocationState = enum(157, sigils = [153, 154, 155])
+  Invocation = struct(158)
+  Resolve = struct(159)
+  AppendEvent = struct(160)
+  Event = struct(161)
+  EventQuery = struct(162)
+  EventPage = struct(163)
+  SourceId = alias(164)
+  SourceKind = enum(165, sigils = [156, 157, 158])
+  Source = struct(166)
+  AddSource = struct(167)
+  UpdateSource = struct(168)
+}

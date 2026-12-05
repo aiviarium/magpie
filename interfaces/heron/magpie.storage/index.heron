@@ -1,0 +1,125 @@
+// magpie.storage 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Stored values.
+storage: service {
+  /// A stored value and its revision, or nothing.
+  get(request: StorageKey): call(Entry | Null)
+  /// Stores a value and answers its new revision.
+  set(request: StorageSet): call(u64)
+  /// Removes a value, and answers whether there was one.
+  delete(request: StorageDelete): call(Bool)
+  /// The stored values whose keys start with a prefix.
+  list(request: StorageList): call(EntryPage)
+}
+
+/// Whose a stored value is.
+StorageScope: enum {
+  /// The installation's.
+  global: Self
+  /// A space's.
+  space: Self
+  /// The caller's own.
+  user: Self
+}
+
+/// A stored value's key.
+StorageKey: type {
+  /// The caller's namespace, such as its app.
+  namespace: String
+  /// Whose it is.
+  scope: StorageScope
+  /// The space, for scope space.
+  space?: SpaceId
+  /// The key.
+  key: String
+}
+
+/// A stored value.
+Entry: type {
+  /// Its key.
+  key: String
+  /// Its value.
+  value: Value
+  /// Its revision, from 1.
+  revision: u64
+  /// When it was stored.
+  updated_at: Timestamp
+}
+
+/// A value to store.
+StorageSet: type {
+  /// Its key.
+  key: StorageKey
+  /// Its value.
+  value: Value
+  /// Only while the key is at this revision; 0 for a key not there yet.
+  if_revision?: u64
+}
+
+/// A value to remove.
+StorageDelete: type {
+  /// Its key.
+  key: StorageKey
+  /// Only while the key is at this revision.
+  if_revision?: u64
+}
+
+/// Stored values by prefix, in key order.
+StorageList: type {
+  /// The caller's namespace.
+  namespace: String
+  /// Whose.
+  scope: StorageScope
+  /// The space, for scope space.
+  space?: SpaceId
+  /// Keys that start with this.
+  prefix: String
+  /// Keys after this one.
+  after?: String
+  /// At most this many.
+  limit?: u64
+}
+
+/// Stored values, in key order.
+EntryPage: type {
+  /// The values.
+  entries: List(Entry)
+  /// The last key, to pass as after.
+  next?: String
+}
+
+magpie_storage_v1: sparrow.interface("magpie.storage", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(storage, id = 0, name = "Storage") {
+    get = method<idempotent, unwrap>(0) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    set = method<unwrap>(1) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied", "aborted"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<unwrap>(2) {
+      annotation("magpie.errors", ["permission_denied", "aborted"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  SpaceId = alias(71)
+  Value = union(79)
+  ValueMap = alias(80)
+  StorageScope = enum(128, sigils = [128, 129, 130])
+  StorageKey = struct(129)
+  Entry = struct(130)
+  StorageSet = struct(131)
+  StorageDelete = struct(132)
+  StorageList = struct(133)
+  EntryPage = struct(134)
+}

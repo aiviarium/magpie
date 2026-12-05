@@ -1,0 +1,718 @@
+// magpie.data 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Reading and writing rows.
+rows: service {
+  /// A page of the rows the caller may read that match.
+  find(request: Query): call(RowPage)
+  /// How many rows the caller may read match.
+  count(request: CountQuery): call(u64)
+  /// Grouped counts, sums, averages and extremes over the rows the caller may read.
+  aggregate(request: Aggregate): call(List(AggregateRow))
+  /// Rows by id, leaving out those the caller may not read.
+  get(request: GetRows): call(List(Row))
+  /// Inserts a row.
+  insert(request: Insert): call(Row)
+  /// Changes fields of a row.
+  update(request: Update): call(Row)
+  /// Inserts a row, or updates the one whose on fields match.
+  upsert(request: Upsert): call(Row)
+  /// Deletes a row: to the trash when the collection has one, for good with purge.
+  delete(request: Delete): call(Row)
+  /// Takes a row out of the trash.
+  restore(request: Restore): call(Row)
+  /// Writes, topic messages and jobs in one transaction. A problem's path starts with the op's index.
+  batch(request: Batch): call(List(OpResult))
+  /// Imports up to 500 rows in one transaction, reporting the rows that fail by index.
+  import_op(request: Import): call(ImportResult)
+  /// A row's changes, field by field, newest first.
+  history(request: HistoryRequest): call(HistoryPage)
+  /// The collections and their fields.
+  collections(request: CollectionsQuery): call(List(CollectionInfo))
+}
+
+/// Results that stay current, and the change feed.
+live: service {
+  /// A query whose result stays current: its first page, then each change, until the caller ends the call.
+  live(request: Query): call(Stream(LiveEvent))
+  /// Every change of the caller's own collections, from a position, until the caller ends the call.
+  changes(request: FeedRequest): call(Stream(FeedEvent))
+}
+
+/// A collection: its namespace, which is the app that declares it, and its name.
+CollectionRef: type {
+  /// The app, such as notes.
+  namespace: String
+  /// The collection, such as items.
+  name: String
+}
+
+/// A row of a collection.
+Row: type {
+  /// Its id.
+  id: RecordId
+  /// Its revision, from 1. Log collections have none: 0.
+  rev: u64
+  /// Its space, in a space-scoped collection.
+  space?: SpaceId
+  /// Its person, in a user-scoped collection.
+  user?: UserId
+  /// Its position, in a log collection.
+  seq?: u64
+  /// When it was made.
+  created_at: Timestamp
+  /// Who made it.
+  created_by: Principal
+  /// When it last changed.
+  updated_at?: Timestamp
+  /// Who last changed it.
+  updated_by?: Principal
+  /// When it went to the trash.
+  deleted_at?: Timestamp
+  /// Its fields, as the collection declares them.
+  values: ValueMap
+}
+
+/// A structured filter (FILTER.md). Unknown fields and operators are refused with invalid_argument.
+Where: union {
+  /// All must match. An empty list matches everything.
+  and: List(Where)
+  /// At least one must match. An empty list matches nothing.
+  or: List(Where)
+  /// Must not match.
+  not: Where
+  /// A condition on one field.
+  field: FieldCondition
+}
+
+/// A condition on one field. Several operators are combined with AND.
+FieldCondition: type {
+  /// The field, or a system field such as id, spaceId, createdAt or rev.
+  field: String
+  /// The operators.
+  condition: Condition
+}
+
+/// Operators on a field's value v. A missing field counts as null.
+Condition: type {
+  /// v equals it. Null: v is null.
+  eq?: Value
+  /// v differs from it. Nulls count as different.
+  ne?: Value
+  /// v equals one of them, up to 1000.
+  in?: List(Value)
+  /// v equals none of them.
+  nin?: List(Value)
+  /// v is less.
+  lt?: Value
+  /// v is less or equal.
+  lte?: Value
+  /// v is greater.
+  gt?: Value
+  /// v is greater or equal.
+  gte?: Value
+  /// v is a list holding every one of them. refs fields only.
+  contains?: List(Value)
+}
+
+/// An ordering by one field.
+Order: type {
+  /// The field.
+  field: String
+  /// Largest first.
+  descending: Bool
+}
+
+/// Rows to find.
+Query: type {
+  /// The collection.
+  collection: CollectionRef
+  /// In these spaces, for a space-scoped collection. Empty: every space the caller may read.
+  spaces: List(SpaceId)
+  /// Only rows that match.
+  where?: Where
+  /// Only rows whose search fields match these words, best first unless orderBy is given.
+  search?: String
+  /// The order. Empty: by id, or by relevance with search.
+  order_by: List(Order)
+  /// Only these fields of values. Empty: all.
+  select: List(String)
+  /// Reference fields whose rows to send along in included.
+  include: List(String)
+  /// Rows in the trash instead.
+  trashed: Bool
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A row a reference field points at.
+IncludedRow: type {
+  /// Its collection.
+  collection: CollectionRef
+  /// The row.
+  row: Row
+}
+
+/// A page of rows.
+RowPage: type {
+  /// The rows the caller may read.
+  rows: List(Row)
+  /// The rows their include fields point at.
+  included: List(IncludedRow)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// Rows to count.
+CountQuery: type {
+  /// The collection.
+  collection: CollectionRef
+  /// In these spaces.
+  spaces: List(SpaceId)
+  /// Only rows that match.
+  where?: Where
+  /// Only rows that match these words.
+  search?: String
+  /// Rows in the trash instead.
+  trashed: Bool
+}
+
+/// An aggregate function.
+MeasureOp: enum {
+  /// How many rows.
+  count: Self
+  /// The sum of a field.
+  sum: Self
+  /// The average of a field.
+  avg: Self
+  /// The smallest value of a field.
+  min: Self
+  /// The largest value of a field.
+  max: Self
+}
+
+/// One aggregate to compute.
+Measure: type {
+  /// The function.
+  op: MeasureOp
+  /// Its field. Absent for count.
+  field?: String
+  /// Its name in the result.
+  as: String
+}
+
+/// Grouped aggregates over the rows the caller may read.
+Aggregate: type {
+  /// The collection.
+  collection: CollectionRef
+  /// In these spaces.
+  spaces: List(SpaceId)
+  /// Only rows that match.
+  where?: Where
+  /// Fields to group by. Empty: one group.
+  group_by: List(String)
+  /// What to compute.
+  measures: List(Measure)
+  /// The order of the groups, by group field or measure name.
+  order_by: List(Order)
+  /// At most this many groups.
+  limit?: u64
+}
+
+/// One group.
+AggregateRow: type {
+  /// The group fields' values.
+  group: ValueMap
+  /// The measures, by name.
+  values: ValueMap
+}
+
+/// Rows by id.
+GetRows: type {
+  /// The collection.
+  collection: CollectionRef
+  /// The ids, at most 1000.
+  ids: List(RecordId)
+  /// Also rows in the trash.
+  trashed: Bool
+}
+
+/// A row to insert.
+Insert: type {
+  /// The collection.
+  collection: CollectionRef
+  /// Its space, for a space-scoped collection.
+  space?: SpaceId
+  /// Its fields.
+  values: ValueMap
+  /// Retrying with the same key gives the row the first call made.
+  idempotency_key?: String
+}
+
+/// A change to one field that does not need its old value.
+FieldOpKind: enum {
+  /// Add value to a number.
+  increment: Self
+  /// Add value to the end of a list.
+  append: Self
+  /// Remove every element equal to value from a list.
+  remove_value: Self
+  /// Make the field null.
+  unset: Self
+}
+
+/// One change to a field.
+FieldOp: type {
+  /// The field.
+  field: String
+  /// What to do.
+  op: FieldOpKind
+  /// Its operand.
+  value?: Value
+}
+
+/// Changes to a row.
+Update: type {
+  /// The collection.
+  collection: CollectionRef
+  /// The row.
+  id: RecordId
+  /// Fields to set.
+  patch: ValueMap
+  /// Changes that need no old value, applied after patch.
+  ops: List(FieldOp)
+  /// Only while the row is at this revision. aborted otherwise, with the current one.
+  if_rev?: u64
+  /// Retrying with the same key changes nothing more.
+  idempotency_key?: String
+}
+
+/// A row to insert, or to update when one matches.
+Upsert: type {
+  /// The collection.
+  collection: CollectionRef
+  /// Its space.
+  space?: SpaceId
+  /// The fields that identify it, which need a unique index.
+  on: List(String)
+  /// Its fields.
+  values: ValueMap
+}
+
+/// A row to delete.
+Delete: type {
+  /// The collection.
+  collection: CollectionRef
+  /// The row.
+  id: RecordId
+  /// Delete it for good, from the trash too. Needs manage on it.
+  purge: Bool
+  /// Only while the row is at this revision.
+  if_rev?: u64
+}
+
+/// A row to take out of the trash.
+Restore: type {
+  /// The collection.
+  collection: CollectionRef
+  /// The row.
+  id: RecordId
+}
+
+/// A message for a durable topic, published only if the transaction commits.
+TopicPublish: type {
+  /// The topic, one the caller owns.
+  topic: String
+  /// The message.
+  payload: Value
+}
+
+/// A job to enqueue only if the transaction commits.
+JobEnqueue: type {
+  /// Its kind.
+  kind: String
+  /// Its parameters.
+  params: ValueMap
+  /// What it works on.
+  subject?: Uri
+}
+
+/// One write of a batch.
+Op: union {
+  /// Insert a row.
+  insert: Insert
+  /// Change a row.
+  update: Update
+  /// Insert or update a row.
+  upsert: Upsert
+  /// Delete a row.
+  delete: Delete
+  /// Restore a row.
+  restore: Restore
+  /// Publish to a topic.
+  publish: TopicPublish
+  /// Enqueue a job.
+  enqueue: JobEnqueue
+}
+
+/// Writes in one transaction: all of them or none.
+Batch: type {
+  /// The writes, in order, at most 500.
+  ops: List(Op)
+  /// Retrying with the same key gives the first call's results.
+  idempotency_key?: String
+}
+
+/// What one write of a batch gave.
+OpResult: union {
+  /// The row as it is now.
+  row: Row
+  /// The message's position on its topic.
+  published: u64
+  /// The job.
+  job: JobRef
+}
+
+/// How an import treats rows.
+ImportMode: enum {
+  /// Insert every row.
+  insert: Self
+  /// Update the row whose on fields match, or insert.
+  upsert: Self
+}
+
+/// Rows to import in one transaction.
+Import: type {
+  /// The collection.
+  collection: CollectionRef
+  /// Their space.
+  space?: SpaceId
+  /// The rows' fields, at most 500.
+  rows: List(ValueMap)
+  /// How to treat them.
+  mode: ImportMode
+  /// The fields that identify a row, for upsert.
+  on: List(String)
+}
+
+/// A row that was not imported.
+ImportFailure: type {
+  /// Its index in rows.
+  index: u64
+  /// Why.
+  failure: Failure
+}
+
+/// How an import went. Rows that fail are skipped; the rest commit.
+ImportResult: type {
+  /// Rows inserted.
+  inserted: u64
+  /// Rows updated.
+  updated: u64
+  /// Rows that failed.
+  failed: List(ImportFailure)
+}
+
+/// A row's history, newest first.
+HistoryRequest: type {
+  /// The collection.
+  collection: CollectionRef
+  /// The row.
+  id: RecordId
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A field's value before and after.
+Change: type {
+  /// Before. Absent: the field was not set.
+  before?: Value
+  /// After. Absent: the field was removed.
+  after?: Value
+}
+
+/// One change of a row.
+HistoryEntry: type {
+  /// The revision it made.
+  rev: u64
+  /// When.
+  at: Timestamp
+  /// Who.
+  by: Principal
+  /// The fields it changed.
+  changes: Map(String, Change)
+}
+
+/// A page of a row's history.
+HistoryPage: type {
+  /// The changes, newest first.
+  entries: List(HistoryEntry)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// What a collection holds.
+CollectionKind: enum {
+  /// Rows that change, with revisions, history and maybe a trash.
+  table: Self
+  /// Rows that are only appended, with a seq.
+  log: Self
+}
+
+/// Whom a collection's rows belong to.
+CollectionScope: enum {
+  /// A space; access follows the caller's level on it.
+  space: Self
+  /// A person; each sees only their own.
+  user: Self
+  /// The installation; access follows record grants.
+  global: Self
+}
+
+/// A field a collection declares.
+FieldInfo: type {
+  /// Its name.
+  name: String
+  /// Its type, such as text, integer, datetime, ref or json.
+  type: String
+  /// Whether it must have a value.
+  required: Bool
+  /// For a ref field, the scheme it points to.
+  ref_to?: String
+  /// For an enum field, its values.
+  values: List(String)
+}
+
+/// A collection and its fields.
+CollectionInfo: type {
+  /// Its name.
+  collection: CollectionRef
+  /// What it holds.
+  kind: CollectionKind
+  /// Whom its rows belong to.
+  scope: CollectionScope
+  /// Its fields.
+  fields: List(FieldInfo)
+  /// Whether deleted rows go to a trash.
+  trash: Bool
+  /// The fields search reads.
+  search_fields: List(String)
+}
+
+/// Which collections.
+CollectionsQuery: type {
+  /// Only this namespace's.
+  namespace?: String
+}
+
+/// How a row changed in a live query's result.
+LiveOp: enum {
+  /// It now matches.
+  added: Self
+  /// It still matches and changed.
+  changed: Self
+  /// It no longer matches, or is gone.
+  removed: Self
+}
+
+/// A change to a live query's result.
+RowChange: type {
+  /// How it changed.
+  op: LiveOp
+  /// The row.
+  id: RecordId
+  /// The row as it is now. Absent when removed.
+  row?: Row
+}
+
+/// One event of a live query.
+LiveEvent: union {
+  /// The first page of the result. Always the first event.
+  page: RowPage
+  /// A change to the result.
+  change: RowChange
+  /// The result can no longer be kept current; the next event is a new page.
+  reset: Precondition
+}
+
+/// What happened to a row.
+ChangeOp: enum {
+  /// It was inserted.
+  insert: Self
+  /// It was changed.
+  update: Self
+  /// It went to the trash, or was deleted.
+  delete: Self
+  /// It came out of the trash.
+  restore: Self
+  /// It was deleted for good.
+  purge: Self
+}
+
+/// Which changes to follow.
+FeedRequest: type {
+  /// These collections, which must be the caller's own namespace's.
+  collections: List(CollectionRef)
+  /// Changes after this position. Absent: from now.
+  after?: u64
+}
+
+/// A change of a row, on the change feed.
+FeedEvent: type {
+  /// Its position on the feed, to resume after.
+  seq: u64
+  /// The collection.
+  collection: CollectionRef
+  /// What happened.
+  op: ChangeOp
+  /// The row.
+  id: RecordId
+  /// Its space.
+  space?: SpaceId
+  /// When.
+  at: Timestamp
+  /// Who.
+  by: Principal
+  /// The row as it is now. Absent when it was deleted.
+  row?: Row
+}
+
+magpie_data_v1: sparrow.interface("magpie.data", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(rows, id = 0, name = "Rows") {
+    find = method<idempotent, unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    count = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    aggregate = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    insert = method<unwrap>(4) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    update = method<unwrap>(5) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "aborted"])
+      annotation("sparrow.level", "use")
+    }
+    upsert = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<unwrap>(7) {
+      annotation("magpie.errors", ["not_found", "permission_denied", "aborted"])
+      annotation("sparrow.level", "use")
+    }
+    restore = method<idempotent, unwrap>(8) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    batch = method<unwrap>(9) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "aborted"])
+      annotation("sparrow.level", "use")
+    }
+    import_op = method<unwrap>(10, name = "import") {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    history = method<idempotent, unwrap>(11) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    collections = method<idempotent, unwrap>(12) {
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(live, id = 1, name = "Live") {
+    live = method<unwrap>(20) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    changes = method<unwrap>(21) {
+      annotation("magpie.errors", ["permission_denied", "out_of_range"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  JobId = alias(69)
+  UserId = alias(70)
+  SpaceId = alias(71)
+  RecordId = alias(74)
+  Level = enum(76, sigils = [64, 65, 66])
+  JobRef = struct(78)
+  Value = union(79)
+  ValueMap = alias(80)
+  Problem = struct(81)
+  ErrorDetail = union(82)
+  Precondition = struct(83)
+  Conflict = struct(84)
+  Missing = struct(85)
+  Denied = struct(86)
+  Retry = struct(87)
+  Failure = struct(88)
+  CollectionRef = struct(128)
+  Row = struct(129)
+  Where = union(130)
+  FieldCondition = struct(131)
+  Condition = struct(132)
+  sparse(Condition)
+  Order = struct(133)
+  Query = struct(134)
+  IncludedRow = struct(135)
+  RowPage = struct(136)
+  CountQuery = struct(137)
+  MeasureOp = enum(138, sigils = [128, 129, 130, 131, 132])
+  Measure = struct(139)
+  Aggregate = struct(140)
+  AggregateRow = struct(141)
+  GetRows = struct(142)
+  Insert = struct(143)
+  FieldOpKind = enum(144, sigils = [133, 134, 135, 136])
+  FieldOp = struct(145)
+  Update = struct(146)
+  Upsert = struct(147)
+  Delete = struct(148)
+  Restore = struct(149)
+  TopicPublish = struct(150)
+  JobEnqueue = struct(151)
+  Op = union(152)
+  Batch = struct(153)
+  OpResult = union(154)
+  ImportMode = enum(155, sigils = [137, 138])
+  Import = struct(156)
+  ImportFailure = struct(157)
+  ImportResult = struct(158)
+  HistoryRequest = struct(159)
+  Change = struct(160)
+  HistoryEntry = struct(161)
+  HistoryPage = struct(162)
+  CollectionKind = enum(163, sigils = [139, 140])
+  CollectionScope = enum(164, sigils = [141, 142, 143])
+  FieldInfo = struct(165)
+  CollectionInfo = struct(166)
+  CollectionsQuery = struct(167)
+  LiveOp = enum(168, sigils = [144, 145, 146])
+  RowChange = struct(169)
+  LiveEvent = union(170)
+  ChangeOp = enum(171, sigils = [147, 148, 149, 150, 151])
+  FeedRequest = struct(172)
+  FeedEvent = struct(173)
+}

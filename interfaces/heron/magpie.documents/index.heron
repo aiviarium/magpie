@@ -1,0 +1,317 @@
+// magpie.documents 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Documents and their content.
+documents: service {
+  /// Makes a document attached to an entity.
+  create(request: CreateDocument): call(DocumentInfo)
+  /// A document's record and the caller's level on it.
+  get(request: DocumentId): call(DocumentInfo)
+  /// The documents attached to an entity, in their order.
+  list(request: Uri): call(List(DocumentInfo))
+  /// Changes a document's title or place. Needs use on it; moving a page to another parent needs use there too, and manage on the page when the parent is in another space.
+  update(request: UpdateDocument): call(DocumentInfo)
+  /// Deletes a document. Needs manage on it.
+  delete(request: DocumentId): call
+  /// A document's content as Markdown, ProseMirror JSON or text.
+  read(request: ReadDocument): call(DocumentContent)
+  /// Edits a document on the server, merged with live edits.
+  edit(request: EditDocument): call(Edited)
+  /// Opens a document for live editing: Yjs messages as byte streams both ways.
+  sync(request: SyncRequest): call(SyncStream)
+  /// A document's saved versions, newest first.
+  versions(request: DocumentId): call(List(Version))
+  /// Saves the document's state now as a named version.
+  save_version(request: SaveVersion): call(Version)
+  /// Makes a saved version the document's state again, saving the state before it as a version.
+  restore(request: RestoreVersion): call(Version)
+  /// Converts content between Markdown, ProseMirror JSON and text.
+  convert(request: Convert): call(Content)
+}
+
+/// A document's id, a UUIDv7.
+DocumentId = Uuid
+
+/// A document's record.
+DocumentInfo: type {
+  /// Its id.
+  id: DocumentId
+  /// Its URI, as an entity.
+  uri: Uri
+  /// Its title.
+  title: String
+  /// The entity it is attached to.
+  parent: Uri
+  /// Its space.
+  space?: SpaceId
+  /// When it was made.
+  created_at: Timestamp
+  /// Who made it.
+  created_by: Principal
+  /// When it last changed.
+  updated_at: Timestamp
+  /// The caller's level on it.
+  level: Level
+  /// Its place among the documents attached to the same entity, which lists sort by: compare ranks byte by byte. Magpie always sends it.
+  rank?: String
+}
+
+/// A document's content in one format.
+Content: union {
+  /// Markdown.
+  markdown: String
+  /// ProseMirror JSON.
+  prosemirror: Value
+  /// Plain text.
+  text: String
+}
+
+/// A format of content.
+Format: enum {
+  /// Markdown.
+  markdown: Self
+  /// ProseMirror JSON.
+  prosemirror: Self
+  /// Plain text.
+  text: Self
+}
+
+/// A document to make.
+CreateDocument: type {
+  /// The entity to attach it to.
+  parent: Uri
+  /// Its space. The parent's by default.
+  space?: SpaceId
+  /// Its title.
+  title: String
+  /// Its first content.
+  content?: Content
+}
+
+/// Changes to a document's record, and moves.
+UpdateDocument: type {
+  /// The document.
+  id: DocumentId
+  /// A new title.
+  title?: String
+  /// A space or document to move a page to. A page is a document attached to a space or a document; others stay with their entity.
+  parent?: Uri
+  /// Puts it right after this document of the same parent.
+  after?: DocumentId
+  /// Puts it right before this document of the same parent. With after, between the two. With neither, a page moved to a new parent goes last.
+  before?: DocumentId
+}
+
+/// A document's content to read.
+ReadDocument: type {
+  /// The document.
+  id: DocumentId
+  /// In this format.
+  format: Format
+  /// At this saved version. Absent: as it is now.
+  version?: Uuid
+}
+
+/// A document's content.
+DocumentContent: type {
+  /// The document.
+  id: DocumentId
+  /// Its title.
+  title: String
+  /// Its content.
+  content: Content
+}
+
+/// Content to insert after a heading.
+InsertAt: type {
+  /// The heading's text.
+  after: String
+  /// The content.
+  content: Content
+}
+
+/// A section's new content.
+SetSection: type {
+  /// The section's heading. It is added at the end when missing.
+  heading: String
+  /// Its new content, under the heading.
+  content: Content
+}
+
+/// An edit made on the server, merged with live edits.
+EditOp: union {
+  /// Replace everything.
+  replace: Content
+  /// Add at the end.
+  append: Content
+  /// Insert after a heading.
+  insert: InsertAt
+  /// Replace a section.
+  set_section: SetSection
+}
+
+/// Edits to make, as the caller.
+EditDocument: type {
+  /// The document.
+  id: DocumentId
+  /// The edits, in order.
+  ops: List(EditOp)
+}
+
+/// What edits did.
+Edited: type {
+  /// How many blocks the document has now.
+  blocks: u64
+}
+
+/// Opening a document for live editing.
+SyncRequest: type {
+  /// The document.
+  id: DocumentId
+  /// Yjs sync and awareness messages from the caller, until it ends the call.
+  data: sparrow.ByteStream
+}
+
+/// A document open for live editing.
+SyncStream: type {
+  /// The document.
+  document: DocumentInfo
+  /// Whether the caller's updates are refused, for one with view only.
+  read_only: Bool
+  /// Yjs sync and awareness messages to the caller, starting with the server's state vector.
+  data: sparrow.ByteStream
+}
+
+/// Why a version was saved.
+VersionKind: enum {
+  /// Saved by itself, from time to time.
+  auto: Self
+  /// Saved by someone, with a name.
+  named: Self
+  /// The state before a restore.
+  restore: Self
+}
+
+/// A saved version of a document.
+Version: type {
+  /// Its id.
+  id: Uuid
+  /// The document.
+  document: DocumentId
+  /// Its name.
+  name?: String
+  /// Why it was saved.
+  kind: VersionKind
+  /// When.
+  created_at: Timestamp
+  /// Who.
+  created_by: Principal
+  /// Its size in bytes.
+  size: u64
+}
+
+/// Saving a version now.
+SaveVersion: type {
+  /// The document.
+  id: DocumentId
+  /// Its name.
+  name: String
+}
+
+/// Going back to a version.
+RestoreVersion: type {
+  /// The document.
+  id: DocumentId
+  /// The version.
+  version: Uuid
+}
+
+/// Content to convert, with no document.
+Convert: type {
+  /// The content.
+  content: Content
+  /// The format to convert to.
+  to: Format
+}
+
+magpie_documents_v1: sparrow.interface("magpie.documents", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(documents, id = 0, name = "Documents") {
+    create = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(2) {
+      annotation("sparrow.level", "use")
+    }
+    update = method<unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    read = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    edit = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    sync = method<unwrap>(7) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    versions = method<idempotent, unwrap>(8) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    save_version = method<unwrap>(9) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    restore = method<unwrap>(10) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    convert = method<idempotent, unwrap>(11) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  SpaceId = alias(71)
+  Level = enum(76, sigils = [64, 65, 66])
+  Value = union(79)
+  ValueMap = alias(80)
+  DocumentId = alias(128)
+  DocumentInfo = struct(129)
+  Content = union(130)
+  Format = enum(131, sigils = [128, 129, 130])
+  CreateDocument = struct(132)
+  UpdateDocument = struct(133)
+  ReadDocument = struct(134)
+  DocumentContent = struct(135)
+  InsertAt = struct(136)
+  SetSection = struct(137)
+  EditOp = union(138)
+  EditDocument = struct(139)
+  Edited = struct(140)
+  SyncRequest = struct(141)
+  SyncStream = struct(142)
+  VersionKind = enum(143, sigils = [131, 132, 133])
+  Version = struct(144)
+  SaveVersion = struct(145)
+  RestoreVersion = struct(146)
+  Convert = struct(147)
+}

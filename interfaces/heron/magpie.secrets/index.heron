@@ -1,0 +1,103 @@
+// magpie.secrets 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Secrets.
+secrets: service {
+  /// The secrets the caller may see, without their values.
+  list(request: SecretQuery): call(List(SecretInfo))
+  /// A secret's value: a global one for its namespace's owner or an administrator, a person's for that person.
+  get(request: SecretKey): call(Bytes)
+  /// Sets a secret. Its value is sealed.
+  set(request: SetSecret): call
+  /// Removes a secret.
+  delete(request: SecretKey): call
+  /// Gives a secret another name.
+  rename(request: RenameSecret): call
+}
+
+/// Whose a secret is.
+SecretScope: enum {
+  /// The namespace's, for the installation.
+  global: Self
+  /// The caller's own.
+  user: Self
+}
+
+/// A secret.
+SecretKey: type {
+  /// The app, or magpie for the installation's own.
+  namespace: String
+  /// Its name.
+  name: String
+  /// Whose.
+  scope: SecretScope
+}
+
+/// A secret, without its value.
+SecretInfo: type {
+  /// Which.
+  key: SecretKey
+  /// When it was set.
+  updated_at: Timestamp
+  /// Who set it.
+  updated_by: Principal
+}
+
+/// Which secrets.
+SecretQuery: type {
+  /// Only this namespace's.
+  namespace?: String
+  /// Only this scope's.
+  scope?: SecretScope
+}
+
+/// A secret to set, new or changed.
+SetSecret: type {
+  /// Which.
+  key: SecretKey
+  /// Its value.
+  value: Bytes
+}
+
+/// A secret to rename.
+RenameSecret: type {
+  /// Which.
+  key: SecretKey
+  /// Its new name.
+  name: String
+}
+
+magpie_secrets_v1: sparrow.interface("magpie.secrets", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(secrets, id = 0, name = "Secrets") {
+    list = method<idempotent, unwrap>(0) {
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    set = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    rename = method<unwrap>(4) {
+      annotation("magpie.errors", ["not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  SecretScope = enum(128, sigils = [128, 129])
+  SecretKey = struct(129)
+  SecretInfo = struct(130)
+  SecretQuery = struct(131)
+  SetSecret = struct(132)
+  RenameSecret = struct(133)
+}

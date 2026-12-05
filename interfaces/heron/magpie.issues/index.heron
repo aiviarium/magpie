@@ -1,0 +1,714 @@
+// magpie.issues 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Issues.
+issues: service {
+  /// Makes an issue, numbered in its space.
+  create(request: CreateIssue): call(Issue)
+  /// One issue.
+  get(request: IssueRef): call(Issue)
+  /// Changes an issue.
+  update(request: UpdateIssue): call(Issue)
+  /// Moves an issue in the manual order, and to a state.
+  move(request: MoveIssue): call(Issue)
+  /// Deletes an issue with its comments, activity and description. Needs manage on its space.
+  delete(request: IssueId): call
+  /// The issues that match, in an order.
+  list(request: IssueQuery): call(IssuePage)
+  /// The issues that match, then each change to them, until the caller ends the call. A grant that changes what the caller may view starts it over.
+  watch(request: IssueFilter): call(Stream(IssueEvent))
+  /// Adds a relation between two issues.
+  relate(request: Relate): call(Issue)
+  /// Takes a relation away.
+  unrelate(request: Relate): call(Issue)
+  /// Tells the caller of the issue's changes from now on. Who makes an issue, works on it, comments or is mentioned is subscribed already.
+  subscribe(request: IssueId): call(Issue)
+  /// Stops telling the caller of the issue's changes.
+  unsubscribe(request: IssueId): call(Issue)
+  /// What happened to an issue, oldest first.
+  history(request: HistoryQuery): call(HistoryPage)
+  /// A space's workflow states, in order, from its settings.
+  states(request: SpaceId): call(List(WorkflowState))
+}
+
+/// Comments on issues.
+comments: service {
+  /// Writes a comment, and tells those subscribed and those it mentions.
+  comment(request: AddComment): call(Comment)
+  /// Changes a comment's text.
+  edit_comment(request: EditComment): call(Comment)
+  /// Deletes a comment and its answers. Its writer, or manage on the space.
+  delete_comment(request: CommentId): call
+  /// An issue's comments, oldest first.
+  comments(request: IssueId): call(List(Comment))
+}
+
+/// Labels of issues.
+labels: service {
+  /// A space's labels, by name.
+  labels(request: SpaceId): call(List(Label))
+  /// Makes a label.
+  create_label(request: CreateLabel): call(Label)
+  /// Changes a label.
+  update_label(request: UpdateLabel): call(Label)
+  /// Deletes a label and takes it off its issues.
+  delete_label(request: Uuid): call
+}
+
+/// Cycles of a space.
+cycles: service {
+  /// A space's cycles, by number.
+  cycles(request: SpaceId): call(List(Cycle))
+  /// Makes a cycle, numbered in its space.
+  create_cycle(request: CreateCycle): call(Cycle)
+  /// Changes a cycle.
+  update_cycle(request: UpdateCycle): call(Cycle)
+  /// Deletes a cycle; its issues keep going without one.
+  delete_cycle(request: Uuid): call
+}
+
+/// Saved views of issues.
+views: service {
+  /// A space's shared views and the caller's own, by name.
+  views(request: SpaceId): call(List(View))
+  /// Saves a view, new or changed.
+  save_view(request: SaveView): call(View)
+  /// Deletes a view: its owner, or manage on the space for a shared one.
+  delete_view(request: Uuid): call
+}
+
+/// An issue's id, a UUIDv7.
+IssueId = Uuid
+
+/// An issue, by id or by key.
+IssueRef: union {
+  /// By id.
+  id: IssueId
+  /// By key, such as ROOK-12.
+  key: String
+}
+
+/// What a workflow state means, whatever it is called.
+StateCategory: enum {
+  /// Not planned yet.
+  backlog: Self
+  /// Planned, not started.
+  unstarted: Self
+  /// Being worked on, or reviewed.
+  started: Self
+  /// Done.
+  completed: Self
+  /// Not going to be done.
+  canceled: Self
+}
+
+/// How urgent an issue is.
+Priority: enum {
+  /// No priority.
+  none: Self
+  /// Urgent.
+  urgent: Self
+  /// High.
+  high: Self
+  /// Medium.
+  medium: Self
+  /// Low.
+  low: Self
+}
+
+/// How one issue relates to another, seen from the first.
+RelationKind: enum {
+  /// It blocks the other.
+  blocks: Self
+  /// The other blocks it.
+  blocked_by: Self
+  /// They are related.
+  related: Self
+  /// It duplicates the other.
+  duplicates: Self
+  /// The other duplicates it.
+  duplicated_by: Self
+}
+
+/// A relation to another issue.
+Relation: type {
+  /// How it relates, seen from this issue.
+  kind: RelationKind
+  /// The other issue.
+  issue: IssueId
+  /// The other issue's key.
+  key: String
+}
+
+/// A state of a space's workflow, from the setting magpie.issues.states.
+WorkflowState: type {
+  /// Its id, which issues store.
+  id: String
+  /// Its name.
+  name: String
+  /// What it means.
+  category: StateCategory
+  /// Its colour, such as #4c9aff.
+  color?: String
+}
+
+/// An issue.
+Issue: type {
+  /// Its id.
+  id: IssueId
+  /// Its URI as an entity: issue://\<32 hex>. issue://\<key> resolves to it too.
+  uri: Uri
+  /// Its key: the space's key and its number, such as ROOK-12.
+  key: String
+  /// Its number in the space, from 1, never reused.
+  number: u64
+  /// Its space.
+  space: SpaceId
+  /// Its title.
+  title: String
+  /// Its workflow state's id.
+  state: String
+  /// Its state's category. A state the workflow no longer has counts as unstarted.
+  category: StateCategory
+  /// Its priority.
+  priority: Priority
+  /// Its estimate, in the space's own unit, such as points.
+  estimate?: Float
+  /// When it is due: a date, YYYY-MM-DD.
+  due?: String
+  /// The cycle it is planned for.
+  cycle?: Uuid
+  /// The issue it is a sub-issue of.
+  parent?: IssueId
+  /// Its place in the space's manual order: issues sort by rank, as text, byte by byte.
+  rank: String
+  /// Who works on it.
+  assignees: List(Principal)
+  /// Its labels.
+  labels: List(Uuid)
+  /// Its relations to other issues.
+  relations: List(Relation)
+  /// The document that holds its description, in magpie.documents, attached to the issue.
+  description?: Uuid
+  /// Whether the caller is told of its changes.
+  subscribed: Bool
+  /// Who made it.
+  created_by: Principal
+  /// When it was made.
+  created_at: Timestamp
+  /// When it last changed.
+  updated_at: Timestamp
+  /// When it first moved to a started state.
+  started_at?: Timestamp
+  /// When it moved to a completed state, while it is in one.
+  completed_at?: Timestamp
+  /// When it moved to a canceled state, while it is in one.
+  canceled_at?: Timestamp
+  /// The caller's level on it, which is that on its space.
+  level: Level
+}
+
+/// An issue to make. Needs use on the space.
+CreateIssue: type {
+  /// Its space, which needs a key.
+  space: SpaceId
+  /// Its title.
+  title: String
+  /// Its description, as Markdown. It needs the documents' replica.
+  description?: String
+  /// Its state. The workflow's first state by default.
+  state?: String
+  /// Its priority. None by default.
+  priority?: Priority
+  /// Its estimate.
+  estimate?: Float
+  /// When it is due: YYYY-MM-DD.
+  due?: String
+  /// Its cycle, in the same space.
+  cycle?: Uuid
+  /// The issue it is a sub-issue of, in the same space.
+  parent?: IssueId
+  /// Who works on it.
+  assignees: List(Principal)
+  /// Its labels, of the same space.
+  labels: List(Uuid)
+}
+
+/// Changes to an issue. Absent fields stay. Needs use on its space.
+UpdateIssue: type {
+  /// The issue.
+  id: IssueId
+  /// A new title.
+  title?: String
+  /// A new state.
+  state?: String
+  /// A new priority.
+  priority?: Priority
+  /// A new estimate.
+  estimate?: Float
+  /// A new due date: YYYY-MM-DD.
+  due?: String
+  /// A new cycle.
+  cycle?: Uuid
+  /// A new parent.
+  parent?: IssueId
+  /// Who works on it now, in place of who did.
+  assignees?: List(Principal)
+  /// Its labels now.
+  labels?: List(Uuid)
+  /// Fields to empty: estimate, due, cycle or parent.
+  clear: List(String)
+}
+
+/// A new place in the manual order, as on a board. Needs use on its space.
+MoveIssue: type {
+  /// The issue.
+  id: IssueId
+  /// Put it right after this issue.
+  after?: IssueId
+  /// Put it right before this issue. With after, between the two. Neither: at the top.
+  before?: IssueId
+  /// Also move it to this state, as when it is dragged to another column.
+  state?: String
+}
+
+/// The order of a list.
+IssueSort: enum {
+  /// The manual order, by rank.
+  manual: Self
+  /// Newest first.
+  created: Self
+  /// Last changed first.
+  updated: Self
+  /// Urgent first, no priority last, then by rank.
+  priority: Self
+  /// Soonest due first, none last, then by rank.
+  due: Self
+}
+
+/// Which issues. Each list that is not empty must match; an empty one matches all.
+IssueFilter: type {
+  /// In these spaces. Empty: every space the caller may view.
+  spaces: List(SpaceId)
+  /// In these states.
+  states: List(String)
+  /// In states of these categories.
+  categories: List(StateCategory)
+  /// Of these priorities.
+  priorities: List(Priority)
+  /// Assigned to one of these people. user:me is the caller; none is no one.
+  assignees: List(Principal)
+  /// With one of these labels.
+  labels: List(Uuid)
+  /// Planned for one of these cycles.
+  cycles: List(Uuid)
+  /// Sub-issues of this issue.
+  parent?: IssueId
+  /// With these words in the title or key.
+  text?: String
+}
+
+/// Issues to list.
+IssueQuery: type {
+  /// Which.
+  filter: IssueFilter
+  /// In this order. Manual by default.
+  sort?: IssueSort
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of issues.
+IssuePage: type {
+  /// The issues.
+  issues: List(Issue)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// A relation to add or take away. Needs use on both issues' spaces.
+Relate: type {
+  /// The issue.
+  issue: IssueId
+  /// How it relates.
+  kind: RelationKind
+  /// The other issue.
+  other: IssueId
+}
+
+/// One thing that happened to an issue.
+Activity: type {
+  /// Its place among all issues' activity.
+  seq: u64
+  /// The issue.
+  issue: IssueId
+  /// When.
+  at: Timestamp
+  /// Who.
+  by: Principal
+  /// What: created, title, state, priority, estimate, due, cycle, parent, assignees, labels, relation, comment or moved.
+  kind: String
+  /// The value before, for a change of a field.
+  from?: Value
+  /// The value after.
+  to?: Value
+}
+
+/// An issue's activity, oldest first.
+HistoryQuery: type {
+  /// The issue.
+  issue: IssueId
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of an issue's activity.
+HistoryPage: type {
+  /// The activity.
+  activity: List(Activity)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// What a watch sends.
+IssueEvent: union {
+  /// Every issue that matches, as the watch starts or starts over. next is absent; at most 2000 issues.
+  snapshot: IssuePage
+  /// An issue that matches now, made or changed.
+  changed: Issue
+  /// An issue that no longer matches, or was deleted.
+  removed: IssueId
+}
+
+/// A comment's id, a UUIDv7.
+CommentId = Uuid
+
+/// A comment on an issue.
+Comment: type {
+  /// Its id.
+  id: CommentId
+  /// The issue.
+  issue: IssueId
+  /// The comment it answers, in a thread.
+  parent?: CommentId
+  /// Its text, as Markdown. Mentions are links to user://\<id>.
+  body: String
+  /// Who wrote it.
+  created_by: Principal
+  /// When.
+  created_at: Timestamp
+  /// When it was last edited.
+  edited_at?: Timestamp
+}
+
+/// A comment to write. Needs use on the issue's space.
+AddComment: type {
+  /// The issue.
+  issue: IssueId
+  /// The comment it answers. Threads are one level deep.
+  parent?: CommentId
+  /// Its text, as Markdown.
+  body: String
+}
+
+/// A comment's new text. Only its writer edits it.
+EditComment: type {
+  /// The comment.
+  id: CommentId
+  /// Its new text.
+  body: String
+}
+
+/// A label of a space's issues.
+Label: type {
+  /// Its id.
+  id: Uuid
+  /// Its space.
+  space: SpaceId
+  /// Its name, unique in the space whatever its case.
+  name: String
+  /// Its colour.
+  color?: String
+  /// What it is for.
+  description?: String
+}
+
+/// A label to make. Needs manage on the space.
+CreateLabel: type {
+  /// Its space.
+  space: SpaceId
+  /// Its name.
+  name: String
+  /// Its colour.
+  color?: String
+  /// What it is for.
+  description?: String
+}
+
+/// Changes to a label. Needs manage on its space.
+UpdateLabel: type {
+  /// The label.
+  id: Uuid
+  /// A new name.
+  name?: String
+  /// A new colour.
+  color?: String
+  /// A new description.
+  description?: String
+}
+
+/// A span of time a space plans issues for.
+Cycle: type {
+  /// Its id.
+  id: Uuid
+  /// Its space.
+  space: SpaceId
+  /// Its number in the space, from 1.
+  number: u64
+  /// Its name.
+  name?: String
+  /// Its first day: YYYY-MM-DD.
+  starts: String
+  /// The day after its last: YYYY-MM-DD.
+  ends: String
+  /// How many issues it holds.
+  issues: u64
+  /// How many of them are completed.
+  completed: u64
+}
+
+/// A cycle to make. Needs manage on the space.
+CreateCycle: type {
+  /// Its space.
+  space: SpaceId
+  /// Its name.
+  name?: String
+  /// Its first day: YYYY-MM-DD.
+  starts: String
+  /// The day after its last: YYYY-MM-DD, after starts.
+  ends: String
+}
+
+/// Changes to a cycle. Needs manage on its space.
+UpdateCycle: type {
+  /// The cycle.
+  id: Uuid
+  /// A new name.
+  name?: String
+  /// A new first day.
+  starts?: String
+  /// A new end.
+  ends?: String
+}
+
+/// A saved filter of a space's issues.
+View: type {
+  /// Its id.
+  id: Uuid
+  /// Its space.
+  space: SpaceId
+  /// Its name.
+  name: String
+  /// Who saved it.
+  owner: Principal
+  /// Whether everyone who may view the space sees it, or only its owner.
+  shared: Bool
+  /// Which issues. Its spaces are ignored: a view is of its own space.
+  filter: IssueFilter
+  /// Their order.
+  sort?: IssueSort
+  /// How a client shows it, such as a board grouped by state. Magpie keeps it as it is.
+  display: ValueMap
+  /// When it last changed.
+  updated_at: Timestamp
+}
+
+/// A view to save. A shared one needs manage on the space, a personal one view.
+SaveView: type {
+  /// The view to change. Absent: a new one.
+  id?: Uuid
+  /// Its space.
+  space: SpaceId
+  /// Its name.
+  name: String
+  /// Share it with everyone who may view the space.
+  shared: Bool
+  /// Which issues.
+  filter: IssueFilter
+  /// Their order.
+  sort?: IssueSort
+  /// How a client shows it.
+  display: ValueMap
+}
+
+magpie_issues_v1: sparrow.interface("magpie.issues", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(issues, id = 0, name = "Issues") {
+    create = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied", "failed_precondition", "unavailable"])
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    update = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    move = method<unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    watch = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    relate = method<unwrap>(7) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    unrelate = method<idempotent, unwrap>(8) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    subscribe = method<idempotent, unwrap>(9) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    unsubscribe = method<idempotent, unwrap>(10) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    history = method<idempotent, unwrap>(11) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    states = method<idempotent, unwrap>(12) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(comments, id = 1, name = "Comments") {
+    comment = method<unwrap>(20) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    edit_comment = method<unwrap>(21) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete_comment = method<idempotent, unwrap>(22) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    comments = method<idempotent, unwrap>(23) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(labels, id = 2, name = "Labels") {
+    labels = method<idempotent, unwrap>(40) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    create_label = method<unwrap>(41) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    update_label = method<unwrap>(42) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "already_exists", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete_label = method<idempotent, unwrap>(43) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(cycles, id = 3, name = "Cycles") {
+    cycles = method<idempotent, unwrap>(60) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    create_cycle = method<unwrap>(61) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    update_cycle = method<unwrap>(62) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete_cycle = method<idempotent, unwrap>(63) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+  service(views, id = 4, name = "Views") {
+    views = method<idempotent, unwrap>(80) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    save_view = method<unwrap>(81) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    delete_view = method<idempotent, unwrap>(82) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  SpaceId = alias(71)
+  Level = enum(76, sigils = [64, 65, 66])
+  Value = union(79)
+  ValueMap = alias(80)
+  IssueId = alias(128)
+  IssueRef = union(129)
+  StateCategory = enum(130, sigils = [128, 129, 130, 131, 132])
+  Priority = enum(131, sigils = [133, 134, 135, 136, 137])
+  RelationKind = enum(132, sigils = [138, 139, 140, 141, 142])
+  Relation = struct(133)
+  WorkflowState = struct(134)
+  Issue = struct(135)
+  CreateIssue = struct(136)
+  UpdateIssue = struct(137)
+  MoveIssue = struct(138)
+  IssueSort = enum(139, sigils = [143, 144, 145, 146, 147])
+  IssueFilter = struct(140)
+  IssueQuery = struct(141)
+  IssuePage = struct(142)
+  Relate = struct(143)
+  Activity = struct(144)
+  HistoryQuery = struct(145)
+  HistoryPage = struct(146)
+  IssueEvent = union(147)
+  CommentId = alias(148)
+  Comment = struct(149)
+  AddComment = struct(150)
+  EditComment = struct(151)
+  Label = struct(152)
+  CreateLabel = struct(153)
+  UpdateLabel = struct(154)
+  Cycle = struct(155)
+  CreateCycle = struct(156)
+  UpdateCycle = struct(157)
+  View = struct(158)
+  SaveView = struct(159)
+}

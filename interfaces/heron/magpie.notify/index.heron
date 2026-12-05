@@ -1,0 +1,168 @@
+// magpie.notify 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Notifications.
+notify: service {
+  /// Puts a notification in a person's inbox, unless they muted its kind.
+  send(request: Send): call(Sent)
+  /// The caller's notifications, newest first, and how many are unread.
+  list(request: NotifyQuery): call(NotificationPage)
+  /// Marks some of the caller's notifications read, or all of them, and answers how many changed.
+  mark_read(request: MarkRead): call(u64)
+  /// Gives one of a notification's answers, once. The sender gets an event.
+  answer(request: Answer): call(Notification)
+  /// Mutes a kind for the caller, or hears it again.
+  set_preference(request: Preference): call
+  /// The caller's preferences.
+  preferences(): call(List(Preference))
+  /// The caller's new notifications as they come, until the caller ends the call.
+  watch(): call(Stream(Notification))
+}
+
+/// An answer a notification offers.
+NotifyAction: type {
+  /// Its id, which answer names.
+  id: String
+  /// Its label.
+  label: String
+}
+
+/// A notification to send.
+Send: type {
+  /// The person.
+  to: Principal
+  /// Its kind, which people can mute, such as notes.mention.
+  kind: String
+  /// Its title.
+  title: String
+  /// Its text, plain: a client shows it as it is, so a sender gives no markup.
+  body?: String
+  /// What it is about.
+  link?: Uri
+  /// Data for the sender's own client.
+  data: ValueMap
+  /// Answers it offers.
+  actions: List(NotifyAction)
+}
+
+/// A notification in a person's inbox.
+Notification: type {
+  /// Its id.
+  id: Uuid
+  /// Its kind.
+  kind: String
+  /// Its title.
+  title: String
+  /// Its text, plain: there is no markup to render.
+  body?: String
+  /// What it is about.
+  link?: Uri
+  /// The sender's data.
+  data: ValueMap
+  /// Answers it offers.
+  actions: List(NotifyAction)
+  /// Who sent it.
+  from: Principal
+  /// When.
+  created_at: Timestamp
+  /// When it was read.
+  read_at?: Timestamp
+  /// The answer given.
+  answer?: String
+}
+
+/// What sending gave.
+Sent: type {
+  /// The notification. Absent when the person muted its kind.
+  notification?: Notification
+}
+
+/// Which of the caller's notifications, newest first.
+NotifyQuery: type {
+  /// Only unread ones.
+  unread_only: Bool
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of the caller's notifications.
+NotificationPage: type {
+  /// The notifications.
+  notifications: List(Notification)
+  /// How many are unread in all.
+  unread: u64
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// Notifications to mark read.
+MarkRead: type {
+  /// These. Empty: all of them.
+  ids: List(Uuid)
+}
+
+/// An answer to a notification.
+Answer: type {
+  /// The notification.
+  id: Uuid
+  /// The answer's id.
+  action: String
+}
+
+/// How the caller takes a kind of notification.
+Preference: type {
+  /// The kind.
+  kind: String
+  /// Not at all.
+  muted: Bool
+  /// Also as a notification of the person's system.
+  native: Bool
+}
+
+magpie_notify_v1: sparrow.interface("magpie.notify", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(notify, id = 0, name = "Notify") {
+    send = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(1) {
+      annotation("sparrow.level", "use")
+    }
+    mark_read = method<idempotent, unwrap>(2) {
+      annotation("sparrow.level", "use")
+    }
+    answer = method<unwrap>(3) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    set_preference = method<idempotent, unwrap>(4) {
+      annotation("sparrow.level", "use")
+    }
+    preferences = method<idempotent>(5) {
+      annotation("sparrow.level", "use")
+    }
+    watch = method(6) {
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  Value = union(79)
+  ValueMap = alias(80)
+  NotifyAction = struct(128)
+  Send = struct(129)
+  Notification = struct(130)
+  Sent = struct(131)
+  NotifyQuery = struct(132)
+  NotificationPage = struct(133)
+  MarkRead = struct(134)
+  Answer = struct(135)
+  Preference = struct(136)
+}

@@ -1,0 +1,214 @@
+// magpie.accounts 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// The accounts, for administrators.
+accounts: service {
+  /// The accounts, oldest first.
+  list(request: AccountQuery): call(AccountPage)
+  /// One account.
+  get(request: UserId): call(Account)
+  /// Makes an account, inactive until the link it answers is used.
+  invite(request: AccountInvite): call(Invited)
+  /// Ends an account's sessions and refresh tokens and answers a link, lasting 24 hours, that replaces its ways to sign in.
+  reset_sign_in(request: UserId): call(Invited)
+  /// Changes an account's role. The last active administrator stays one.
+  set_role(request: SetRole): call(Account)
+  /// Lets an account sign in, or stops it and ends its sessions and refresh tokens. The last active administrator stays active, and an account without a way to sign in cannot be activated.
+  set_active(request: SetActive): call(Account)
+  /// Ends a pause of password sign-in after failed attempts.
+  unlock(request: UserId): call(Account)
+  /// Removes an account with its ways to sign in and its sessions. Its user record stays, disabled, so history keeps its name. The last active administrator stays.
+  remove(request: UserId): call
+}
+
+/// The caller's own ways to sign in.
+me: service {
+  /// The caller's ways to sign in.
+  credentials(): call(List(Credential))
+  /// Removes one of the caller's ways to sign in. The last one stays.
+  remove_credential(request: String): call
+  /// A link that adds a passkey or password to the caller's account. WebAuthn binds a passkey to the issuer's origin, so the client opens the link there.
+  add_credential_link(): call(CredentialLink)
+}
+
+/// What an account may do: its groups at the hub.
+Role: enum {
+  /// Administers Magpie: in group admin and member of the issuer.
+  admin: Self
+  /// Uses Magpie: in group member of the issuer.
+  member: Self
+}
+
+/// A person Magpie's sign-in signs in. Its id is their user record's.
+Account: type {
+  /// Their id.
+  id: UserId
+  /// Their name.
+  name: String
+  /// Their email address.
+  email?: String
+  /// Their role.
+  role: Role
+  /// Whether they may sign in: false until their invite is used, and after deactivation.
+  active: Bool
+  /// Until when password sign-in is paused after failed attempts.
+  locked?: Timestamp
+  /// When they were invited.
+  created_at: Timestamp
+  /// When they last signed in.
+  last_sign_in?: Timestamp
+}
+
+/// A way to sign in.
+CredentialKind: enum {
+  /// A passkey.
+  passkey: Self
+  /// A password.
+  password: Self
+}
+
+/// A way the caller signs in.
+Credential: type {
+  /// Its id: a passkey's credential id in base64url, or password.
+  id: String
+  /// What it is.
+  kind: CredentialKind
+  /// Its name.
+  name: String
+  /// When it was added.
+  created_at: Timestamp
+  /// When it last signed in.
+  last_used?: Timestamp
+}
+
+/// A link made for an account.
+Invited: type {
+  /// The account.
+  account: Account
+  /// The link, which works once. Its secret is in the fragment.
+  link: String
+  /// When it expires.
+  expires_at: Timestamp
+}
+
+/// Which accounts.
+AccountQuery: type {
+  /// Words in their name, login or email address.
+  text?: String
+  /// Also those who may not sign in.
+  include_inactive: Bool
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of accounts.
+AccountPage: type {
+  /// The accounts.
+  accounts: List(Account)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// An invite to make.
+AccountInvite: type {
+  /// The person's name, which they may change when they use the link.
+  name?: String
+  /// Their email address.
+  email?: String
+  /// Their role.
+  role: Role
+  /// How long the link lasts: 7 days without, at most 30 days.
+  hours?: u64
+}
+
+/// Changing an account's role.
+SetRole: type {
+  /// The account.
+  id: UserId
+  /// Its new role.
+  role: Role
+}
+
+/// Letting an account sign in, or not.
+SetActive: type {
+  /// The account.
+  id: UserId
+  /// Whether it may.
+  active: Bool
+}
+
+/// A link that adds a way to sign in.
+CredentialLink: type {
+  /// The link, which works once. Its secret is in the fragment.
+  link: String
+  /// When it expires: 10 minutes after it is made.
+  expires_at: Timestamp
+}
+
+magpie_accounts_v1: sparrow.interface("magpie.accounts", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(accounts, id = 0, name = "Accounts") {
+    list = method<idempotent, unwrap>(0) {
+      annotation("sparrow.level", "manage")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "manage")
+    }
+    invite = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists"])
+      annotation("sparrow.level", "manage")
+    }
+    reset_sign_in = method<unwrap>(3) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "manage")
+    }
+    set_role = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+    set_active = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+    unlock = method<idempotent, unwrap>(6) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "manage")
+    }
+    remove = method<idempotent, unwrap>(7) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "manage")
+    }
+  }
+  service(me, id = 1, name = "Me") {
+    credentials = method<idempotent>(10) {
+      annotation("sparrow.level", "use")
+    }
+    remove_credential = method<idempotent, unwrap>(11) {
+      annotation("magpie.errors", ["not_found", "failed_precondition"])
+      annotation("sparrow.level", "use")
+    }
+    add_credential_link = method(12) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Cursor = alias(66)
+  UserId = alias(70)
+  Role = enum(128, sigils = [128, 129])
+  Account = struct(129)
+  CredentialKind = enum(130, sigils = [130, 131])
+  Credential = struct(131)
+  Invited = struct(132)
+  AccountQuery = struct(133)
+  AccountPage = struct(134)
+  AccountInvite = struct(135)
+  SetRole = struct(136)
+  SetActive = struct(137)
+  CredentialLink = struct(138)
+}

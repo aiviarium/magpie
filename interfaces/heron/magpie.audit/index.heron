@@ -1,0 +1,120 @@
+// magpie.audit 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// The audit record.
+audit: service {
+  /// Entries of the record, newest first.
+  list(request: AuditQuery): call(AuditPage)
+  /// Entries as they are recorded, until the caller ends the call.
+  follow(request: AuditFollow): call(Stream(AuditEntry))
+  /// Records something the caller did, and answers its seq.
+  record(request: AuditRecord): call(u64)
+}
+
+/// One thing done.
+AuditEntry: type {
+  /// Its position in the record.
+  seq: u64
+  /// When.
+  at: Timestamp
+  /// Who did it.
+  actor: Principal
+  /// The node it came through, when that is not the actor.
+  via?: Principal
+  /// What, such as magpie.spaces.delete.
+  action: String
+  /// What it was done to.
+  subject?: Uri
+  /// More about it. Never secrets.
+  details: ValueMap
+  /// Why it failed. Absent: it succeeded.
+  outcome?: Failure
+}
+
+/// Which entries, newest first.
+AuditQuery: type {
+  /// Only this actor's.
+  actor?: Principal
+  /// Only these actions, or prefixes ending in *. Empty: all.
+  actions: List(String)
+  /// Only those on this subject.
+  subject?: Uri
+  /// Not before this.
+  since?: Timestamp
+  /// Before this.
+  until?: Timestamp
+  /// Only those that failed.
+  failed_only: Bool
+  /// At most this many items. The callee may give fewer, and caps it.
+  limit?: u64
+  /// Go on after this position, from next of the previous page.
+  after?: Cursor
+}
+
+/// A page of entries.
+AuditPage: type {
+  /// The entries.
+  entries: List(AuditEntry)
+  /// Where the next page starts. Absent on the last page.
+  next?: Cursor
+}
+
+/// Following the record.
+AuditFollow: type {
+  /// Entries after this seq first. Absent: only new ones.
+  after?: u64
+  /// Only these actions, or prefixes ending in *. Empty: all.
+  actions: List(String)
+}
+
+/// Something the caller did, to record.
+AuditRecord: type {
+  /// What, in the caller's namespace.
+  action: String
+  /// What it was done to.
+  subject?: Uri
+  /// The person the caller acted for, when Magpie passed them on.
+  on_behalf_of?: Principal
+  /// More about it. Never secrets.
+  details: ValueMap
+  /// Why it failed.
+  outcome?: Failure
+}
+
+magpie_audit_v1: sparrow.interface("magpie.audit", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(audit, id = 0, name = "Audit") {
+    list = method<idempotent, unwrap>(0) {
+      annotation("sparrow.level", "manage")
+    }
+    follow = method<unwrap>(1) {
+      annotation("sparrow.level", "manage")
+    }
+    record = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Cursor = alias(66)
+  Level = enum(76, sigils = [64, 65, 66])
+  Value = union(79)
+  ValueMap = alias(80)
+  Problem = struct(81)
+  ErrorDetail = union(82)
+  Precondition = struct(83)
+  Conflict = struct(84)
+  Missing = struct(85)
+  Denied = struct(86)
+  Retry = struct(87)
+  Failure = struct(88)
+  AuditEntry = struct(128)
+  AuditQuery = struct(129)
+  AuditPage = struct(130)
+  AuditFollow = struct(131)
+  AuditRecord = struct(132)
+}

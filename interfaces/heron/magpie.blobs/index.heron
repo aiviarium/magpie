@@ -1,0 +1,95 @@
+// magpie.blobs 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Blobs.
+blobs: service {
+  /// Keeps a blob from a byte stream.
+  put(request: BlobPut): call(BlobInfo)
+  /// What a blob is: its size, type and hash.
+  get(request: BlobId): call(BlobInfo)
+  /// A blob's bytes as a byte stream.
+  read(request: BlobRead): call(BlobData)
+  /// Deletes a blob the caller put.
+  delete(request: BlobId): call
+}
+
+/// A blob.
+BlobInfo: type {
+  /// Its id.
+  id: BlobId
+  /// Its file name.
+  name: String
+  /// Its media type.
+  content_type: String
+  /// Its size in bytes.
+  size: u64
+  /// Its SHA-256.
+  sha256: Bytes
+  /// When it was put.
+  created_at: Timestamp
+  /// Who put it.
+  created_by: Principal
+}
+
+/// A blob to keep.
+BlobPut: type {
+  /// Its file name.
+  name: String
+  /// Its media type.
+  content_type: String
+  /// Its size, when known, so a blob over the limit is refused before it is sent.
+  size?: u64
+  /// Its SHA-256, checked when it has arrived.
+  sha256?: Bytes
+  /// Its bytes.
+  data: sparrow.ByteStream
+}
+
+/// A blob to read.
+BlobRead: type {
+  /// The blob.
+  id: BlobId
+  /// From this byte.
+  offset?: u64
+  /// At most this many bytes.
+  length?: u64
+}
+
+/// A blob's bytes.
+BlobData: type {
+  /// The blob.
+  info: BlobInfo
+  /// The bytes asked for.
+  data: sparrow.ByteStream
+}
+
+magpie_blobs_v1: sparrow.interface("magpie.blobs", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(blobs, id = 0, name = "Blobs") {
+    put = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "resource_exhausted", "data_loss"])
+      annotation("sparrow.level", "use")
+    }
+    get = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    read = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found", "out_of_range"])
+      annotation("sparrow.level", "use")
+    }
+    delete = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  BlobId = alias(75)
+  BlobInfo = struct(128)
+  BlobPut = struct(129)
+  BlobRead = struct(130)
+  BlobData = struct(131)
+}

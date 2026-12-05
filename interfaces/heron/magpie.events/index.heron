@@ -1,0 +1,82 @@
+// magpie.events 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Events, at most once.
+events: service {
+  /// Sends an event to those subscribed now.
+  publish(request: EventPublish): call(Delivered)
+  /// Events by name as they are sent, those the caller may receive, until the caller ends the call.
+  subscribe(request: EventSubscribe): call(Stream(Event))
+}
+
+/// Who may receive an event.
+Audience: union {
+  /// Every subscriber.
+  everyone: Null
+  /// Only these people or nodes.
+  principals: List(Principal)
+  /// Only those who may view this space.
+  space: SpaceId
+}
+
+/// An event to send.
+EventPublish: type {
+  /// Its name, in the caller's namespace, such as notes.changed.
+  name: String
+  /// What it says.
+  payload: Value
+  /// Who may receive it.
+  audience: Audience
+}
+
+/// How far an event got.
+Delivered: type {
+  /// Subscribers it was sent to.
+  delivered: u64
+  /// Subscribers too far behind to take it.
+  dropped: u64
+}
+
+/// Which events.
+EventSubscribe: type {
+  /// Names, or prefixes ending in *.
+  names: List(String)
+}
+
+/// An event.
+Event: type {
+  /// Its name.
+  name: String
+  /// When it was sent.
+  at: Timestamp
+  /// Who sent it.
+  source: Principal
+  /// What it says.
+  payload: Value
+}
+
+magpie_events_v1: sparrow.interface("magpie.events", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(events, id = 0, name = "Events") {
+    publish = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    subscribe = method<unwrap>(1) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  SpaceId = alias(71)
+  Value = union(79)
+  ValueMap = alias(80)
+  Audience = union(128)
+  EventPublish = struct(129)
+  Delivered = struct(130)
+  EventSubscribe = struct(131)
+  Event = struct(132)
+}

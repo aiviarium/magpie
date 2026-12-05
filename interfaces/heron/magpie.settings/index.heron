@@ -1,0 +1,186 @@
+// magpie.settings 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Settings.
+settings: service {
+  /// A setting as it resolves for the caller.
+  get(request: SettingKey): call(Setting)
+  /// Every setting of a namespace as it resolves for the caller.
+  list(request: SettingsQuery): call(List(Setting))
+  /// Sets a value at a layer.
+  set(request: SetSetting): call
+  /// Takes a value at a layer away.
+  reset(request: ResetSetting): call
+  /// The namespaces that declare settings, Magpie's first.
+  namespaces(): call(List(SettingNamespace))
+}
+
+/// Where a setting's value is set.
+Scope: enum {
+  /// The declared default, which the namespace's owner or an administrator may change.
+  default: Self
+  /// For the installation, by an administrator.
+  global: Self
+  /// For a space and the spaces in it, by those who manage it.
+  space: Self
+  /// For the caller alone.
+  user: Self
+  /// For the caller alone, in one space.
+  member: Self
+  /// From the server's config file, just above the declared default. Not set through the API.
+  deployment: Self
+  /// Fixed by the server's config file, over every other layer. Not set through the API.
+  fixed: Self
+}
+
+/// A setting.
+SettingKey: type {
+  /// The app, or magpie.
+  namespace: String
+  /// The setting: \<app>.\<field> for an app's, or client.\<app>.\<name> for a client's own value in namespace magpie.
+  key: String
+  /// Resolve it for this space.
+  space?: SpaceId
+}
+
+/// A setting as it resolves for the caller.
+Setting: type {
+  /// Its namespace.
+  namespace: String
+  /// Its key.
+  key: String
+  /// Its value. Absent: none, or a secret one.
+  value?: Value
+  /// Where the value comes from.
+  from?: Scope
+  /// What it is.
+  declaration?: SettingDeclaration
+  /// The layers it resolves through, from the weakest, as far as it may be set at them.
+  layers?: List(SettingLayer)
+  /// Whether a locked layer fixes it.
+  locked?: Bool
+  /// The layers of the chain the caller may set it at.
+  editable?: List(SettingLayer)
+}
+
+/// A namespace's settings.
+SettingsQuery: type {
+  /// The namespace.
+  namespace: String
+  /// Resolve them for this space.
+  space?: SpaceId
+}
+
+/// A value to set.
+SetSetting: type {
+  /// The namespace.
+  namespace: String
+  /// The setting.
+  key: String
+  /// Where.
+  scope: Scope
+  /// The space, for scopes space and member.
+  space?: SpaceId
+  /// The value.
+  value: Value
+  /// End the chain here: for default, global and space values.
+  locked?: Bool
+}
+
+/// A value to take away, so the next one shows through.
+ResetSetting: type {
+  /// The namespace.
+  namespace: String
+  /// The setting.
+  key: String
+  /// Where.
+  scope: Scope
+  /// The space, for scopes space and member.
+  space?: SpaceId
+}
+
+/// One layer of the chain a setting resolves through.
+SettingLayer: type {
+  /// Its scope.
+  scope: Scope
+  /// The space, for scopes space and member.
+  space?: SpaceId
+  /// Whether a value is set here.
+  set: Bool
+  /// The value set here. Absent: none, or a secret one.
+  value?: Value
+  /// Whether the value here ends the chain.
+  locked: Bool
+}
+
+/// What a setting is.
+SettingDeclaration: type {
+  /// Its name for people.
+  title: String
+  /// What it does.
+  description?: String
+  /// string, number, integer, boolean, enum, text, secret or json.
+  type: String
+  /// The declared default.
+  default?: Value
+  /// An enum's values.
+  choices: List(String)
+  /// Where it may be set besides default.
+  scopes: List(Scope)
+  /// The group it is shown in.
+  category?: String
+  /// The unit of a number.
+  unit?: String
+  /// The smallest number.
+  minimum?: Float
+  /// The largest number.
+  maximum?: Float
+}
+
+/// A namespace that declares settings.
+SettingNamespace: type {
+  /// The app, or magpie.
+  namespace: String
+  /// How many settings it declares.
+  count: Int
+}
+
+magpie_settings_v1: sparrow.interface("magpie.settings", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(settings, id = 0, name = "Settings") {
+    get = method<idempotent, unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found"])
+      annotation("sparrow.level", "use")
+    }
+    list = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found"])
+      annotation("sparrow.level", "use")
+    }
+    set = method<unwrap>(2) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    reset = method<idempotent, unwrap>(3) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    namespaces = method<idempotent>(4) {
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  SpaceId = alias(71)
+  Value = union(79)
+  ValueMap = alias(80)
+  Scope = enum(128, sigils = [128, 129, 130, 131, 133, 134, 135])
+  SettingKey = struct(129)
+  Setting = struct(130)
+  SettingsQuery = struct(131)
+  SetSetting = struct(132)
+  ResetSetting = struct(133)
+  SettingLayer = struct(134)
+  SettingDeclaration = struct(135)
+  SettingNamespace = struct(136)
+}

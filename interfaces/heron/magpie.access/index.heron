@@ -1,0 +1,114 @@
+// magpie.access 1.0.0, generated from its document by heron's
+// scripts/sparrow-import; edit it as source.
+
+import("std/types@2", "std/sparrow@2")
+include("../lib.heron")
+
+/// Grants on resources.
+access: service {
+  /// Grants a principal a level on a resource. Needs manage on it.
+  grant(request: GrantRequest): call(Grant)
+  /// Takes a principal's grant on a resource away, and ends its open streams there.
+  revoke(request: RevokeRequest): call
+  /// Who holds what on a resource. Needs manage on it.
+  grants(request: Uri): call(GrantList)
+  /// The level the caller holds on a resource.
+  level(request: Uri): call(Held)
+  /// Those of some resources the caller holds a level on, in one call.
+  filter(request: FilterRequest): call(List(Uri))
+  /// The level another principal holds on a resource. Needs manage on it.
+  level_of(request: LevelOfRequest): call(Held)
+}
+
+/// A level to grant.
+GrantRequest: type {
+  /// The resource, such as space://\<id> or blob://\<id>.
+  resource: Uri
+  /// Who gets it: a user, a group, a node, or * for everyone signed in.
+  principal: Principal
+  /// The level. It replaces a level the principal held there.
+  level: Level
+}
+
+/// A grant to take away.
+RevokeRequest: type {
+  /// The resource.
+  resource: Uri
+  /// Whose.
+  principal: Principal
+}
+
+/// Who holds what on a resource.
+GrantList: type {
+  /// The resource.
+  resource: Uri
+  /// Who made it, who holds manage on it.
+  owner?: Principal
+  /// The grants on it.
+  grants: List(Grant)
+  /// Grants it takes from the resources it is in, such as a space.
+  inherited: List(Grant)
+}
+
+/// A level held on a resource.
+Held: type {
+  /// The resource.
+  resource: Uri
+  /// The level. Absent: none.
+  level?: Level
+}
+
+/// Resources to check.
+FilterRequest: type {
+  /// The resources, at most 1000.
+  resources: List(Uri)
+  /// The level to hold.
+  level: Level
+}
+
+/// Someone else's level on a resource.
+LevelOfRequest: type {
+  /// Whose level.
+  principal: Principal
+  /// The resource.
+  resource: Uri
+}
+
+magpie_access_v1: sparrow.interface("magpie.access", version = "1.0.0", case = camel, doc_key = "doc") {
+  service(access, id = 0, name = "Access") {
+    grant = method<unwrap>(0) {
+      annotation("magpie.errors", ["invalid_argument", "not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    revoke = method<idempotent, unwrap>(1) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    grants = method<idempotent, unwrap>(2) {
+      annotation("magpie.errors", ["not_found", "permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+    level = method<idempotent, unwrap>(3) {
+      annotation("sparrow.level", "use")
+    }
+    filter = method<idempotent, unwrap>(4) {
+      annotation("magpie.errors", ["invalid_argument"])
+      annotation("sparrow.level", "use")
+    }
+    level_of = method<idempotent, unwrap>(5) {
+      annotation("magpie.errors", ["permission_denied"])
+      annotation("sparrow.level", "use")
+    }
+  }
+
+  Principal = alias(64)
+  Uri = alias(65)
+  Level = enum(76, sigils = [64, 65, 66])
+  Grant = struct(77)
+  GrantRequest = struct(128)
+  RevokeRequest = struct(129)
+  GrantList = struct(130)
+  Held = struct(131)
+  FilterRequest = struct(132)
+  LevelOfRequest = struct(133)
+}
