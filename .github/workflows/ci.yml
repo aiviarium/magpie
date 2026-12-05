@@ -135,11 +135,23 @@ jobs:
           bun-version: 1.4.3 # replica.BunVersion: the bundle is built and tested with it
       - run: make replica-check
 
+  # The tree in index.heron: the spec heron.lock pins, checked with heron.
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: bash scripts/spec-check.sh
+
   # One check for branch protection: it fails when a job that ran failed,
   # and passes when the paths skipped them.
   ci:
     if: always()
-    needs: [changes, check, test, test-pg, replica]
+    needs: [changes, spec, check, test, test-pg, replica]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
