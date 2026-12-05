@@ -87,14 +87,29 @@ func (d *Def) Err() error {
 }
 
 // registry is the published interfaces; internal, the interfaces between
-// parts that ship together, which have no vectors or reference page (none
-// yet).
+// parts that ship together, which have no vectors or reference page.
 var registry, internal []*Def
 
 func define(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
 	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f}
 	registry = append(registry, d)
 	return d
+}
+
+func defineInternal(name, version, implementers, summary string, f func(*idl.Builder)) *Def {
+	d := &Def{Name: name, Version: version, Implementers: implementers, Summary: summary, define: f, Internal: true}
+	internal = append(internal, d)
+	return d
+}
+
+// Docs returns the interface documents of defs, which a node brings to
+// the hub for the facets it publishes.
+func Docs(defs ...*Def) []*schema.Interface {
+	out := make([]*schema.Interface, len(defs))
+	for i, d := range defs {
+		out[i] = d.Interface()
+	}
+	return out
 }
 
 // All returns every published interface, in the order of the reference.

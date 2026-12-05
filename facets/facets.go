@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,10 @@ type Deps struct {
 	Messages *messages.Messages
 	// Sources serves magpie.sources.
 	Sources *sources.Sources
+	// AdminGroups are the hub's groups whose members administer Magpie
+	// (server.json's access.admins), beside the built-in admins group and
+	// the issuer's admin group.
+	AdminGroups []string
 	// IssuerID is the identity provider's ID at the hub, which qualifies
 	// its people's principals: user:<subject>@<IssuerID>.
 	IssuerID string
@@ -207,6 +212,11 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 			return caller{Actor: a, guest: true}, nil
 		}
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")
+	}
+	for _, g := range a.Groups {
+		if slices.Contains(b.d.AdminGroups, g) {
+			return caller{Actor: a, admin: true}, nil
+		}
 	}
 	admin, err := api.IsAdmin(ctx, b.d.Platform.Users(), a)
 	return caller{Actor: a, admin: admin}, err
