@@ -25,9 +25,9 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
-	"github.com/aiviarium/magpie/pg/store"
 )
 
 const issuerID = "login.example.test"

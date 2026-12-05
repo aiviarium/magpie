@@ -10,8 +10,8 @@ import (
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/entities"
 	"github.com/aiviarium/magpie/pg/pgtest"
-	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/pg/store"
+	"github.com/aiviarium/magpie/seal"
 )
 
 func open(t *testing.T, text entities.TextFunc) (context.Context, *store.Store, *entities.Entities) {

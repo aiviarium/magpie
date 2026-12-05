@@ -11,8 +11,8 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/filter"
-	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/internal/dyn"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Ref names a collection.

@@ -17,8 +17,8 @@ import (
 	"github.com/aiviarium/magpie/filter"
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/pg/pgtest"
-	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/pg/store"
+	"github.com/aiviarium/magpie/seal"
 )
 
 // The filter's recordings (platform/filter/testdata) replayed in SQL:
