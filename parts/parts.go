@@ -31,6 +31,7 @@ import (
 type Storages struct {
 	Apps     apps.Storage
 	Blobs    blobs.Storage
+	Entities entities.Storage
 	Settings settings.Storage
 }
 
@@ -101,7 +102,7 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 			}
 			return p.Documents.EntityText(ctx, uri)
 		}
-		p.Entities, e = entities.New(entities.Options{Pool: o.Pool, Platform: o.Platform, Text: text, Log: log.With("part", "entities")})
+		p.Entities, e = entities.New(entities.Options{Storage: o.Storages.Entities, Platform: o.Platform, Text: text, Log: log.With("part", "entities")})
 		return
 	})
 	step("settings", func() (e error) {

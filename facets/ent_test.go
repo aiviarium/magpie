@@ -3,6 +3,7 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func newEntEnv(t *testing.T) (*env, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	en, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
+	en, err := entities.New(entities.Options{Storage: pgentities.Storage{Pool: st.Pool()}, Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}

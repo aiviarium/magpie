@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 	"log/slog"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestDemoAnswersRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ents, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
+	ents, err := entities.New(entities.Options{Storage: pgentities.Storage{Pool: st.Pool()}, Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}

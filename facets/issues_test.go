@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"slices"
 	"testing"
@@ -98,7 +99,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ents, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
+	ents, err := entities.New(entities.Options{Storage: pgentities.Storage{Pool: st.Pool()}, Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}
