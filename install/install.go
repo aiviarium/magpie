@@ -117,6 +117,9 @@ type Answers struct {
 	// issuer the hub trusts instead, named IssuerID.
 	NoSignIn   bool
 	OIDCIssuer string
+	// SparrowURL is a mirror of Sparrow's releases, URL/latest and
+	// URL/<tag>/<file>, for a server without GitHub (default: GitHub).
+	SparrowURL string
 }
 
 // Defaults fills in what has a default.
@@ -197,7 +200,8 @@ type Installer struct {
 
 	binaryChanged, unitsChanged, hubChanged bool
 	// hubPin is the own hub's hex SPKI pin, read from its addr file.
-	hubPin string
+	hubPin, hubAddress string
+	spSrc              *release.Source
 }
 
 // Problem is something to fix before the install can run.

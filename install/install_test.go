@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,7 +163,7 @@ func (e *env) options(a Answers) Options {
 			return zipped, nil
 		},
 		Linked: func(context.Context) (*Status, error) {
-			return &Status{Linked: true, Slice: "magpie", Revision: 3}, nil
+			return &Status{Linked: true, Slice: "magpie", Revision: 3, Version: "test"}, nil
 		}}
 }
 
@@ -342,6 +343,20 @@ func TestInstallJoin(t *testing.T) {
 	}
 	if snap, err := e.hub.Admin("").Get(e.hub.Ctx); err != nil || snap.Revision != rev {
 		t.Fatalf("a second run committed the hub's document again: %v %v", snap, err)
+	}
+
+	// install.sh put a new program in place first: the serve that runs
+	// the old one is restarted.
+	before = len(e.sys.cmds)
+	o := e.options(Answers{IssuerID: hubtest.Issuer, HubAdminTokenFile: token})
+	o.Linked = func(context.Context) (*Status, error) {
+		return &Status{Linked: true, Slice: "magpie", Version: "0.0.9"}, nil
+	}
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(e.sys.cmds[before:], "systemctl restart "+ServeUnit) {
+		t.Errorf("a serve of another version was not restarted: %v", e.sys.cmds[before:])
 	}
 	if !strings.Contains(e.out.String(), "up to date") || !strings.Contains(e.out.String(), "slice magpie is there") {
 		t.Errorf("second run output:\n%s", e.out.String())

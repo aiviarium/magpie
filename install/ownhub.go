@@ -127,7 +127,16 @@ func (i *Installer) sparrowSource() release.Source {
 	if i.o.Sparrow != nil {
 		return *i.o.Sparrow
 	}
-	return release.Source{Repo: SparrowRepo, Warn: func(msg string) { fmt.Fprintf(i.out, "\n  warning: %s\n  ", msg) }}
+	if i.spSrc == nil {
+		said := map[string]bool{} // the pick and the download read the same sums
+		i.spSrc = &release.Source{Repo: SparrowRepo, URL: i.a.SparrowURL, Warn: func(msg string) {
+			if !said[msg] {
+				said[msg] = true
+				fmt.Fprintf(i.out, "\n  warning: %s\n  ", msg)
+			}
+		}}
+	}
+	return *i.spSrc
 }
 
 // sparrow installs the sparrow program of the release pickSparrow chose,
@@ -314,16 +323,14 @@ func (i *Installer) startHub(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w; see `journalctl -u %s`", err, HubUnit)
 	}
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(strings.TrimPrefix(ad.WebSocket, "wss://"), "ws://"))
+	// Its WebSocket endpoint, dialed on loopback: the host name may not
+	// resolve on the server itself, and it names the hub to keys.
+	u, err := url.Parse(ad.WebSocket)
 	if err != nil {
-		if u, uerr := url.Parse(ad.WebSocket); uerr == nil {
-			port = u.Port()
-		}
+		return "", fmt.Errorf("the hub's endpoints in %s: %w", i.l.addrFile(), err)
 	}
-	if port == "" {
-		port = strconv.Itoa(i.a.HubPort)
-	}
-	i.link = &client.NodeLink{URL: "wss://127.0.0.1:" + port + "/sparrow/ws", ID: config.DefaultSlice}
+	i.hubAddress = net.JoinHostPort("127.0.0.1", u.Port())
+	i.link = &client.NodeLink{URL: ad.WebSocket, ID: config.DefaultSlice}
 	i.hubPin = ad.Pin
 	i.a.Hub, i.a.HubAdminTokenFile = i.link.String(), i.secretPath(hubBootstrapFile)
 	if verb == "restart" {

@@ -114,6 +114,11 @@ func (i *Installer) units(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// install.sh puts the program in place before it runs this, so a
+	// serve that runs another version is restarted too.
+	if s, err := i.fetch()(ctx); err == nil && s.Version != i.o.Version {
+		i.binaryChanged = true
+	}
 	if changed || i.binaryChanged || i.unitsChanged {
 		if _, err := i.run(ctx, "systemctl", "restart", ServeUnit); err != nil {
 			return "", err

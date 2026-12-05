@@ -308,7 +308,7 @@ func (i *Installer) serverConfigValue() config.Server {
 		DataDir:       i.l.Data,
 		SecretKeyFile: i.secretPath(sealKeyFile),
 		Database:      config.Database{URLFile: i.databaseURL()},
-		Hub:           config.Hub{Link: i.a.Hub, KeyFile: i.secretPath(controllerFile), Slice: config.DefaultSlice, TLSPin: i.hubPin},
+		Hub:           config.Hub{Link: i.a.Hub, KeyFile: i.secretPath(controllerFile), Slice: config.DefaultSlice, TLSPin: i.hubPin, Address: i.hubAddress},
 		Access:        config.Access{Admins: nonNil(i.a.AdminGroups), Members: nonNil(i.a.MemberGroups)},
 		Release:       config.Release{Repo: "aiviarium/magpie"},
 	}

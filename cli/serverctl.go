@@ -12,6 +12,7 @@ import (
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/transport/pipe"
+	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/hubclient"
@@ -158,7 +159,7 @@ func printInfo(e *Env, t *sval.Types, out any) error {
 		}
 	}
 	fmt.Fprintf(e.Stdout, "auto-upgrade  %v\n", map[bool]string{true: "on", false: "off"}[m["autoUpgrade"] == true])
-	if u, err := t.Fields("Upgrade", m["upgrade"]); err == nil && u != nil {
+	if u, err := t.Fields("Upgrade", m["upgrade"]); err == nil && m["upgrade"] != nil {
 		fmt.Fprintf(e.Stdout, "last upgrade  %v → %v: %s", u["from"], u["to"], t.EnumName(u["state"]))
 		if u["message"] != nil {
 			fmt.Fprintf(e.Stdout, " (%v)", u["message"])
@@ -238,7 +239,8 @@ func runServerUpgrade(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	ref, _ := t.Fields("JobRef", out)
-	fmt.Fprintf(e.Stdout, "The upgrade runs as job %v. The server restarts on the new version and rolls back if it does not come up.\nIts outcome: magpie server check-release\n", ref["id"])
+	id, _ := ref["id"].(value.UUID)
+	fmt.Fprintf(e.Stdout, "The upgrade runs as job %x. The server restarts on the new version and rolls back if it does not come up.\nIts outcome: magpie server check-release\n", id[:])
 	return nil
 }
 

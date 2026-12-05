@@ -36,6 +36,7 @@ func runServerInstall(ctx context.Context, e *Env, args []string) error {
 	fs.StringVar(&a.TLSKey, "tls-key", "", "with --own-hub: the key of --tls-cert")
 	fs.BoolVar(&a.NoSignIn, "no-sign-in", false, "with --own-hub: leave Magpie's own sign-in off and trust --oidc-issuer instead")
 	fs.StringVar(&a.OIDCIssuer, "oidc-issuer", "", "with --own-hub --no-sign-in: the OpenID issuer the hub trusts, named --issuer-id")
+	fs.StringVar(&a.SparrowURL, "sparrow-url", "", "with --own-hub: a mirror of Sparrow's releases (URL/latest, URL/TAG/FILE) for a server without GitHub")
 	var admins, members list
 	fs.Var(&admins, "admin-group", "a group that administers Magpie, group:NAME@ISSUER; repeatable")
 	fs.Var(&members, "member-group", "a group that uses Magpie, group:NAME@ISSUER; repeatable")
