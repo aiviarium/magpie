@@ -1,7 +1,6 @@
 // Package runtime assembles the extension host and the plugins for
-// `rookery serve`: the parts that live outside the facilities (data,
-// settings, connections, documents) plug in through Options, and
-// rookery/cmd wires the rest (plan section 17: cmd is where the domain
+// `rookery serve`: the platform's facets that plugins call plug in through
+// Options, and rookery/cmd wires the rest (plan section 17: cmd is where the domain
 // meets the platform's implementation).
 //
 // A Runtime runs on the leader only: its host's plugins publish their
@@ -44,11 +43,6 @@ type Options struct {
 	Store plugins.Store
 	// SealKey seals the web keys. Nil serves no client halves.
 	SealKey *seal.Key
-	// Parts install what a plugin's definition declares (Parts.Install).
-	Parts []plugins.Part
-	// Alter changes a plugin's collection during its migrateData
-	// (Parts.Alter); nil refuses.
-	Alter func(ctx context.Context, plugin string, a exthost.Alter) error
 	// Bun runs the extension host and builds client halves; "" finds it
 	// (exthost.FindBun).
 	Bun string
@@ -126,8 +120,7 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 				mgr.Unhandle(plugin, kind)
 			}
 		},
-		OnAlter: o.Alter,
-		Log:     o.Log.With("part", "exthost"),
+		Log: o.Log.With("part", "exthost"),
 	})
 	if o.SealKey != nil {
 		s, err := plugins.NewSigner(ctx, o.Store, o.SealKey)
@@ -141,7 +134,7 @@ func New(ctx context.Context, o Options) (*Runtime, error) {
 		sandboxDir = filepath.Join(o.StateDir, "exthost")
 	}
 	r.Sandbox = plugins.Sandbox{Bun: o.Bun, Dir: sandboxDir}
-	mgr = plugins.New(plugins.Options{Host: r.Host, Platform: o.Platform, Store: o.Store, Parts: o.Parts,
+	mgr = plugins.New(plugins.Options{Host: r.Host, Platform: o.Platform, Store: o.Store,
 		Signer: r.Signer, WebKeys: o.WebKeys, ModulesDir: o.ModulesDir, Bun: o.Bun, Caller: o.Caller, Sandbox: r.Sandbox,
 		Log: o.Log.With("part", "plugins")})
 	r.Plugins = mgr

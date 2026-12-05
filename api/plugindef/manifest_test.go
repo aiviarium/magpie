@@ -15,7 +15,7 @@ func TestManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "fixture" || m.Entry.Server != "host.ts" || m.Entry.Definition != "plugin.ts" || !m.Allows("webhooks") {
+	if m.ID != "fixture" || m.Entry.Server != "host.ts" || m.Entry.Definition != "plugin.ts" || !m.Allows("jobs") {
 		t.Fatalf("%+v", m)
 	}
 	const entry = `"entry":{"definition":"plugin.ts"}`

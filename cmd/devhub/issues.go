@@ -6,7 +6,7 @@ import (
 
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/issues"
-	"github.com/aiviarium/rookery/platform/runtime"
+	prt "github.com/aiviarium/rookery/platform/parts"
 	"github.com/aiviarium/rookery/rookery/rk"
 )
 
@@ -30,7 +30,7 @@ const (
 //
 // Descriptions are left out: they need the extension host's replica, which
 // starts beside this and may not be linked yet.
-func seedIssues(ctx context.Context, parts *runtime.Parts) error {
+func seedIssues(ctx context.Context, parts *prt.Parts) error {
 	if parts == nil || parts.Data == nil || parts.Issues == nil {
 		return nil
 	}

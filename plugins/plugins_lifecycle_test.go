@@ -15,15 +15,6 @@ import (
 	"github.com/aiviarium/rookery/platform/seal"
 )
 
-type failingPart struct {
-	fail error
-}
-
-func (p *failingPart) Install(context.Context, Installing) error { return p.fail }
-func (p *failingPart) Uninstall(context.Context, string, bool) error {
-	return nil
-}
-
 type failSaveStore struct {
 	Store
 	fail error
@@ -60,31 +51,17 @@ func TestFailedInstallDoesNotLeaveModuleInMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	part := &failingPart{fail: errors.New("part failed")}
 	m := New(Options{
 		Store:      st,
-		Parts:      []Part{part},
 		Signer:     signer,
 		WebKeys:    true,
 		ModulesDir: t.TempDir(),
 	})
 
-	if _, err := m.Install(ctx, Install{Dir: dir, Manifest: man, Definition: def}); err == nil {
-		t.Fatal("expected Install to fail when Part.Install fails")
-	}
-	if got := m.ModuleOf("demo"); got != nil {
-		t.Fatalf("failed Part.Install left module in memory: %+v", got)
-	}
-	if ext, err := m.WebExtension(ctx); err != nil || ext != nil {
-		t.Fatalf("failed Part.Install leaked WebExtension: ext=%x err=%v", ext, err)
-	}
-
-	// Failing Store.Save also leaves m.modules clean.
-	part.fail = nil
+	// Failing Store.Save leaves m.modules clean.
 	fs := &failSaveStore{Store: st, fail: errors.New("save failed")}
 	mSave := New(Options{
 		Store:      fs,
-		Parts:      []Part{part},
 		Signer:     signer,
 		WebKeys:    true,
 		ModulesDir: t.TempDir(),

@@ -1,4 +1,6 @@
-package runtime
+// Package parts builds the platform's parts beyond the facilities: data,
+// settings, documents and the rest.
+package parts
 
 import (
 	"context"
@@ -17,20 +19,18 @@ import (
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
-	"github.com/aiviarium/rookery/platform/exthost"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/hooks"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/messages"
-	"github.com/aiviarium/rookery/platform/plugins"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
 	"github.com/aiviarium/rookery/platform/sources"
 )
 
-// PartsOptions configure OpenParts.
-type PartsOptions struct {
+// Options configure Open.
+type Options struct {
 	Pool     *pgxpool.Pool
 	Platform api.Facilities
 	Key      *seal.Key
@@ -63,14 +63,14 @@ type Parts struct {
 	Sources     *sources.Sources
 }
 
-// OpenParts builds every part. It starts nothing; Leader is their
+// Open builds every part. It starts nothing; Background is their
 // background work.
-func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
+func Open(ctx context.Context, o Options) (*Parts, error) {
 	if o.Pool == nil || o.Platform == nil || o.Key == nil {
-		return nil, errors.New("runtime: the parts need a pool, the facilities and the sealing key")
+		return nil, errors.New("parts: the parts need a pool, the facilities and the sealing key")
 	}
 	if o.DataDir == "" {
-		return nil, errors.New("runtime: the parts need a data directory, for blobs")
+		return nil, errors.New("parts: the parts need a data directory, for blobs")
 	}
 	log := o.Log
 	if log == nil {
@@ -81,7 +81,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 	step := func(name string, f func() error) {
 		if err == nil {
 			if e := f(); e != nil {
-				err = fmt.Errorf("runtime: %s: %w", name, e)
+				err = fmt.Errorf("parts: %s: %w", name, e)
 			}
 		}
 	}
@@ -159,22 +159,7 @@ func (p *Parts) Deps(d facets.Deps) facets.Deps {
 	return d
 }
 
-// Install are the parts a plugin's install goes through, in order: its
-// collections (after its migrateData on an upgrade), its Postgres role,
-// its webhooks, settings and types of connection, then its schedules.
-// Uninstall runs them backwards.
-func (p *Parts) Install() []plugins.Part {
-	return []plugins.Part{DataPart{p.Data}, HooksPart{p.Hooks}, SettingsPart{p.Settings},
-		ConnectionsPart{p.Connections}, SchedulesPart{p.Schedules}}
-}
-
-// Alter makes a step of a plugin's migrateData on its collections
-// (ExtHost.alter).
-func (p *Parts) Alter(ctx context.Context, plugin string, a exthost.Alter) error {
-	return p.Data.Alter(ctx, plugin, data.Step{Op: a.Op, Collection: a.Collection, From: a.From, To: a.To, Field: a.Field})
-}
-
-// Leader is the parts' background work, run only on the leader.
-func (p *Parts) Leader() []func(ctx context.Context) error {
+// Background is the parts' background work, run only on the leader.
+func (p *Parts) Background() []func(ctx context.Context) error {
 	return []func(ctx context.Context) error{p.Data.Run, p.Schedules.Run, p.Hooks.Run, p.Blobs.Run, p.Messages.Run}
 }

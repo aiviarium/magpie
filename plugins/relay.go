@@ -2,8 +2,7 @@ package plugins
 
 import (
 	"context"
-	"encoding/hex"
-	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -195,9 +194,6 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 	if who.Principal != "" {
 		exthost.SetText(md, exthost.PrincipalKey, who.Principal)
 	}
-	if space := spaceOf(ctx, r.m.o.Platform, c.Metadata(), who); space != "" {
-		exthost.SetText(md, exthost.SpaceKey, space)
-	}
 	req := session.ForwardRequest(c, pf.ID, md)
 	if c.Notification() {
 		_ = s.NotifyRaw(req)
@@ -220,38 +216,8 @@ func (r *relay) ServeCall(ctx context.Context, c *session.ServerCall) {
 	_ = session.Relay(ctx, c, out)
 }
 
-// spaceOf is the space the call is made in, as a dashed UUID: the one the
-// caller named in rookery.space, if they may view it. A space they may
-// not view, or a malformed one, is left out rather than refused, so a
-// plugin never acts in a space its caller cannot see.
-func spaceOf(ctx context.Context, p api.Facilities, md wire.Metadata, who api.Actor) string {
-	raw := exthost.Text(md, exthost.SpaceKey)
-	if raw == "" {
-		return ""
-	}
-	h := strings.ReplaceAll(raw, "-", "")
-	var id [16]byte
-	if len(h) != 32 {
-		return ""
-	}
-	if _, err := hex.Decode(id[:], []byte(h)); err != nil {
-		return ""
-	}
-	if !who.Local {
-		if p == nil || who.Principal == "" {
-			return ""
-		}
-		lvl, err := p.Access().Level(ctx, who.Principal, "space://"+hex.EncodeToString(id[:]))
-		if err != nil || lvl < api.LevelView {
-			return ""
-		}
-	}
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:16])
-}
-
-// check is who may call: a person who is not disabled (recorded as
-// seen), a node, or the local socket; for a method at manage, an
-// administrator.
+// check is who may call: a person, a node, or the local socket; for a
+// method at manage, a member of group:admin, which the hub forwards.
 func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, error) {
 	if r.m.o.Caller == nil {
 		return api.Actor{}, session.Errorf(status.PermissionDenied, "no caller")
@@ -263,28 +229,11 @@ func (r *relay) check(ctx context.Context, c *session.ServerCall) (api.Actor, er
 	if a.Plugin != "" {
 		return api.Actor{}, session.Errorf(status.PermissionDenied, "a plugin calls another through its services")
 	}
-	users := r.m.o.Platform.Users()
-	switch {
-	case strings.HasPrefix(a.Principal, "user:"):
-		u, err := users.Seen(ctx, a.Principal)
-		if err != nil {
-			return api.Actor{}, session.Errorf(status.Unavailable, "%v", err)
-		}
-		if u.Disabled {
-			return api.Actor{}, session.Errorf(status.PermissionDenied, "%s is disabled", a.Principal)
-		}
-	case strings.HasPrefix(a.Principal, "node:"):
-	default:
+	if !strings.HasPrefix(a.Principal, "user:") && !strings.HasPrefix(a.Principal, "node:") {
 		return api.Actor{}, session.Errorf(status.Unauthenticated, "the call names no principal")
 	}
-	if r.manage {
-		ok, err := api.IsAdmin(ctx, users, a)
-		if err != nil {
-			return api.Actor{}, session.Errorf(status.Unavailable, "%v", err)
-		}
-		if !ok {
-			return api.Actor{}, session.Errorf(status.PermissionDenied, "only an administrator may call this method of %s", r.plugin)
-		}
+	if r.manage && !slices.Contains(a.Groups, api.AdminGroup) {
+		return api.Actor{}, session.Errorf(status.PermissionDenied, "only an administrator may call this method of %s", r.plugin)
 	}
 	return a, nil
 }

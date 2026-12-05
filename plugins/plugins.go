@@ -28,34 +28,12 @@ import (
 	"github.com/aiviarium/rookery/platform/jobs"
 )
 
-// Installing is a plugin a part installs into.
-type Installing struct {
-	Plugin     string
-	Manifest   *plugindef.Manifest
-	Definition *plugindef.Definition
-	Dir        string
-	// From is the version installed before, "" on a first install.
-	From string
-	// MigrateData runs plugin.ts's migrateData in the extension host; it
-	// is nil unless this is an upgrade and the definition exports it.
-	MigrateData func(ctx context.Context) error
-}
-
-// Part is a piece of the platform a plugin installs into: its data
-// (data.Data) and its webhooks. Runtime adapts
-// each to this.
-type Part interface {
-	Install(ctx context.Context, p Installing) error
-	Uninstall(ctx context.Context, plugin string, purge bool) error
-}
-
 // Options configure a Manager.
 type Options struct {
-	Host     *exthost.Host
-	Platform api.Facilities
+	Host *exthost.Host
+	// Platform runs the plugins' jobs; nil runs none.
+	Platform interface{ Jobs() api.Jobs }
 	Store    Store
-	// Parts are installed into in order, and uninstalled from in reverse.
-	Parts []Part
 	// Signer signs client halves; nil serves none.
 	Signer *Signer
 	// WebKeys puts the plugins' certificates in the hub document's
@@ -234,21 +212,7 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 			return Record{}, fmt.Errorf("plugin %s: the client half: %w", man.ID, err)
 		}
 	}
-	inst := Installing{Plugin: man.ID, Manifest: man, Definition: in.Definition, Dir: dir}
 	old, oldErr := m.o.Store.Get(ctx, man.ID)
-	if oldErr == nil {
-		inst.From = old.Version
-	}
-	if in.Definition.MigratesData && inst.From != "" && inst.From != man.Version {
-		inst.MigrateData = func(ctx context.Context) error {
-			return m.migrateData(ctx, man, dir, inst.From)
-		}
-	}
-	for _, p := range m.o.Parts {
-		if err := p.Install(ctx, inst); err != nil {
-			return Record{}, fmt.Errorf("plugin %s: %w", man.ID, err)
-		}
-	}
 	rec := Record{ID: man.ID, Dir: dir, Source: in.Source, Commit: in.Commit, Version: man.Version, Manifest: man.Raw,
 		Definition: in.Definition.Encoded, Enabled: true}
 	if oldErr == nil {
@@ -289,8 +253,9 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	return m.o.Store.Get(ctx, man.ID)
 }
 
-// Uninstall stops a plugin and removes it; purge also drops its data.
-func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
+// Uninstall stops a plugin and removes it. A plugin keeps no data of the
+// platform's, so there is nothing for purge to drop.
+func (m *Manager) Uninstall(ctx context.Context, id string, _ bool) error {
 	if _, err := m.o.Store.Get(ctx, id); err != nil {
 		return err
 	}
@@ -308,11 +273,6 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 		}
 		if n > 0 {
 			m.log.Info("failed the waiting jobs of an uninstalled plugin", "plugin", id, "jobs", n)
-		}
-	}
-	for i := len(m.o.Parts) - 1; i >= 0; i-- {
-		if err := m.o.Parts[i].Uninstall(ctx, id, purge); err != nil {
-			return fmt.Errorf("plugin %s: %w", id, err)
 		}
 	}
 	if err := m.o.Store.Delete(ctx, id); err != nil {
@@ -629,38 +589,6 @@ func (m *Manager) Exited(plugin, message string) {
 	m.mu.Unlock()
 	m.unhandleAll(plugin)
 	m.signal()
-}
-
-// migrateData runs plugin.ts's migrateData in the extension host, with
-// a token that may alter the plugin's collections (ExtHost.alter).
-func (m *Manager) migrateData(ctx context.Context, man *plugindef.Manifest, dir, from string) error {
-	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	s, err := m.o.Host.Session(wctx)
-	cancel()
-	if err != nil {
-		return err
-	}
-	f, err := extFacet(s)
-	if err != nil {
-		return err
-	}
-	meth, err := node.MethodByName(f, "migrateData")
-	if err != nil {
-		return err
-	}
-	token, revoke := m.o.Host.Tokens().Issue(exthost.Grant{Plugin: man.ID, Permissions: man.Permissions, Migrating: true})
-	defer revoke()
-	t := sval.New(f)
-	in, err := t.Struct("MigrateData", map[string]any{"plugin": man.ID, "dir": dir, "entry": man.Entry.Definition, "from": from, "token": token})
-	if err != nil {
-		return err
-	}
-	mctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	if _, err = s.Unary(mctx, f.ID, meth.ID, in, nil); err != nil {
-		return fmt.Errorf("migrateData from %s: %w", from, err)
-	}
-	return nil
 }
 
 // Handle registers a job kind a plugin's server half runs
