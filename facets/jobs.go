@@ -19,8 +19,8 @@ import (
 type jobsFacet struct{ base }
 
 func buildJobs(d Deps) (*node.Facet, error) {
-	f := &jobsFacet{newBase(d, interfaces.Jobs, "rookery.jobs")}
-	return f.bind(interfaces.Jobs, "rookery.jobs", map[string]handler{
+	f := &jobsFacet{newBase(d, interfaces.Jobs, "magpie.jobs")}
+	return f.bind(interfaces.Jobs, "magpie.jobs", map[string]handler{
 		"Jobs.get":       f.get,
 		"Jobs.list":      f.list,
 		"Jobs.watch":     f.watch,

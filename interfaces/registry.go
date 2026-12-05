@@ -1,6 +1,6 @@
-// Package interfaces holds Rookery's Sparrow interface documents: the
+// Package interfaces holds Magpie's Sparrow interface documents: the
 // contracts of the host controller, of provisioners, of the domain facets
-// of node rookery, and of the platform. Each file defines one interface
+// of node magpie, and of the platform. Each file defines one interface
 // with package idl, on top of Sparrow's schema package.
 //
 // Everything else is generated from these definitions: the canonical
@@ -18,7 +18,7 @@ import (
 // Def is one interface: its name, its version, who implements it, and the
 // definitions that build it.
 type Def struct {
-	// Name is the interface's name, such as rookery.host.
+	// Name is the interface's name, such as magpie.data.
 	Name string
 	// Version is its semantic version. The major version is part of its
 	// identity (core 10.3).
@@ -28,7 +28,7 @@ type Def struct {
 	// Summary is a short paragraph on what it covers, for its reference
 	// page. Interface documents carry no annotations of their own.
 	Summary string
-	// Internal marks an interface between parts of Rookery (defineInternal).
+	// Internal marks an interface between parts of Magpie (defineInternal).
 	Internal bool
 
 	define  func(*idl.Builder)
@@ -39,7 +39,7 @@ type Def struct {
 	err     error
 }
 
-// ID is the name with its major version, such as rookery.host@1.
+// ID is the name with its major version, such as magpie.data@1.
 func (d *Def) ID() string { return d.Name + "@" + schema.Major(d.Version) }
 
 func (d *Def) build() {

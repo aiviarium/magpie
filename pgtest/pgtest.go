@@ -2,9 +2,9 @@
 // template that has every migration applied, so one Postgres serves every
 // test at once and a test starts in milliseconds.
 //
-// ROOKERY_TEST_POSTGRES names a database on that server whose role may
+// MAGPIE_TEST_POSTGRES names a database on that server whose role may
 // create databases, such as
-// postgres://rookery:rookery-test@127.0.0.1:55433/postgres (`make pg-up`
+// postgres://magpie:magpie-test@127.0.0.1:55433/postgres (`make pg-up`
 // starts one). Without it the tests that need Postgres are skipped; in CI
 // (CI set) they fail instead.
 package pgtest
@@ -26,7 +26,7 @@ import (
 )
 
 // Env is the variable that names the test server.
-const Env = "ROOKERY_TEST_POSTGRES"
+const Env = "MAGPIE_TEST_POSTGRES"
 
 var (
 	once     sync.Once

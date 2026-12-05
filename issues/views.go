@@ -101,7 +101,7 @@ func scanView(r pgx.Row) (View, error) {
 
 // Views are a space's shared views and a person's own, by name.
 func (s *Issues) Views(ctx context.Context, space [16]byte, owner string) ([]View, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+viewColumns+" FROM rookery.issue_views WHERE space_id = $1 AND (shared OR owner = $2) ORDER BY lower(name), id",
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+viewColumns+" FROM magpie.issue_views WHERE space_id = $1 AND (shared OR owner = $2) ORDER BY lower(name), id",
 		space, owner)
 	if err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func (s *Issues) Views(ctx context.Context, space [16]byte, owner string) ([]Vie
 
 // GetView is one view.
 func (s *Issues) GetView(ctx context.Context, id [16]byte) (View, error) {
-	return scanView(s.q(ctx).QueryRow(ctx, "SELECT "+viewColumns+" FROM rookery.issue_views WHERE id = $1", id))
+	return scanView(s.q(ctx).QueryRow(ctx, "SELECT "+viewColumns+" FROM magpie.issue_views WHERE id = $1", id))
 }
 
 // SaveView saves a view: a new one when its id is zero. The caller checked
@@ -154,17 +154,17 @@ func (s *Issues) SaveView(ctx context.Context, v View) (View, error) {
 		return View{}, err
 	}
 	if v.ID == ([16]byte{}) {
-		return scanView(s.q(ctx).QueryRow(ctx, `INSERT INTO rookery.issue_views (id, space_id, owner, shared, name, filter, sort, display)
+		return scanView(s.q(ctx).QueryRow(ctx, `INSERT INTO magpie.issue_views (id, space_id, owner, shared, name, filter, sort, display)
 			VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb) RETURNING `+viewColumns,
 			ids.New(), v.Space, v.Owner, v.Shared, name, string(filter), v.Sort, string(display)))
 	}
-	return scanView(s.q(ctx).QueryRow(ctx, `UPDATE rookery.issue_views SET shared = $2, name = $3, filter = $4::jsonb, sort = $5,
+	return scanView(s.q(ctx).QueryRow(ctx, `UPDATE magpie.issue_views SET shared = $2, name = $3, filter = $4::jsonb, sort = $5,
 		display = $6::jsonb, updated_at = now() WHERE id = $1 RETURNING `+viewColumns,
 		v.ID, v.Shared, name, string(filter), v.Sort, string(display)))
 }
 
 // DeleteView deletes a view. It reports whether there was one.
 func (s *Issues) DeleteView(ctx context.Context, id [16]byte) (bool, error) {
-	tag, err := s.q(ctx).Exec(ctx, "DELETE FROM rookery.issue_views WHERE id = $1", id)
+	tag, err := s.q(ctx).Exec(ctx, "DELETE FROM magpie.issue_views WHERE id = $1", id)
 	return err == nil && tag.RowsAffected() > 0, err
 }

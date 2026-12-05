@@ -17,8 +17,8 @@ import (
 // SpaceURI is a space's resource.
 func SpaceURI(id [16]byte) string { return "space://" + hex.EncodeToString(id[:]) }
 
-// PluginURI is a plugin's resource, the container of its global rows.
-func PluginURI(plugin string) string { return "plugin://" + plugin }
+// AppURI is an app's resource, the container of its global rows.
+func AppURI(plugin string) string { return "app://" + plugin }
 
 // RowURI is the resource of a row of a global collection.
 func RowURI(plugin, collection string, id [16]byte) string {
@@ -28,10 +28,10 @@ func RowURI(plugin, collection string, id [16]byte) string {
 // who is an actor as the data layer sees it, for one collection.
 type who struct {
 	api.Actor
-	// all: every row of the collection at every level (Rookery, the local
+	// all: every row of the collection at every level (Magpie, the local
 	// socket, an administrator, a plugin serving no one on its own).
 	all bool
-	// admin: a member of admins, or Rookery itself.
+	// admin: a member of admins, or Magpie itself.
 	admin bool
 	// principal is whose levels count: the person, or plugin:<id>.
 	principal string
@@ -135,12 +135,12 @@ func (d *Data) levelOn(ctx context.Context, w who, resource string) (api.Level, 
 
 // checkCollection refuses a caller a collection is not for.
 func (d *Data) checkCollection(c *Collection, w who) error {
-	ownSelf := w.Plugin == c.Plugin && w.person == ""
+	ownSelf := w.Plugin == c.App && w.person == ""
 	if c.Def.access().Admin && !w.admin && !ownSelf {
-		return fmt.Errorf("the collection %s.%s is for administrators: %w", c.Plugin, c.Def.Name, api.ErrDenied)
+		return fmt.Errorf("the collection %s.%s is for administrators: %w", c.App, c.Def.Name, api.ErrDenied)
 	}
-	if w.Plugin != "" && w.Plugin != c.Plugin {
-		return fmt.Errorf("the plugin %s uses its own collections, not those of %s: %w", w.Plugin, c.Plugin, api.ErrDenied)
+	if w.Plugin != "" && w.Plugin != c.App {
+		return fmt.Errorf("the plugin %s uses its own collections, not those of %s: %w", w.Plugin, c.App, api.ErrDenied)
 	}
 	return nil
 }
@@ -162,11 +162,11 @@ func (d *Data) rowLevel(ctx context.Context, c *Collection, w who, space, user *
 		}
 		return api.LevelNone, nil
 	}
-	a, err := d.levelOn(ctx, w, PluginURI(c.Plugin))
+	a, err := d.levelOn(ctx, w, AppURI(c.App))
 	if err != nil {
 		return 0, err
 	}
-	b, err := d.levelOn(ctx, w, RowURI(c.Plugin, c.Def.Name, id))
+	b, err := d.levelOn(ctx, w, RowURI(c.App, c.Def.Name, id))
 	return max(a, b), err
 }
 
@@ -212,7 +212,7 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 	if w.all {
 		return "TRUE", nil
 	}
-	lv, err := d.levelOn(ctx, w, PluginURI(c.Plugin))
+	lv, err := d.levelOn(ctx, w, AppURI(c.App))
 	if err != nil {
 		return "", err
 	}
@@ -223,16 +223,16 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 	if err != nil {
 		return "", err
 	}
-	prefix := a.add("row://" + c.Plugin + "/" + c.Def.Name + "/")
+	prefix := a.add("row://" + c.App + "/" + c.Def.Name + "/")
 	p := a.add(ps)
-	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM rookery.grants g WHERE g.resource = %[1]s || replace(%[3]s::text, '-', '')
+	return fmt.Sprintf(`(EXISTS (SELECT 1 FROM magpie.grants g WHERE g.resource = %[1]s || replace(%[3]s::text, '-', '')
 		AND g.principal = ANY(%[2]s::text[]) AND g.level >= %[4]d)
-		OR EXISTS (SELECT 1 FROM rookery.owners o WHERE o.resource = %[1]s || replace(%[3]s::text, '-', '')
+		OR EXISTS (SELECT 1 FROM magpie.owners o WHERE o.resource = %[1]s || replace(%[3]s::text, '-', '')
 		AND o.principal = ANY(%[2]s::text[])))`, prefix, p, col("id"), int(l)), nil
 }
 
 func (d *Data) allSpaces(ctx context.Context) ([][16]byte, error) {
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT id FROM rookery.spaces")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT id FROM magpie.spaces")
 	if err != nil {
 		return nil, err
 	}

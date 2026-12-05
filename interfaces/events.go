@@ -2,8 +2,8 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.events@1: events delivered at most once to whoever listens now.
-// Nothing is kept: use rookery.topics when delivery matters.
+// magpie.events@1: events delivered at most once to whoever listens now.
+// Nothing is kept: use magpie.topics when delivery matters.
 func eventsDef(b *Builder) {
 	audience := b.Union(128, "Audience", "Who may receive an event.",
 		V("everyone", Unit, "Every subscriber."),

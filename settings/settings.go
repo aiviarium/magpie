@@ -1,4 +1,4 @@
-// Package settings keeps the settings plugins and Rookery declare. A
+// Package settings keeps the settings apps and Magpie declare. A
 // value is set at a layer: the namespace's changed default, the
 // installation (global), a machine (host), a space, a person (user), or a
 // person in one space (member). A read resolves through a chain of layers
@@ -8,7 +8,7 @@
 // host or space) ends the chain, so a project can fix what its people
 // would otherwise choose themselves. Secret settings are sealed at rest
 // and their values never leave through Get or List; SecretValue reads one
-// for the platform's own use, such as handing it to the plugin that
+// for the platform's own use, such as handing it to the app that
 // declares it.
 //
 // The server's config can add two layers no one edits in the app: values
@@ -83,21 +83,21 @@ var unlisted = []Scope{ScopeGlobal, ScopeSpace, ScopeUser, ScopeMember}
 // Types a setting may have, as manifests name them.
 var Types = []string{"string", "number", "integer", "boolean", "enum", "text", "secret", "json"}
 
-// Rookery are Rookery's own settings, of namespace rookery.
-var Rookery = []Declaration{
-	{Namespace: "rookery", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal}, Category: "Server",
+// Magpie are Magpie's own settings, of namespace magpie.
+var Magpie = []Declaration{
+	{Namespace: "magpie", Key: NameKey, Title: "Name", Type: "string", Scopes: []Scope{ScopeGlobal}, Category: "Server",
 		Description: "What Sparrow calls this hub in place of \"Sparrow\"."},
-	{Namespace: "rookery", Key: "rookery.timezone", Title: "Time zone", Type: "string", Category: "Region",
+	{Namespace: "magpie", Key: "magpie.timezone", Title: "Time zone", Type: "string", Category: "Region",
 		Description: "An IANA time zone, such as Europe/Berlin, for times shown and things scheduled. Empty: the device's."},
-	{Namespace: "rookery", Key: "rookery.locale", Title: "Language and region", Type: "string", Category: "Region",
+	{Namespace: "magpie", Key: "magpie.locale", Title: "Language and region", Type: "string", Category: "Region",
 		Description: "A language tag, such as en-GB or de-DE, for dates and numbers. Empty: the device's."},
-	{Namespace: "rookery", Key: "rookery.weekStart", Title: "First day of the week", Type: "enum", Category: "Region",
+	{Namespace: "magpie", Key: "magpie.weekStart", Title: "First day of the week", Type: "enum", Category: "Region",
 		Enum: []string{"monday", "sunday", "saturday"}, Default: "monday"},
 }
 
-// ClientPrefix starts the keys, in namespace rookery, under which clients
+// ClientPrefix starts the keys, in namespace magpie, under which clients
 // keep their own values, such as how a person arranged an app: opaque
-// JSON under keys a client picks, such as client.<app>.<key>. Rookery
+// JSON under keys a client picks, such as client.<app>.<key>. Magpie
 // declares none of them and doesn't read the values. They are set at
 // user, space and member scope, resolve as any setting does, and aren't
 // listed with the declared settings.
@@ -125,17 +125,17 @@ func ClientDeclaration(key string) (Declaration, error) {
 			return Declaration{}, fmt.Errorf("%w: %q: the names of a client's key are letters, digits, - and _", api.ErrInvalid, key)
 		}
 	}
-	return Declaration{Namespace: "rookery", Key: key, Title: key, Type: "json", Scopes: []Scope{ScopeUser, ScopeSpace, ScopeMember},
+	return Declaration{Namespace: "magpie", Key: key, Title: key, Type: "json", Scopes: []Scope{ScopeUser, ScopeSpace, ScopeMember},
 		Description: "A client's own value.", client: true}, nil
 }
 
 // clientKey reports whether a key is a client's.
 func clientKey(namespace, key string) bool {
-	return namespace == "rookery" && strings.HasPrefix(key, ClientPrefix)
+	return namespace == "magpie" && strings.HasPrefix(key, ClientPrefix)
 }
 
 // NameKey is the setting that names the hub in Sparrow's UI.
-const NameKey = "rookery.name"
+const NameKey = "magpie.name"
 
 // Declaration is what a setting is.
 type Declaration struct {
@@ -285,10 +285,10 @@ type Resolved struct {
 type Options struct {
 	Pool *pgxpool.Pool
 	Key  *seal.Key
-	// Builtin are Rookery's own declarations, of namespace rookery.
+	// Builtin are Magpie's own declarations, of namespace magpie.
 	Builtin []Declaration
 	// Deployment and Fixed are the server config's values by key, such as
-	// "rookery.timezone", as JSON: its defaults, which every other layer
+	// "magpie.timezone", as JSON: its defaults, which every other layer
 	// covers, and the values it fixes, which cover every other layer. A
 	// value that does not fit its declaration is left out, with a warning.
 	Deployment, Fixed map[string]json.RawMessage
@@ -384,8 +384,8 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// Declare replaces what a plugin declares with ds, its definition's
-// settings (runtime.SettingsOf). Each key is <plugin>.<name>. Values of
+// Declare replaces what an app declares with ds, its definition's
+// settings (runtime.SettingsOf). Each key is <app>.<name>. Values of
 // settings it no longer declares are kept, so declaring them again
 // brings them back.
 func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration) error {
@@ -405,7 +405,7 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 		}
 	}
 	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", plugin); err != nil {
 			return err
 		}
 		for _, d := range ds {
@@ -413,7 +413,7 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "INSERT INTO rookery.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", plugin, d.Key, b); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", plugin, d.Key, b); err != nil {
 				return err
 			}
 		}
@@ -421,14 +421,14 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 	})
 }
 
-// Forget removes a plugin's declarations, as when it is uninstalled. With
+// Forget removes an app's declarations, as when it is uninstalled. With
 // purge, its values go too.
 func (s *Settings) Forget(ctx context.Context, plugin string, purge bool) error {
-	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.setting_decls WHERE namespace = $1", plugin); err != nil {
+	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", plugin); err != nil {
 		return err
 	}
 	if purge {
-		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM rookery.setting_values WHERE namespace = $1", plugin)
+		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_values WHERE namespace = $1", plugin)
 		return err
 	}
 	return nil
@@ -444,7 +444,7 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 	for _, d := range b {
 		out = append(out, d)
 	}
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM rookery.setting_decls WHERE namespace = $1", namespace)
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM magpie.setting_decls WHERE namespace = $1", namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +552,7 @@ func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.
 	} else if plain, err = dyn.Marshal(v); err != nil {
 		return err
 	}
-	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO rookery.setting_values (namespace, key, scope, subject, value, sealed, locked, updated_by)
+	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO magpie.setting_values (namespace, key, scope, subject, value, sealed, locked, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (namespace, key, scope, subject)
 		DO UPDATE SET value = EXCLUDED.value, sealed = EXCLUDED.sealed, locked = EXCLUDED.locked, updated_by = EXCLUDED.updated_by, updated_at = now()`,
@@ -569,7 +569,7 @@ func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (boo
 	if err := at.check(); err != nil {
 		return false, err
 	}
-	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM rookery.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3 AND subject = $4`,
+	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM magpie.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3 AND subject = $4`,
 		namespace, key, string(at.Scope), at.Subject())
 	return tag.RowsAffected() > 0, err
 }
@@ -606,9 +606,9 @@ func (s *Settings) Chain(ctx context.Context, t Target) ([]At, error) {
 // A space the table does not hold is a chain of its own.
 func (s *Settings) ancestors(ctx context.Context, id [16]byte) ([][16]byte, error) {
 	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
-			SELECT id, parent, 0 FROM rookery.spaces WHERE id = $1
+			SELECT id, parent, 0 FROM magpie.spaces WHERE id = $1
 			UNION ALL
-			SELECT s.id, s.parent, up.depth + 1 FROM rookery.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
+			SELECT s.id, s.parent, up.depth + 1 FROM magpie.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
 		) SELECT id FROM up ORDER BY depth DESC`, id)
 	if err != nil {
 		return nil, err
@@ -636,7 +636,7 @@ func (s *Settings) values(ctx context.Context, namespace string, key *string, ch
 		scopes[i], subjects[i] = string(a.Scope), a.Subject()
 	}
 	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `SELECT v.key, v.scope, v.subject, v.value, v.sealed, v.locked
-		FROM rookery.setting_values v JOIN unnest($3::text[], $4::text[]) AS c(scope, subject) ON v.scope = c.scope AND v.subject = c.subject
+		FROM magpie.setting_values v JOIN unnest($3::text[], $4::text[]) AS c(scope, subject) ON v.scope = c.scope AND v.subject = c.subject
 		WHERE v.namespace = $1 AND ($2::text IS NULL OR v.key = $2)`, namespace, key, scopes, subjects)
 	if err != nil {
 		return nil, err
@@ -773,7 +773,7 @@ type Namespace struct {
 	Count     int
 }
 
-// Namespaces lists the namespaces that declare settings, Rookery's first.
+// Namespaces lists the namespaces that declare settings, Magpie's first.
 func (s *Settings) Namespaces(ctx context.Context) ([]Namespace, error) {
 	counts := map[string]int{}
 	s.mu.Lock()
@@ -781,7 +781,7 @@ func (s *Settings) Namespaces(ctx context.Context) ([]Namespace, error) {
 		counts[ns] += len(b)
 	}
 	s.mu.Unlock()
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT namespace, count(*) FROM rookery.setting_decls GROUP BY namespace")
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT namespace, count(*) FROM magpie.setting_decls GROUP BY namespace")
 	if err != nil {
 		return nil, err
 	}
@@ -802,8 +802,8 @@ func (s *Settings) Namespaces(ctx context.Context) ([]Namespace, error) {
 		out = append(out, Namespace{ns, n})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if (out[i].Namespace == "rookery") != (out[j].Namespace == "rookery") {
-			return out[i].Namespace == "rookery"
+		if (out[i].Namespace == "magpie") != (out[j].Namespace == "magpie") {
+			return out[i].Namespace == "magpie"
 		}
 		return out[i].Namespace < out[j].Namespace
 	})

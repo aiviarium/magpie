@@ -17,17 +17,17 @@ import (
 func TestGuests(t *testing.T) {
 	e, _ := newDataEnv(t)
 	const guest = "peer:otherhub/user:g1"
-	ut, sp, xt := e.ty("rookery.users"), e.ty("rookery.spaces"), e.ty("rookery.access")
-	s := e.fields("rookery.spaces", "SpaceInfo", e.must(ada, "rookery.spaces", "Spaces.create",
+	ut, sp, xt := e.ty("magpie.users"), e.ty("magpie.spaces"), e.ty("magpie.access")
+	s := e.fields("magpie.spaces", "SpaceInfo", e.must(ada, "magpie.spaces", "Spaces.create",
 		sp.MustStruct("CreateSpace", map[string]any{"name": "Launch", "kind": "board"})))
 	resource := "space://" + hexOf(t, s["id"])
-	e.must(ada, "rookery.access", "Access.grant", xt.MustStruct("GrantRequest", map[string]any{"resource": resource, "principal": guest, "level": xt.Enum("Level.view")}))
+	e.must(ada, "magpie.access", "Access.grant", xt.MustStruct("GrantRequest", map[string]any{"resource": resource, "principal": guest, "level": xt.Enum("Level.view")}))
 
 	search := func(as, text string) []map[string]any {
 		t.Helper()
 		var out []map[string]any
-		for _, u := range e.must(as, "rookery.users", "Users.search", ut.MustStruct("UserSearch", map[string]any{"text": text})).([]any) {
-			out = append(out, e.fields("rookery.users", "User", u))
+		for _, u := range e.must(as, "magpie.users", "Users.search", ut.MustStruct("UserSearch", map[string]any{"text": text})).([]any) {
+			out = append(out, e.fields("magpie.users", "User", u))
 		}
 		return out
 	}
@@ -56,14 +56,14 @@ func TestGuests(t *testing.T) {
 	if id := hexOf(t, found[0]["id"]); id != hexOf(t, facets.GuestID(guest)) {
 		t.Fatalf("the guest's id %s", id)
 	}
-	if l := sval.List(map[string]any{"l": e.must(guest, "rookery.spaces", "Spaces.list", nil)}, "l"); len(l) != 1 {
+	if l := sval.List(map[string]any{"l": e.must(guest, "magpie.spaces", "Spaces.list", nil)}, "l"); len(l) != 1 {
 		t.Fatalf("the guest's spaces: %v", l)
 	}
-	_, err := e.call(guest, "rookery.users", "Users.list", ut.MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
+	_, err := e.call(guest, "magpie.users", "Users.list", ut.MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
 	wantCode(t, "a guest lists the server's people", err, status.PermissionDenied)
-	_, err = e.call(guest, "rookery.spaces", "Spaces.create", sp.MustStruct("CreateSpace", map[string]any{"name": "Mine", "kind": "board"}))
+	_, err = e.call(guest, "magpie.spaces", "Spaces.create", sp.MustStruct("CreateSpace", map[string]any{"name": "Mine", "kind": "board"}))
 	wantCode(t, "a guest makes a space", err, status.PermissionDenied)
-	_, err = e.call("peer:otherhub/node:x", "rookery.users", "Users.search", ut.MustStruct("UserSearch", map[string]any{"text": ""}))
+	_, err = e.call("peer:otherhub/node:x", "magpie.users", "Users.search", ut.MustStruct("UserSearch", map[string]any{"text": ""}))
 	wantCode(t, "a peer's node", err, status.Unauthenticated)
 }
 

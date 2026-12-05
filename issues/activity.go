@@ -33,7 +33,7 @@ type Activity struct {
 // entries commit in the order of their seqs, and a watch that reads after
 // the last seq it saw misses none.
 func (s *Issues) record(ctx context.Context, tx pgx.Tx, issue, space [16]byte, by, kind string, old, new api.Value) error {
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.issue_activity', 0))"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.issue_activity', 0))"); err != nil {
 		return err
 	}
 	o, err := jsonOf(old)
@@ -44,11 +44,11 @@ func (s *Issues) record(ctx context.Context, tx pgx.Tx, issue, space [16]byte, b
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO rookery.issue_activity (issue, space_id, by, kind, old, new) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO magpie.issue_activity (issue, space_id, by, kind, old, new) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
 		issue, space, by, kind, o, n); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "SELECT pg_notify('rookery_signals', $1)", SignalKey)
+	_, err = tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalKey)
 	return err
 }
 
@@ -81,7 +81,7 @@ func (s *Issues) History(ctx context.Context, issue [16]byte, after uint64, limi
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.q(ctx).Query(ctx, `SELECT seq, issue, space_id, at, by, kind, old, new FROM rookery.issue_activity
+	rows, err := s.q(ctx).Query(ctx, `SELECT seq, issue, space_id, at, by, kind, old, new FROM magpie.issue_activity
 		WHERE issue = $1 AND seq > $2 AND NOT kind = ANY($3) ORDER BY seq LIMIT $4`, issue, int64(after), Hidden, limit+1)
 	if err != nil {
 		return nil, 0, err
@@ -124,7 +124,7 @@ func scanActivity(rows pgx.Rows) ([]Activity, error) {
 // head is the newest seq of the activity.
 func (s *Issues) head(ctx context.Context) (uint64, error) {
 	var h int64
-	err := s.q(ctx).QueryRow(ctx, "SELECT coalesce(max(seq), 0) FROM rookery.issue_activity").Scan(&h)
+	err := s.q(ctx).QueryRow(ctx, "SELECT coalesce(max(seq), 0) FROM magpie.issue_activity").Scan(&h)
 	return uint64(h), err
 }
 
@@ -195,7 +195,7 @@ func (s *Issues) Watch(ctx context.Context, f Filter, spaces func(ctx context.Co
 		}
 		// Every entry since the last moves the watch on; those of the
 		// spaces it sees name the issues to read again.
-		rows, err := s.q(ctx).Query(ctx, "SELECT issue, space_id, seq FROM rookery.issue_activity WHERE seq > $1 ORDER BY seq", int64(last))
+		rows, err := s.q(ctx).Query(ctx, "SELECT issue, space_id, seq FROM magpie.issue_activity WHERE seq > $1 ORDER BY seq", int64(last))
 		if err != nil {
 			return err
 		}

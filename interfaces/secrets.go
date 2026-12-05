@@ -2,14 +2,14 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.secrets@1: secrets sealed at rest, globally for a namespace or
+// magpie.secrets@1: secrets sealed at rest, globally for a namespace or
 // for one person. Values are only ever returned by get, never listed.
 func secretsDef(b *Builder) {
 	scope := b.Enum(128, "SecretScope", "Whose a secret is.",
 		E(128, "global", "The namespace's, for the installation."),
 		E(129, "user", "The caller's own."))
 	key := b.Struct(129, "SecretKey", "A secret.",
-		F("namespace", String, "The plugin, or rookery for the installation's own, such as host passwords and registry logins."),
+		F("namespace", String, "The app, or magpie for the installation's own."),
 		F("name", String, "Its name."),
 		F("scope", scope, "Whose."))
 	info := b.Struct(130, "SecretInfo", "A secret, without its value.",

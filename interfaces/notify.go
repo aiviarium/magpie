@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.notify@1: a person's inbox. Nodes and plugins send; people read
+// magpie.notify@1: a person's inbox. Nodes and apps send; people read
 // their own notifications, by the identity of the call.
 func notifyDef(b *Builder) {
 	action := b.Struct(128, "NotifyAction", "An answer a notification offers.",

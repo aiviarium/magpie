@@ -63,7 +63,7 @@ func Mentions(text string) []string {
 
 // GetComment is one comment.
 func (s *Issues) GetComment(ctx context.Context, id [16]byte) (Comment, error) {
-	return scanComment(s.q(ctx).QueryRow(ctx, "SELECT "+commentColumns+" FROM rookery.issue_comments WHERE id = $1", id))
+	return scanComment(s.q(ctx).QueryRow(ctx, "SELECT "+commentColumns+" FROM magpie.issue_comments WHERE id = $1", id))
 }
 
 // AddComment writes a comment, subscribes its writer and those it
@@ -85,7 +85,7 @@ func (s *Issues) AddComment(ctx context.Context, issue [16]byte, parent *[16]byt
 			// Threads are one level deep: an answer to an answer joins
 			// the thread of the comment it answers.
 			var top *[16]byte
-			err := tx.QueryRow(ctx, "SELECT parent FROM rookery.issue_comments WHERE id = $1 AND issue = $2", *parent, issue).Scan(&top)
+			err := tx.QueryRow(ctx, "SELECT parent FROM magpie.issue_comments WHERE id = $1 AND issue = $2", *parent, issue).Scan(&top)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("the comment to answer is not one of this issue's: %w", api.ErrInvalid)
 			}
@@ -97,11 +97,11 @@ func (s *Issues) AddComment(ctx context.Context, issue [16]byte, parent *[16]byt
 			}
 		}
 		id := ids.New()
-		if c, err = scanComment(tx.QueryRow(ctx, `INSERT INTO rookery.issue_comments (id, issue, parent, body, created_by)
+		if c, err = scanComment(tx.QueryRow(ctx, `INSERT INTO magpie.issue_comments (id, issue, parent, body, created_by)
 			VALUES ($1, $2, $3, $4, $5) RETURNING `+commentColumns, id, issue, parent, body, by)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.issues SET updated_at = now() WHERE id = $1", issue); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.issues SET updated_at = now() WHERE id = $1", issue); err != nil {
 			return err
 		}
 		if err := subscribe(ctx, tx, issue, append([]string{by}, people...)); err != nil {
@@ -127,13 +127,13 @@ func (s *Issues) EditComment(ctx context.Context, id [16]byte, body, by string) 
 	var i Issue
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		if before, err = scanComment(tx.QueryRow(ctx, "SELECT "+commentColumns+" FROM rookery.issue_comments WHERE id = $1 FOR UPDATE", id)); err != nil {
+		if before, err = scanComment(tx.QueryRow(ctx, "SELECT "+commentColumns+" FROM magpie.issue_comments WHERE id = $1 FOR UPDATE", id)); err != nil {
 			return err
 		}
 		if i, err = s.lock(ctx, tx, before.Issue); err != nil {
 			return err
 		}
-		if c, err = scanComment(tx.QueryRow(ctx, `UPDATE rookery.issue_comments SET body = $2, edited_at = now() WHERE id = $1
+		if c, err = scanComment(tx.QueryRow(ctx, `UPDATE magpie.issue_comments SET body = $2, edited_at = now() WHERE id = $1
 			RETURNING `+commentColumns, id, body)); err != nil {
 			return err
 		}
@@ -167,7 +167,7 @@ func (s *Issues) EditComment(ctx context.Context, id [16]byte, body, by string) 
 // there was one.
 func (s *Issues) DeleteComment(ctx context.Context, id [16]byte, by string) (bool, error) {
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := scanComment(tx.QueryRow(ctx, "SELECT "+commentColumns+" FROM rookery.issue_comments WHERE id = $1 FOR UPDATE", id))
+		c, err := scanComment(tx.QueryRow(ctx, "SELECT "+commentColumns+" FROM magpie.issue_comments WHERE id = $1 FOR UPDATE", id))
 		if err != nil {
 			return err
 		}
@@ -175,7 +175,7 @@ func (s *Issues) DeleteComment(ctx context.Context, id [16]byte, by string) (boo
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_comments WHERE id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_comments WHERE id = $1", id); err != nil {
 			return err
 		}
 		return s.record(ctx, tx, i.ID, i.Space, by, "comment", api.Values{"comment": ids.Hex(id)}, nil)
@@ -188,7 +188,7 @@ func (s *Issues) DeleteComment(ctx context.Context, id [16]byte, by string) (boo
 
 // Comments are an issue's comments, oldest first.
 func (s *Issues) Comments(ctx context.Context, issue [16]byte) ([]Comment, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+commentColumns+" FROM rookery.issue_comments WHERE issue = $1 ORDER BY created_at, id", issue)
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+commentColumns+" FROM magpie.issue_comments WHERE issue = $1 ORDER BY created_at, id", issue)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func (s *Issues) Comments(ctx context.Context, issue [16]byte) ([]Comment, error
 }
 
 // people are the principals of the people user:// URIs name, leaving out
-// those Rookery doesn't know or who are disabled.
+// those Magpie doesn't know or who are disabled.
 func (s *Issues) people(ctx context.Context, uris []string) []string {
 	var out []string
 	for _, u := range uris {

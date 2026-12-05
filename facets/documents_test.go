@@ -27,10 +27,10 @@ func TestDocumentsImplementsInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range fs {
-		if f.Def.Name == "rookery.documents" {
+		if f.Def.Name == "magpie.documents" {
 			conform.AssertImplements(t, f, interfaces.Documents)
 			return
 		}
 	}
-	t.Fatal("no rookery.documents")
+	t.Fatal("no magpie.documents")
 }

@@ -2,8 +2,8 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.jobs@1: jobs and leases. Every method
-// that starts long work anywhere in Rookery returns a JobRef, and watch is
+// magpie.jobs@1: jobs and leases. Every method
+// that starts long work anywhere in Magpie returns a JobRef, and watch is
 // how a caller follows it, retries it or gives up on it. A caller sees its
 // own jobs and the jobs on subjects it may view; administrators see all.
 func jobsDef(b *Builder) {
@@ -31,7 +31,7 @@ func jobsDef(b *Builder) {
 		O("runAt", Time, "When it may start, for a delayed job."),
 		O("startedAt", Time, "When its attempt started."),
 		O("finishedAt", Time, "When it ended."),
-		O("parent", JobId, "The job that started it, such as a roll-out for each host's apply."))
+		O("parent", JobId, "The job that started it, such as an import for each of its batches."))
 	query := b.Struct(130, "JobQuery", "Which jobs, newest first.",
 		F("kinds", List(String), "Only these kinds. Empty: all."),
 		O("subject", Uri, "Only jobs on this subject."),

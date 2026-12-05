@@ -107,7 +107,7 @@ func newFacEnv(t *testing.T) (*env, facDeps) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := node.New(node.Options{ID: "rookery"})
+	srv := node.New(node.Options{ID: "magpie"})
 	for _, f := range fs {
 		if _, err := srv.Add(ctx, f); err != nil {
 			t.Fatal(err)
@@ -137,7 +137,7 @@ func TestFacilitiesImplement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings, "rookery.blobs": interfaces.Blobs}
+	defs := map[string]*interfaces.Def{"magpie.settings": interfaces.Settings, "magpie.blobs": interfaces.Blobs}
 	n := 0
 	for _, f := range fs {
 		def, ok := defs[f.Def.Name]
@@ -163,8 +163,8 @@ func TestFacilitiesImplement(t *testing.T) {
 
 func TestSettingsFacet(t *testing.T) {
 	e, _ := newFacEnv(t)
-	st := e.ty("rookery.settings")
-	const fs = "rookery.settings"
+	st := e.ty("magpie.settings")
+	const fs = "magpie.settings"
 	get := func(as string, space any) map[string]any {
 		t.Helper()
 		in := map[string]any{"namespace": "notes", "key": "notes.fontSize"}
@@ -261,12 +261,12 @@ func TestSettingsFacet(t *testing.T) {
 // shared one (space), read with the layers and taken away with reset.
 func TestClientValuesFacet(t *testing.T) {
 	e, _ := newFacEnv(t)
-	st := e.ty("rookery.settings")
-	const fs, key = "rookery.settings", "client.atlas.home"
+	st := e.ty("magpie.settings")
+	const fs, key = "magpie.settings", "client.atlas.home"
 	space := [16]byte{7}
 	sp := value.UUID(space)
 	where := func(in map[string]any, scope string, space any) map[string]any {
-		in["namespace"], in["key"] = "rookery", key
+		in["namespace"], in["key"] = "magpie", key
 		if scope != "" {
 			in["scope"] = st.Enum("Scope." + scope)
 		}
@@ -349,29 +349,29 @@ func TestClientValuesFacet(t *testing.T) {
 // A plugin calls only the facets its manifest's permissions grant.
 func TestPluginPermissions(t *testing.T) {
 	e, _ := newFacEnv(t)
-	st := e.ty("rookery.secrets")
+	st := e.ty("magpie.secrets")
 	in := st.MustStruct("SetSecret", map[string]any{"key": st.MustStruct("SecretKey", map[string]any{"namespace": "bare", "name": "api",
 		"scope": st.Enum("SecretScope.global")}), "value": []byte("x")})
-	_, err := e.call("plugin:bare", "rookery.secrets", "Secrets.set", in)
+	_, err := e.call("plugin:bare", "magpie.secrets", "Secrets.set", in)
 	wantCode(t, "a plugin without secrets:read", err, status.PermissionDenied)
 	if err == nil || !strings.Contains(err.Error(), "secrets:read") {
 		t.Fatalf("the refusal names the permission: %v", err)
 	}
-	if _, err := e.call("plugin:with", "rookery.secrets", "Secrets.set", in); code(err) == status.PermissionDenied && strings.Contains(err.Error(), "plugin.json") {
+	if _, err := e.call("plugin:with", "magpie.secrets", "Secrets.set", in); code(err) == status.PermissionDenied && strings.Contains(err.Error(), "plugin.json") {
 		t.Fatalf("a plugin with the permission: %v", err)
 	}
 	// The people of the installation need people:view; the caller does not.
-	_, err = e.call("plugin:bare@user:mo@login.example.test", "rookery.users", "Users.list", e.ty("rookery.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
+	_, err = e.call("plugin:bare@user:mo@login.example.test", "magpie.users", "Users.list", e.ty("magpie.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
 	wantCode(t, "a plugin without people:view", err, status.PermissionDenied)
-	if _, err := e.call("plugin:bare@user:mo@login.example.test", "rookery.users", "Users.me", nil); code(err) == status.PermissionDenied {
+	if _, err := e.call("plugin:bare@user:mo@login.example.test", "magpie.users", "Users.me", nil); code(err) == status.PermissionDenied {
 		t.Fatalf("Users.me: %v", err)
 	}
 }
 
 func TestSecretsFacet(t *testing.T) {
 	e, _ := newFacEnv(t)
-	st := e.ty("rookery.secrets")
-	const fs = "rookery.secrets"
+	st := e.ty("magpie.secrets")
+	const fs = "magpie.secrets"
 	key := func(ns, name, scope string) value.Struct {
 		return st.MustStruct("SecretKey", map[string]any{"namespace": ns, "name": name, "scope": st.Enum("SecretScope." + scope)})
 	}
@@ -417,28 +417,28 @@ func TestSecretsFacet(t *testing.T) {
 	_, err = e.call(mo, fs, "Secrets.delete", key("notes", "api", "global"))
 	wantCode(t, "mo deleting a namespace's secret", err, status.PermissionDenied)
 
-	// Rookery's own secrets are not served, to an administrator or anyone.
-	own := api.SecretKey{Namespace: api.RookeryNamespace, Name: "mesh.online-ca-key"}
-	if err := e.p.Secrets().Set(e.ctx, own, []byte("key"), "node:rookery"); err != nil {
+	// Magpie's own secrets are not served, to an administrator or anyone.
+	own := api.SecretKey{Namespace: api.MagpieNamespace, Name: "seal.example-key"}
+	if err := e.p.Secrets().Set(e.ctx, own, []byte("key"), "node:magpie"); err != nil {
 		t.Fatal(err)
 	}
-	for _, as := range []string{ada, "node:rookery"} {
+	for _, as := range []string{ada, "node:magpie"} {
 		for _, scope := range []string{"global", "user"} {
-			k := key(api.RookeryNamespace, own.Name, scope)
-			wantCode(t, as+" setting a rookery secret", set(as, k, "x"), status.PermissionDenied)
+			k := key(api.MagpieNamespace, own.Name, scope)
+			wantCode(t, as+" setting a magpie secret", set(as, k, "x"), status.PermissionDenied)
 			_, err = e.call(as, fs, "Secrets.get", k)
-			wantCode(t, as+" reading a rookery secret", err, status.PermissionDenied)
+			wantCode(t, as+" reading a magpie secret", err, status.PermissionDenied)
 			_, err = e.call(as, fs, "Secrets.delete", k)
-			wantCode(t, as+" deleting a rookery secret", err, status.PermissionDenied)
+			wantCode(t, as+" deleting a magpie secret", err, status.PermissionDenied)
 			_, err = e.call(as, fs, "Secrets.rename", st.MustStruct("RenameSecret", map[string]any{"key": k, "name": "x"}))
-			wantCode(t, as+" renaming a rookery secret", err, status.PermissionDenied)
+			wantCode(t, as+" renaming a magpie secret", err, status.PermissionDenied)
 		}
-		_, err = e.call(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{"namespace": api.RookeryNamespace}))
-		wantCode(t, as+" listing rookery secrets", err, status.PermissionDenied)
+		_, err = e.call(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{"namespace": api.MagpieNamespace}))
+		wantCode(t, as+" listing magpie secrets", err, status.PermissionDenied)
 		all, _ := e.must(as, fs, "Secrets.list", st.MustStruct("SecretQuery", map[string]any{})).([]any)
 		for _, i := range all {
-			if ns := sval.String(e.fields(fs, "SecretKey", e.fields(fs, "SecretInfo", i)["key"]), "namespace"); ns == api.RookeryNamespace {
-				t.Fatalf("%s lists a rookery secret", as)
+			if ns := sval.String(e.fields(fs, "SecretKey", e.fields(fs, "SecretInfo", i)["key"]), "namespace"); ns == api.MagpieNamespace {
+				t.Fatalf("%s lists a magpie secret", as)
 			}
 		}
 	}
@@ -449,8 +449,8 @@ func TestSecretsFacet(t *testing.T) {
 
 func TestBlobsFacet(t *testing.T) {
 	e, _ := newFacEnv(t)
-	bt := e.ty("rookery.blobs")
-	const fs = "rookery.blobs"
+	bt := e.ty("magpie.blobs")
+	const fs = "magpie.blobs"
 	data := bytes.Repeat([]byte("sparrow "), 20000) // 160 KB, several frames
 	sum := sha256.Sum256(data)
 	put := func(as string, b []byte, h []byte) (any, error) {
@@ -532,9 +532,9 @@ func TestPluginNotify(t *testing.T) {
 	if _, err := e.p.Users().Seen(e.ctx, ada); err != nil {
 		t.Fatal(err)
 	}
-	nt := e.ty("rookery.notify")
+	nt := e.ty("magpie.notify")
 	plug := func(kind string) error {
-		_, err := e.call(notes, "rookery.notify", "Notify.send", nt.MustStruct("Send", map[string]any{"to": ada, "kind": kind, "title": "Hi",
+		_, err := e.call(notes, "magpie.notify", "Notify.send", nt.MustStruct("Send", map[string]any{"to": ada, "kind": kind, "title": "Hi",
 			"data": map[string]any{}, "actions": []any{}}))
 		return err
 	}
@@ -552,11 +552,11 @@ func TestPluginNotify(t *testing.T) {
 // on the server reads it, and taking it away makes it private again.
 func TestAvatar(t *testing.T) {
 	e, _ := newFacEnv(t)
-	bt, ut := e.ty("rookery.blobs"), e.ty("rookery.users")
+	bt, ut := e.ty("magpie.blobs"), e.ty("magpie.users")
 	put := func(as, contentType string, b []byte) any {
 		t.Helper()
 		in := map[string]any{"name": "me.png", "contentType": contentType, "data": value.Token(1), "size": uint64(len(b))}
-		cc := e.open(as, "rookery.blobs", "Blobs.put", bt.MustStruct("BlobPut", in))
+		cc := e.open(as, "magpie.blobs", "Blobs.put", bt.MustStruct("BlobPut", in))
 		w := cc.Writer(e.ctx, 1)
 		go func() {
 			_, _ = w.Write(b)
@@ -566,27 +566,27 @@ func TestAvatar(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return e.fields("rookery.blobs", "BlobInfo", out)["id"]
+		return e.fields("magpie.blobs", "BlobInfo", out)["id"]
 	}
 	png := put(mo, "image/png", []byte("\x89PNG not really"))
 	update := func(as string, in map[string]any) (any, error) {
-		return e.call(as, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", in))
+		return e.call(as, "magpie.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", in))
 	}
 	_, err := update(ada, map[string]any{"avatar": png})
 	wantCode(t, "ada takes mo's blob as a picture", err, status.InvalidArgument)
 	_, err = update(mo, map[string]any{"avatar": put(mo, "image/svg+xml", []byte("<svg/>"))})
 	wantCode(t, "an SVG picture", err, status.InvalidArgument)
-	u := e.fields("rookery.users", "User", e.must(mo, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"avatar": png})))
+	u := e.fields("magpie.users", "User", e.must(mo, "magpie.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"avatar": png})))
 	if u["avatar"] != png {
 		t.Fatalf("mo's picture: %v", u["avatar"])
 	}
-	if _, err := e.call("user:bo", "rookery.blobs", "Blobs.get", png); err != nil {
+	if _, err := e.call("user:bo", "magpie.blobs", "Blobs.get", png); err != nil {
 		t.Fatalf("bo reads mo's picture: %v", err)
 	}
-	u = e.fields("rookery.users", "User", e.must(mo, "rookery.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"removeAvatar": true})))
+	u = e.fields("magpie.users", "User", e.must(mo, "magpie.users", "Users.updateMe", ut.MustStruct("ProfileUpdate", map[string]any{"removeAvatar": true})))
 	if u["avatar"] != nil {
 		t.Fatalf("the picture taken away: %v", u["avatar"])
 	}
-	_, err = e.call("user:bo", "rookery.blobs", "Blobs.get", png)
+	_, err = e.call("user:bo", "magpie.blobs", "Blobs.get", png)
 	wantCode(t, "bo reads mo's blob that is no picture now", err, status.NotFound)
 }

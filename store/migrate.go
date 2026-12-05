@@ -86,15 +86,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
 		return 0, err
 	}
 	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrateLockKey) }()
-	if _, err := conn.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS rookery;
-		CREATE TABLE IF NOT EXISTS rookery.schema_migrations (
+	if _, err := conn.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS magpie;
+		CREATE TABLE IF NOT EXISTS magpie.schema_migrations (
 			version    integer PRIMARY KEY,
 			name       text NOT NULL,
 			applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return 0, err
 	}
 	have := map[int]bool{}
-	rows, err := conn.Query(ctx, "SELECT version FROM rookery.schema_migrations")
+	rows, err := conn.Query(ctx, "SELECT version FROM magpie.schema_migrations")
 	if err != nil {
 		return 0, err
 	}
@@ -109,7 +109,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
 	for _, v := range vs {
 		have[int(v)] = true
 		if !known[int(v)] {
-			return 0, fmt.Errorf("store: the database has migration %d, which this rookery does not know; run a newer rookery", v)
+			return 0, fmt.Errorf("store: the database has migration %d, which this magpie does not know; run a newer magpie", v)
 		}
 	}
 	for _, m := range ms {
@@ -120,7 +120,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
 			if _, err := tx.Exec(ctx, m.SQL); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, "INSERT INTO rookery.schema_migrations (version, name) VALUES ($1, $2)", m.Version, m.Name)
+			_, err := tx.Exec(ctx, "INSERT INTO magpie.schema_migrations (version, name) VALUES ($1, $2)", m.Version, m.Name)
 			return err
 		})
 		if err != nil {

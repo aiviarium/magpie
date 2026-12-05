@@ -1,5 +1,5 @@
 // Package issues keeps the issues of spaces with a key, such as projects
-// and teams (rookery.issues): numbered by the key (ROOK-12), in workflow
+// and teams (magpie.issues): numbered by the key (ROOK-12), in workflow
 // states from the space's settings, ordered by hand for boards, with
 // comments, relations, labels, cycles, saved views and their activity.
 //
@@ -142,7 +142,7 @@ const issueColumns = `i.id, i.space_id, coalesce(s.key, ''), i.number, i.title, 
 	coalesce(to_char(i.due, 'YYYY-MM-DD'), ''), i.cycle, i.parent, i.rank, i.description, i.created_by, i.created_at,
 	i.updated_at, i.started_at, i.completed_at, i.canceled_at`
 
-const issueFrom = ` FROM rookery.issues i JOIN rookery.spaces s ON s.id = i.space_id`
+const issueFrom = ` FROM magpie.issues i JOIN magpie.spaces s ON s.id = i.space_id`
 
 func scanIssue(r pgx.Row) (Issue, error) {
 	var i Issue
@@ -228,15 +228,15 @@ func (s *Issues) fill(ctx context.Context, list []Issue) error {
 		}
 		return rows.Err()
 	}
-	if err := strs("SELECT issue, principal FROM rookery.issue_assignees WHERE issue = ANY($1) ORDER BY principal",
+	if err := strs("SELECT issue, principal FROM magpie.issue_assignees WHERE issue = ANY($1) ORDER BY principal",
 		func(n int, v string) { list[n].Assignees = append(list[n].Assignees, v) }); err != nil {
 		return err
 	}
-	if err := strs("SELECT issue, principal FROM rookery.issue_subscribers WHERE issue = ANY($1) ORDER BY principal",
+	if err := strs("SELECT issue, principal FROM magpie.issue_subscribers WHERE issue = ANY($1) ORDER BY principal",
 		func(n int, v string) { list[n].Subscribers = append(list[n].Subscribers, v) }); err != nil {
 		return err
 	}
-	rows, err := q.Query(ctx, `SELECT k.issue, k.label FROM rookery.issue_label_links k JOIN rookery.issue_labels l ON l.id = k.label
+	rows, err := q.Query(ctx, `SELECT k.issue, k.label FROM magpie.issue_label_links k JOIN magpie.issue_labels l ON l.id = k.label
 		WHERE k.issue = ANY($1) ORDER BY lower(l.name)`, idList)
 	if err != nil {
 		return err
@@ -278,9 +278,9 @@ type State struct {
 	Color    string
 }
 
-// StatesKey is the setting, in namespace rookery, that holds a space's
+// StatesKey is the setting, in namespace magpie, that holds a space's
 // workflow: a list of {id, name, category, color}.
-const StatesKey = "rookery.issues.states"
+const StatesKey = "magpie.issues.states"
 
 // DefaultStates is the workflow of a space that sets none.
 var DefaultStates = []State{
@@ -294,7 +294,7 @@ var DefaultStates = []State{
 
 // Setting declares StatesKey: a JSON list of states, at global and space
 // scope, so a team's workflow reaches its projects.
-var Setting = settings.Declaration{Namespace: "rookery", Key: StatesKey, Title: "Workflow states", Type: "json",
+var Setting = settings.Declaration{Namespace: "magpie", Key: StatesKey, Title: "Workflow states", Type: "json",
 	Category: "Issues", Scopes: []settings.Scope{settings.ScopeGlobal, settings.ScopeSpace}, Default: StatesValue(DefaultStates),
 	Description: "The states of a space's issues, in order: each {id, name, category, color}, with category one of backlog, unstarted, started, completed or canceled. New issues take the first."}
 
@@ -353,7 +353,7 @@ func (s *Issues) States(ctx context.Context, space [16]byte) ([]State, error) {
 	if s.o.Settings == nil {
 		return DefaultStates, nil
 	}
-	r, err := s.o.Settings.Get(ctx, "rookery", StatesKey, settings.Target{Space: &space})
+	r, err := s.o.Settings.Get(ctx, "magpie", StatesKey, settings.Target{Space: &space})
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +388,7 @@ type Space struct {
 func (s *Issues) SpaceOf(ctx context.Context, id [16]byte) (Space, error) {
 	sp := Space{ID: id}
 	var key *string
-	err := s.q(ctx).QueryRow(ctx, "SELECT key, archived FROM rookery.spaces WHERE id = $1", id).Scan(&key, &sp.Archived)
+	err := s.q(ctx).QueryRow(ctx, "SELECT key, archived FROM magpie.spaces WHERE id = $1", id).Scan(&key, &sp.Archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sp, fmt.Errorf("no such space: %w", api.ErrNotFound)
 	}
@@ -404,7 +404,7 @@ func (s *Issues) SpaceOf(ctx context.Context, id [16]byte) (Space, error) {
 
 // KeyedSpaces are the spaces with a key: those that hold issues.
 func (s *Issues) KeyedSpaces(ctx context.Context) ([][16]byte, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT id FROM rookery.spaces WHERE key IS NOT NULL ORDER BY id")
+	rows, err := s.q(ctx).Query(ctx, "SELECT id FROM magpie.spaces WHERE key IS NOT NULL ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +488,7 @@ func inSpace(ctx context.Context, tx pgx.Tx, table, what string, space [16]byte,
 		return nil
 	}
 	var n int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM rookery."+table+" WHERE space_id = $1 AND id = ANY($2)", space, list).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM magpie."+table+" WHERE space_id = $1 AND id = ANY($2)", space, list).Scan(&n); err != nil {
 		return err
 	}
 	if n != len(list) {
@@ -581,12 +581,12 @@ func (s *Issues) Create(ctx context.Context, n NewIssue) (Issue, error) {
 			}
 		}
 		var number int64
-		if err := tx.QueryRow(ctx, `INSERT INTO rookery.issue_counters (space_id, last) VALUES ($1, 1)
-			ON CONFLICT (space_id) DO UPDATE SET last = rookery.issue_counters.last + 1 RETURNING last`, n.Space).Scan(&number); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO magpie.issue_counters (space_id, last) VALUES ($1, 1)
+			ON CONFLICT (space_id) DO UPDATE SET last = magpie.issue_counters.last + 1 RETURNING last`, n.Space).Scan(&number); err != nil {
 			return err
 		}
 		var top *string
-		if err := tx.QueryRow(ctx, `SELECT min(rank) FROM rookery.issues WHERE space_id = $1`, n.Space).Scan(&top); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT min(rank) FROM magpie.issues WHERE space_id = $1`, n.Space).Scan(&top); err != nil {
 			return err
 		}
 		r := rank.Between("", deref(top))
@@ -594,7 +594,7 @@ func (s *Issues) Create(ctx context.Context, n NewIssue) (Issue, error) {
 		if n.Due != "" {
 			due = n.Due
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.issues (id, space_id, number, title, state, category, priority, estimate, due,
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.issues (id, space_id, number, title, state, category, priority, estimate, due,
 			cycle, parent, rank, created_by, created_at, updated_at, started_at, completed_at, canceled_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13, $14, $14, $15, $16, $17)`,
 			id, n.Space, number, title, st.ID, st.Category, n.Priority, n.Estimate, due, n.Cycle, n.Parent, r, n.By, now,
@@ -620,7 +620,7 @@ func (s *Issues) Create(ctx context.Context, n NewIssue) (Issue, error) {
 		doc, err := s.o.Documents.Create(ctx, documents.NewDocument{Parent: uri, Space: &n.Space, Title: title, CreatedBy: n.By, Initial: initial})
 		if err != nil {
 			s.log.Warn("an issue is made without its description", "issue", uri, "err", err)
-		} else if _, err := s.q(ctx).Exec(ctx, "UPDATE rookery.issues SET description = $2 WHERE id = $1", id, doc.ID); err != nil {
+		} else if _, err := s.q(ctx).Exec(ctx, "UPDATE magpie.issues SET description = $2 WHERE id = $1", id, doc.ID); err != nil {
 			return Issue{}, err
 		}
 	}
@@ -646,24 +646,24 @@ func markdown(md string) (documents.Content, error) {
 }
 
 func setAssignees(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_assignees WHERE issue = $1", id); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_assignees WHERE issue = $1", id); err != nil {
 		return err
 	}
 	if len(people) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO rookery.issue_assignees (issue, principal) SELECT $1, unnest($2::text[])", id, people)
+	_, err := tx.Exec(ctx, "INSERT INTO magpie.issue_assignees (issue, principal) SELECT $1, unnest($2::text[])", id, people)
 	return err
 }
 
 func setLabels(ctx context.Context, tx pgx.Tx, id [16]byte, labels [][16]byte) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_label_links WHERE issue = $1", id); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_label_links WHERE issue = $1", id); err != nil {
 		return err
 	}
 	if len(labels) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO rookery.issue_label_links (issue, label) SELECT $1, unnest($2::uuid[])", id, labels)
+	_, err := tx.Exec(ctx, "INSERT INTO magpie.issue_label_links (issue, label) SELECT $1, unnest($2::uuid[])", id, labels)
 	return err
 }
 
@@ -677,7 +677,7 @@ func subscribe(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) err
 	if len(ps) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO rookery.issue_subscribers (issue, principal) SELECT $1, unnest($2::text[])
+	_, err := tx.Exec(ctx, `INSERT INTO magpie.issue_subscribers (issue, principal) SELECT $1, unnest($2::text[])
 		ON CONFLICT DO NOTHING`, id, ps)
 	return err
 }
@@ -870,7 +870,7 @@ func (s *Issues) Update(ctx context.Context, id [16]byte, ch Change) (Issue, err
 			return nil
 		}
 		set("updated_at", time.Now())
-		_, err = tx.Exec(ctx, "UPDATE rookery.issues SET "+strings.Join(sets, ", ")+" WHERE id = $1", args...)
+		_, err = tx.Exec(ctx, "UPDATE magpie.issues SET "+strings.Join(sets, ", ")+" WHERE id = $1", args...)
 		return err
 	})
 	if err != nil {
@@ -945,7 +945,7 @@ func (s *Issues) checkParent(ctx context.Context, tx pgx.Tx, i Issue, parent [16
 	}
 	var loop bool
 	err := tx.QueryRow(ctx, `WITH RECURSIVE up(id) AS (
-		  SELECT $1::uuid UNION SELECT i.parent FROM rookery.issues i JOIN up ON i.id = up.id WHERE i.parent IS NOT NULL
+		  SELECT $1::uuid UNION SELECT i.parent FROM magpie.issues i JOIN up ON i.id = up.id WHERE i.parent IS NOT NULL
 		) SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, parent, i.ID).Scan(&loop)
 	if err != nil {
 		return err
@@ -969,7 +969,7 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 		}
 		// Ranks of a space change one at a time, so two moves don't both
 		// take the same place.
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.issues.rank:' || $1::uuid::text, 0))", old.Space); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.issues.rank:' || $1::uuid::text, 0))", old.Space); err != nil {
 			return err
 		}
 		rankOf := func(other [16]byte) (string, error) {
@@ -977,7 +977,7 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 				return "", fmt.Errorf("an issue is not moved next to itself: %w", api.ErrInvalid)
 			}
 			var r string
-			err := tx.QueryRow(ctx, "SELECT rank FROM rookery.issues WHERE id = $1 AND space_id = $2", other, old.Space).Scan(&r)
+			err := tx.QueryRow(ctx, "SELECT rank FROM magpie.issues WHERE id = $1 AND space_id = $2", other, old.Space).Scan(&r)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return "", fmt.Errorf("the issue to move next to is not in the same space: %w", api.ErrInvalid)
 			}
@@ -1004,7 +1004,7 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 				return err
 			}
 			lo = &a
-			if err := tx.QueryRow(ctx, "SELECT min(rank) FROM rookery.issues WHERE space_id = $1 AND rank > $2 AND id <> $3", old.Space, a, id).Scan(&hi); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT min(rank) FROM magpie.issues WHERE space_id = $1 AND rank > $2 AND id <> $3", old.Space, a, id).Scan(&hi); err != nil {
 				return err
 			}
 		case before != nil:
@@ -1013,11 +1013,11 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 				return err
 			}
 			hi = &b
-			if err := tx.QueryRow(ctx, "SELECT max(rank) FROM rookery.issues WHERE space_id = $1 AND rank < $2 AND id <> $3", old.Space, b, id).Scan(&lo); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT max(rank) FROM magpie.issues WHERE space_id = $1 AND rank < $2 AND id <> $3", old.Space, b, id).Scan(&lo); err != nil {
 				return err
 			}
 		default:
-			if err := tx.QueryRow(ctx, "SELECT min(rank) FROM rookery.issues WHERE space_id = $1 AND id <> $2", old.Space, id).Scan(&hi); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT min(rank) FROM magpie.issues WHERE space_id = $1 AND id <> $2", old.Space, id).Scan(&hi); err != nil {
 				return err
 			}
 		}
@@ -1044,7 +1044,7 @@ func (s *Issues) Move(ctx context.Context, id [16]byte, after, before *[16]byte,
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, "UPDATE rookery.issues SET "+strings.Join(sets, ", ")+" WHERE id = $1", args...)
+		_, err = tx.Exec(ctx, "UPDATE magpie.issues SET "+strings.Join(sets, ", ")+" WHERE id = $1", args...)
 		return err
 	})
 	if err != nil {
@@ -1071,10 +1071,10 @@ func (s *Issues) Delete(ctx context.Context, id [16]byte, by string) (bool, erro
 		if i, err = s.lock(ctx, tx, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.issues WHERE id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.issues WHERE id = $1", id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_activity WHERE issue = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_activity WHERE issue = $1", id); err != nil {
 			return err
 		}
 		return s.record(ctx, tx, id, i.Space, by, "deleted", nil, nil)
@@ -1129,7 +1129,7 @@ func (s *Issues) retitle(ctx context.Context, i Issue) {
 	if i.Description == nil || s.o.Documents == nil {
 		return
 	}
-	if _, err := s.o.Documents.Rename(ctx, *i.Description, i.Title, "node:rookery"); err != nil {
+	if _, err := s.o.Documents.Rename(ctx, *i.Description, i.Title, "node:magpie"); err != nil {
 		s.log.Warn("cannot rename an issue's description", "issue", i.URI(), "err", err)
 	}
 }

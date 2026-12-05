@@ -279,7 +279,7 @@ func Compatible(old map[string][]byte) error {
 		}
 	}
 	for p := range old {
-		if strings.HasPrefix(p, "vectors/rookery.") && strings.HasSuffix(p, ".json") && !seen[p] {
+		if strings.HasPrefix(p, "vectors/magpie.") && strings.HasSuffix(p, ".json") && !seen[p] {
 			problems = append(problems, p+": the interface is gone")
 		}
 	}

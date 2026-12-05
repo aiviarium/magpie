@@ -12,7 +12,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-// rookery.spaces: the spaces rows and documents live in (platform/data).
+// magpie.spaces: the spaces rows and documents live in (platform/data).
 // A person's personal space is made on their first look at their spaces;
 // sign-in can make it sooner with data.EnsurePersonal. Others' personal
 // spaces are never listed, and are not found unless the caller is an
@@ -23,8 +23,8 @@ func buildSpaces(d Deps) (*node.Facet, error) {
 	if d.Data == nil {
 		return nil, nil
 	}
-	f := &spacesFacet{newBase(d, interfaces.Spaces, "rookery.spaces")}
-	return f.bind(interfaces.Spaces, "rookery.spaces", map[string]handler{
+	f := &spacesFacet{newBase(d, interfaces.Spaces, "magpie.spaces")}
+	return f.bind(interfaces.Spaces, "magpie.spaces", map[string]handler{
 		"Spaces.list":   f.list,
 		"Spaces.get":    f.get,
 		"Spaces.create": f.create,
@@ -141,7 +141,7 @@ func (f *spacesFacet) kinds(ctx context.Context, _ *session.ServerCall, _ caller
 	}
 	out := make([]any, len(ks))
 	for i, k := range ks {
-		out[i] = f.mustStruct("SpaceKind", map[string]any{"kind": k.Kind, "plugin": k.Plugin, "label": k.Label, "description": opt(k.Description)})
+		out[i] = f.mustStruct("SpaceKind", map[string]any{"kind": k.Kind, "app": k.App, "label": k.Label, "description": opt(k.Description)})
 	}
 	return out, nil
 }

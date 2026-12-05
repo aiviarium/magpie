@@ -1,13 +1,11 @@
 # Filters (`where`)
 
-The structured filter of `find`, `count` and live queries. Package `platform/filter` parses,
-validates and matches rows in memory and compiles a filter into SQL; `platform/data` adapts a
-collection's fields to it. `@rookery/sdk`'s `filter.ts` evaluates the same filter and orders rows in
-memory.
+The structured filter of `find`, `count` and live queries. Package `filter` parses, validates and
+matches rows in memory and compiles a filter into SQL; `data` adapts a collection's fields to it.
 
 `testdata/*.json` were recorded by the Rust store (`where_operators_and_in_memory_matching_agree`):
 a collection, rows, filters with the rows they match, refused filters and orders. The filter's
-tests replay them in memory, and `platform/data`'s tests replay them in SQL on Postgres.
+tests replay them in memory, and `data`'s tests replay them in SQL on Postgres.
 
 ## Shape
 

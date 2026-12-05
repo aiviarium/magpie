@@ -1,5 +1,5 @@
 // Package messages keeps the conversations people write in
-// (rookery.messages): channels of spaces, and direct and group
+// (magpie.messages): channels of spaces, and direct and group
 // conversations, with threads, reactions, read state, a log of changes
 // that watches follow, and retention.
 //
@@ -156,7 +156,7 @@ func (c Conversation) URI() string { return ConversationURI(c.ID) }
 func (c Conversation) Member(principal string) bool { return slices.Contains(c.Members, principal) }
 
 const convColumns = `c.id, c.kind, c.space_id, c.name, c.topic, c.archived, c.created_at, c.created_by, c.last_seq, c.last_at, c.version,
-	coalesce((SELECT array_agg(principal ORDER BY joined_at, principal) FROM rookery.conversation_members WHERE conversation = c.id), '{}')`
+	coalesce((SELECT array_agg(principal ORDER BY joined_at, principal) FROM magpie.conversation_members WHERE conversation = c.id), '{}')`
 
 func scanConv(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -170,7 +170,7 @@ func scanConv(row pgx.Row) (Conversation, error) {
 
 // Get is a conversation.
 func (m *Messages) Get(ctx context.Context, id [16]byte) (Conversation, error) {
-	return scanConv(m.q(ctx).QueryRow(ctx, "SELECT "+convColumns+" FROM rookery.conversations c WHERE c.id = $1", id))
+	return scanConv(m.q(ctx).QueryRow(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = $1", id))
 }
 
 func (m *Messages) getMany(ctx context.Context, idl [][16]byte) (map[[16]byte]Conversation, error) {
@@ -178,7 +178,7 @@ func (m *Messages) getMany(ctx context.Context, idl [][16]byte) (map[[16]byte]Co
 	if len(idl) == 0 {
 		return out, nil
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+" FROM rookery.conversations c WHERE c.id = ANY ($1)", idl)
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = ANY ($1)", idl)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +212,7 @@ func (m *Messages) Level(ctx context.Context, principal string, c Conversation) 
 // lock takes a conversation's row lock, which every change holds so that
 // the change log's order in a conversation is the order of commits.
 func lock(ctx context.Context, tx pgx.Tx, id [16]byte) (Conversation, error) {
-	return scanConv(tx.QueryRow(ctx, "SELECT "+convColumns+" FROM rookery.conversations c WHERE c.id = $1 FOR UPDATE OF c", id))
+	return scanConv(tx.QueryRow(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = $1 FOR UPDATE OF c", id))
 }
 
 // SignalKey is the store's signal of a change.
@@ -222,17 +222,17 @@ const SignalKey = "messages"
 // the conversation's version. It answers the change's seq.
 func (m *Messages) record(ctx context.Context, tx pgx.Tx, conv [16]byte, kind string, msg *[16]byte, principal string) (int64, error) {
 	var v int64
-	if err := tx.QueryRow(ctx, "SELECT nextval('rookery.message_change_seq')").Scan(&v); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT nextval('magpie.message_change_seq')").Scan(&v); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO rookery.message_changes (conversation, seq, kind, message, principal)
+	if _, err := tx.Exec(ctx, `INSERT INTO magpie.message_changes (conversation, seq, kind, message, principal)
 		VALUES ($1, $2, $3, $4, nullif($5, ''))`, conv, v, kind, msg, principal); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE rookery.conversations SET version = $2 WHERE id = $1", conv, v); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET version = $2 WHERE id = $1", conv, v); err != nil {
 		return 0, err
 	}
-	_, err := tx.Exec(ctx, "SELECT pg_notify('rookery_signals', $1)", SignalKey)
+	_, err := tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalKey)
 	return v, err
 }
 
@@ -269,7 +269,7 @@ func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topi
 		return Conversation{}, err
 	}
 	var archived bool
-	err = m.q(ctx).QueryRow(ctx, "SELECT archived FROM rookery.spaces WHERE id = $1", space).Scan(&archived)
+	err = m.q(ctx).QueryRow(ctx, "SELECT archived FROM magpie.spaces WHERE id = $1", space).Scan(&archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Conversation{}, fmt.Errorf("no such space: %w", api.ErrNotFound)
 	}
@@ -281,7 +281,7 @@ func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topi
 	}
 	id := ids.New()
 	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.conversations (id, kind, space_id, name, topic, created_by)
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversations (id, kind, space_id, name, topic, created_by)
 			VALUES ($1, 'channel', $2, $3, $4, $5)`, id, space, name, topic, by); err != nil {
 			if isUnique(err) {
 				return fmt.Errorf("the space has a channel named %q: %w", name, api.ErrExists)
@@ -304,7 +304,7 @@ func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topi
 
 // ChannelSpaces are the spaces that have channels.
 func (m *Messages) ChannelSpaces(ctx context.Context) ([][16]byte, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT DISTINCT space_id FROM rookery.conversations WHERE kind = 'channel' ORDER BY space_id")
+	rows, err := m.q(ctx).Query(ctx, "SELECT DISTINCT space_id FROM magpie.conversations WHERE kind = 'channel' ORDER BY space_id")
 	if err != nil {
 		return nil, err
 	}
@@ -364,14 +364,14 @@ func (m *Messages) Open(ctx context.Context, by string, others []string, name st
 	key := strings.Join(sorted, " ")
 	var id [16]byte
 	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.messages.open:' || $1, 0))", key); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.messages.open:' || $1, 0))", key); err != nil {
 			return err
 		}
 		var pair any
 		switch {
 		case kind == KindDirect:
 			pair = key
-			err := tx.QueryRow(ctx, "SELECT id FROM rookery.conversations WHERE pair = $1", key).Scan(&id)
+			err := tx.QueryRow(ctx, "SELECT id FROM magpie.conversations WHERE pair = $1", key).Scan(&id)
 			if err == nil {
 				return nil
 			}
@@ -380,10 +380,10 @@ func (m *Messages) Open(ctx context.Context, by string, others []string, name st
 			}
 		case name == "":
 			// The unnamed group of exactly these people.
-			err := tx.QueryRow(ctx, `SELECT c.id FROM rookery.conversations c
+			err := tx.QueryRow(ctx, `SELECT c.id FROM magpie.conversations c
 				WHERE c.kind = 'group' AND c.name = '' AND NOT c.archived
-				  AND c.id IN (SELECT conversation FROM rookery.conversation_members WHERE principal = $1)
-				  AND (SELECT array_agg(principal ORDER BY principal COLLATE "C") FROM rookery.conversation_members WHERE conversation = c.id) = $2::text[]
+				  AND c.id IN (SELECT conversation FROM magpie.conversation_members WHERE principal = $1)
+				  AND (SELECT array_agg(principal ORDER BY principal COLLATE "C") FROM magpie.conversation_members WHERE conversation = c.id) = $2::text[]
 				ORDER BY c.created_at LIMIT 1`, by, sorted).Scan(&id)
 			if err == nil {
 				return nil
@@ -393,7 +393,7 @@ func (m *Messages) Open(ctx context.Context, by string, others []string, name st
 			}
 		}
 		id = ids.New()
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.conversations (id, kind, name, pair, created_by) VALUES ($1, $2, $3, $4, $5)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversations (id, kind, name, pair, created_by) VALUES ($1, $2, $3, $4, $5)`,
 			id, kind, name, pair, by); err != nil {
 			return err
 		}
@@ -412,7 +412,7 @@ func (m *Messages) Open(ctx context.Context, by string, others []string, name st
 func addMembers(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) error {
 	// One at a time, so joined_at keeps their order.
 	for _, p := range people {
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.conversation_members (conversation, principal, joined_at)
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversation_members (conversation, principal, joined_at)
 			VALUES ($1, $2, clock_timestamp()) ON CONFLICT DO NOTHING`, id, p); err != nil {
 			return err
 		}
@@ -444,9 +444,9 @@ func (m *Messages) List(ctx context.Context, f Filter) ([]Conversation, error) {
 	if spaces == nil {
 		spaces = [][16]byte{}
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM rookery.conversations c
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM magpie.conversations c
 		WHERE ((c.kind = 'channel' AND c.space_id = ANY ($1))
-		    OR (c.kind <> 'channel' AND c.id IN (SELECT conversation FROM rookery.conversation_members WHERE principal = $2)))
+		    OR (c.kind <> 'channel' AND c.id IN (SELECT conversation FROM magpie.conversation_members WHERE principal = $2)))
 		  AND (cardinality($3::text[]) = 0 OR c.kind = ANY ($3))
 		  AND ($4 OR NOT c.archived)
 		ORDER BY coalesce(c.last_at, c.created_at) DESC, c.id LIMIT $5`, spaces, f.Member, kinds, f.Archived, MaxList)
@@ -486,11 +486,11 @@ func (m *Messages) Seen(ctx context.Context, principal string, convs [][16]byte)
 		me = "user://" + ids.Hex(u.ID)
 	}
 	rows, err := m.q(ctx).Query(ctx, `SELECT c.id, coalesce(r.read_seq, 0),
-		  (SELECT count(*) FROM rookery.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
+		  (SELECT count(*) FROM magpie.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
 		     AND x.thread IS NULL AND NOT x.deleted AND x.author <> $1),
-		  (SELECT count(*) FROM rookery.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
+		  (SELECT count(*) FROM magpie.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
 		     AND NOT x.deleted AND x.author <> $1 AND $2 <> '' AND $2 = ANY (x.mentions))
-		FROM rookery.conversations c LEFT JOIN rookery.message_reads r ON r.conversation = c.id AND r.principal = $1
+		FROM magpie.conversations c LEFT JOIN magpie.message_reads r ON r.conversation = c.id AND r.principal = $1
 		WHERE c.id = ANY ($3)`, principal, me, convs)
 	if err != nil {
 		return nil, err
@@ -543,7 +543,7 @@ func (m *Messages) Update(ctx context.Context, id [16]byte, ch Change, by string
 		if ch.Archived != nil {
 			c.Archived = *ch.Archived
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.conversations SET name = $2, topic = $3, archived = $4 WHERE id = $1",
+		if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET name = $2, topic = $3, archived = $4 WHERE id = $1",
 			id, c.Name, c.Topic, c.Archived); err != nil {
 			if isUnique(err) {
 				return fmt.Errorf("the space has a channel named %q: %w", c.Name, api.ErrExists)
@@ -605,10 +605,10 @@ func (m *Messages) RemoveMembers(ctx context.Context, id [16]byte, people []stri
 		if c.Kind != KindGroup {
 			return fmt.Errorf("only a group's people change: %w", api.ErrPrecondition)
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.conversation_members WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.conversation_members WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.message_reads WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.message_reads WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
 			return err
 		}
 		_, err = m.record(ctx, tx, id, "conversation", nil, by)
@@ -629,9 +629,9 @@ func (m *Messages) MarkRead(ctx context.Context, id [16]byte, principal string, 
 			return err
 		}
 		seq = min(seq, c.LastSeq)
-		tag, err := tx.Exec(ctx, `INSERT INTO rookery.message_reads (conversation, principal, read_seq) VALUES ($1, $2, $3)
+		tag, err := tx.Exec(ctx, `INSERT INTO magpie.message_reads (conversation, principal, read_seq) VALUES ($1, $2, $3)
 			ON CONFLICT (conversation, principal) DO UPDATE SET read_seq = EXCLUDED.read_seq
-			WHERE rookery.message_reads.read_seq < EXCLUDED.read_seq`, id, principal, seq)
+			WHERE magpie.message_reads.read_seq < EXCLUDED.read_seq`, id, principal, seq)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -651,7 +651,7 @@ func (m *Messages) Delete(ctx context.Context, id [16]byte) error {
 		}
 		channel = c.Kind == KindChannel
 		if channel {
-			rows, err := tx.Query(ctx, "SELECT id FROM rookery.messages WHERE conversation = $1", id)
+			rows, err := tx.Query(ctx, "SELECT id FROM magpie.messages WHERE conversation = $1", id)
 			if err != nil {
 				return err
 			}
@@ -663,7 +663,7 @@ func (m *Messages) Delete(ctx context.Context, id [16]byte) error {
 		if _, err := m.record(ctx, tx, id, "conversation", nil, ""); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM rookery.conversations WHERE id = $1", id)
+		_, err = tx.Exec(ctx, "DELETE FROM magpie.conversations WHERE id = $1", id)
 		return err
 	})
 	if errors.Is(err, api.ErrNotFound) {

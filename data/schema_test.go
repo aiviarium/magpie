@@ -42,7 +42,7 @@ func TestDefinitionsAreValidated(t *testing.T) {
 			t.Errorf("%s: %v", b, err)
 		}
 	}
-	if err := ValidPlugin("Bad"); err == nil {
+	if err := ValidApp("Bad"); err == nil {
 		t.Error("a bad plugin id")
 	}
 }
@@ -57,7 +57,7 @@ func TestSchemaChanges(t *testing.T) {
 		t.Fatalf("installing again: %v", err)
 	}
 	space := [16]byte{1}
-	if _, err := st.Pool().Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
+	if _, err := st.Pool().Exec(ctx, "INSERT INTO magpie.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
 		t.Fatal(err)
 	}
 	ref := Ref{"shop", "items"}
@@ -101,8 +101,8 @@ func TestSchemaChanges(t *testing.T) {
 	if err := d.Install(ctx, "two", manifestOf(ent)); !errors.Is(err, api.ErrExists) {
 		t.Fatalf("a second plugin takes a scheme: %v", err)
 	}
-	if err := d.Install(ctx, Rookery, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
-		t.Fatalf("installing as rookery: %v", err)
+	if err := d.Install(ctx, Magpie, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("installing as magpie: %v", err)
 	}
 
 	// Uninstalling keeps the data unless it purges.
@@ -130,7 +130,7 @@ func TestSchemaChanges(t *testing.T) {
 func TestAlter(t *testing.T) {
 	ctx, st, d := openData(t)
 	space := [16]byte{1}
-	if _, err := st.Pool().Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
+	if _, err := st.Pool().Exec(ctx, "INSERT INTO magpie.spaces (id, slug, name, kind, owner) VALUES ($1, 's', 'S', 'x', 'user:a')", space); err != nil {
 		t.Fatal(err)
 	}
 	v1 := `[{"name": "items", "history": true, "trash": true, "fields": [{"name": "title", "type": "text"}, {"name": "old", "type": "text"}, {"name": "n", "type": "integer"}]}]`

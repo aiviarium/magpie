@@ -1,10 +1,10 @@
--- The Nebula mesh: overlay addresses Rookery allocated,
+-- The Nebula mesh: overlay addresses the host's controller allocated,
 -- the certificates it signed and revoked, and one-time invites. The CAs
 -- are settings (their certificates) and sealed secrets (the online key).
 -- Numbered 0010 so the platform's own first migrations keep the numbers
 -- below it.
 
-CREATE TABLE rookery.mesh_addresses (
+CREATE TABLE magpie.mesh_addresses (
     address    inet PRIMARY KEY,
     owner_kind text NOT NULL CHECK (owner_kind IN ('infra', 'host', 'machine', 'invite')),
     owner_id   text NOT NULL CHECK (owner_id <> ''),
@@ -12,7 +12,7 @@ CREATE TABLE rookery.mesh_addresses (
     UNIQUE (owner_kind, owner_id)
 );
 
-CREATE TABLE rookery.mesh_certificates (
+CREATE TABLE magpie.mesh_certificates (
     fingerprint text PRIMARY KEY,
     owner_kind  text NOT NULL CHECK (owner_kind IN ('infra', 'host', 'machine', 'invite')),
     owner_id    text NOT NULL,
@@ -27,11 +27,11 @@ CREATE TABLE rookery.mesh_certificates (
     revoked_by  text NOT NULL DEFAULT '',
     reason      text NOT NULL DEFAULT ''
 );
-CREATE INDEX mesh_certificates_owner ON rookery.mesh_certificates (owner_kind, owner_id, not_before DESC);
-CREATE INDEX mesh_certificates_principal ON rookery.mesh_certificates (principal) WHERE principal <> '';
-CREATE INDEX mesh_certificates_revoked ON rookery.mesh_certificates (not_after) WHERE revoked_at IS NOT NULL;
+CREATE INDEX mesh_certificates_owner ON magpie.mesh_certificates (owner_kind, owner_id, not_before DESC);
+CREATE INDEX mesh_certificates_principal ON magpie.mesh_certificates (principal) WHERE principal <> '';
+CREATE INDEX mesh_certificates_revoked ON magpie.mesh_certificates (not_after) WHERE revoked_at IS NOT NULL;
 
-CREATE TABLE rookery.mesh_invites (
+CREATE TABLE magpie.mesh_invites (
     id          uuid PRIMARY KEY,
     token_hash  bytea NOT NULL UNIQUE,
     kind        text NOT NULL CHECK (kind IN ('person', 'host')),

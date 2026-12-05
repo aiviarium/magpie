@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.documents@1: documents people edit together. The live replica is
+// magpie.documents@1: documents people edit together. The live replica is
 // Yjs; sync carries the Yjs sync protocol as byte streams in both
 // directions. The other methods read and write the document's content as
 // Markdown, ProseMirror JSON or text.
@@ -18,7 +18,7 @@ func documentsDef(b *Builder) {
 		F("createdBy", Principal, "Who made it."),
 		F("updatedAt", Time, "When it last changed."),
 		F("level", LevelT, "The caller's level on it."),
-		O("rank", String, "Its place among the documents attached to the same entity, which lists sort by: compare ranks byte by byte. Rookery always sends it."))
+		O("rank", String, "Its place among the documents attached to the same entity, which lists sort by: compare ranks byte by byte. Magpie always sends it."))
 	content := b.Union(130, "Content", "A document's content in one format.",
 		V("markdown", String, "Markdown."),
 		V("prosemirror", ValueT, "ProseMirror JSON."),

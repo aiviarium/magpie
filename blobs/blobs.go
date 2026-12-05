@@ -1,7 +1,7 @@
 // Package blobs keeps files by id and SHA-256. The bytes are files in a
 // directory, named by their hash (ab/abcd…), so two blobs with the same
 // bytes share one file and a read is a ranged read of a file; a row in
-// rookery.blobs says what each blob is and whose. Postgres would hold the
+// magpie.blobs says what each blob is and whose. Postgres would hold the
 // bytes too, but every read and write of a large blob would then go
 // through the database's memory and its WAL.
 //
@@ -144,7 +144,7 @@ func (b *Blobs) Put(ctx context.Context, p Put, r io.Reader) (Blob, error) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO rookery.blobs (id, sha256, size, content_type, name, created_by, plugin)
+		if err := tx.QueryRow(ctx, `INSERT INTO magpie.blobs (id, sha256, size, content_type, name, created_by, plugin)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`, out.ID, sum, n, out.ContentType, out.Name, out.CreatedBy, out.Plugin).Scan(&out.CreatedAt); err != nil {
 			return err
 		}
@@ -170,7 +170,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (b *Blobs) Get(ctx context.Context, id [16]byte) (Blob, error) {
 	out := Blob{ID: id}
 	var size int64
-	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, plugin, created_at FROM rookery.blobs WHERE id = $1", id).
+	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, plugin, created_at FROM magpie.blobs WHERE id = $1", id).
 		Scan(&out.SHA256, &size, &out.ContentType, &out.Name, &out.CreatedBy, &out.Plugin, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, fmt.Errorf("%w: no blob %s", api.ErrNotFound, ids.Hex(id))
@@ -205,7 +205,7 @@ func (b *Blobs) Delete(ctx context.Context, id [16]byte) (bool, error) {
 	found := false
 	err := dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var sum []byte
-		if err := tx.QueryRow(ctx, "SELECT sha256 FROM rookery.blobs WHERE id = $1", id).Scan(&sum); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT sha256 FROM magpie.blobs WHERE id = $1", id).Scan(&sum); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -214,13 +214,13 @@ func (b *Blobs) Delete(ctx context.Context, id [16]byte) (bool, error) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM rookery.blobs WHERE id = $1", id)
+		tag, err := tx.Exec(ctx, "DELETE FROM magpie.blobs WHERE id = $1", id)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 		found = true
 		var others bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.blobs WHERE sha256 = $1)", sum).Scan(&others); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.blobs WHERE sha256 = $1)", sum).Scan(&others); err != nil {
 			return err
 		}
 		if !others {

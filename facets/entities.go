@@ -14,7 +14,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-// rookery.entities: entities of the schemes a caller declares (its
+// magpie.entities: entities of the schemes a caller declares (its
 // namespace, and namespace.*), visible as Access says: through their
 // parent, or their space unless private, and to their owner, the person
 // who registered them. A plugin serving no one, or a node, always sees
@@ -25,8 +25,8 @@ func buildEntities(d Deps) (*node.Facet, error) {
 	if d.Entities == nil {
 		return nil, nil
 	}
-	f := &entitiesFacet{newBase(d, interfaces.Entities, "rookery.entities")}
-	return f.bind(interfaces.Entities, "rookery.entities", map[string]handler{
+	f := &entitiesFacet{newBase(d, interfaces.Entities, "magpie.entities")}
+	return f.bind(interfaces.Entities, "magpie.entities", map[string]handler{
 		"Entities.register":   f.register,
 		"Entities.remove":     f.remove,
 		"Entities.alias":      f.alias,

@@ -273,7 +273,7 @@ func (j *Jobs) kinds() (kinds, once []string) {
 func newWorker() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	return "rookery:" + hex.EncodeToString(b)
+	return "magpie:" + hex.EncodeToString(b)
 }
 
 // Work implements api.Jobs.

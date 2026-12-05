@@ -49,7 +49,7 @@ func TestMessagesImplementsInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range fs {
-		if f.Def.Name != "rookery.messages" {
+		if f.Def.Name != "magpie.messages" {
 			continue
 		}
 		conform.AssertImplements(t, f, interfaces.Messages)
@@ -60,11 +60,11 @@ func TestMessagesImplementsInterface(t *testing.T) {
 			}
 		}
 		if miss := conform.Missing(interfaces.Messages, hs); len(miss) > 0 {
-			t.Fatalf("rookery.messages lacks %v", miss)
+			t.Fatalf("magpie.messages lacks %v", miss)
 		}
 		return
 	}
-	t.Fatal("no rookery.messages")
+	t.Fatal("no magpie.messages")
 }
 
 // kit and lu are people with no grants.
@@ -73,7 +73,7 @@ const (
 	lu  = "user:lu"
 )
 
-// messageEnv serves rookery.messages and rookery.blobs on a store. ada is
+// messageEnv serves magpie.messages and magpie.blobs on a store. ada is
 // the administrator; mo holds use on the project ROOK.
 type messageEnv struct {
 	*env
@@ -122,7 +122,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := node.New(node.Options{ID: "rookery"})
+	srv := node.New(node.Options{ID: "magpie"})
 	for _, f := range fs {
 		if _, err := srv.Add(ctx, f); err != nil {
 			t.Fatal(err)
@@ -141,10 +141,10 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	}
 	e.seen()
 	for _, p := range []string{kit, lu} {
-		e.must(p, "rookery.users", "Users.me", nil)
+		e.must(p, "magpie.users", "Users.me", nil)
 	}
-	me := &messageEnv{env: e, st: st, ms: ms, set: set, ents: ents, bl: bl, mt: e.ty("rookery.messages")}
-	project, err := d.CreateSpace(ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Rookery", Kind: "project", Key: "ROOK"})
+	me := &messageEnv{env: e, st: st, ms: ms, set: set, ents: ents, bl: bl, mt: e.ty("magpie.messages")}
+	project, err := d.CreateSpace(ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Rook", Kind: "project", Key: "ROOK"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,12 +158,12 @@ func newMessageEnv(t *testing.T) *messageEnv {
 
 func (e *messageEnv) conv(v any) map[string]any {
 	e.t.Helper()
-	return e.fields("rookery.messages", "Conversation", v)
+	return e.fields("magpie.messages", "Conversation", v)
 }
 
 func (e *messageEnv) msg(v any) map[string]any {
 	e.t.Helper()
-	return e.fields("rookery.messages", "Message", v)
+	return e.fields("magpie.messages", "Message", v)
 }
 
 func (e *messageEnv) post(as string, conv any, body string, more map[string]any) (map[string]any, error) {
@@ -172,7 +172,7 @@ func (e *messageEnv) post(as string, conv any, body string, more map[string]any)
 	for k, v := range more {
 		m[k] = v
 	}
-	out, err := e.call(as, "rookery.messages", "Messages.post", e.mt.MustStruct("PostMessage", m))
+	out, err := e.call(as, "magpie.messages", "Messages.post", e.mt.MustStruct("PostMessage", m))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (e *messageEnv) mustPost(as string, conv any, body string, more map[string]
 
 func (e *messageEnv) get(as string, id any) (map[string]any, error) {
 	e.t.Helper()
-	out, err := e.call(as, "rookery.messages", "Conversations.conversation", id)
+	out, err := e.call(as, "magpie.messages", "Conversations.conversation", id)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (e *messageEnv) open(as string, name string, people ...string) map[string]a
 	if name != "" {
 		m["name"] = name
 	}
-	return e.conv(e.must(as, "rookery.messages", "Conversations.open", e.mt.MustStruct("OpenConversation", m)))
+	return e.conv(e.must(as, "magpie.messages", "Conversations.open", e.mt.MustStruct("OpenConversation", m)))
 }
 
 func (e *messageEnv) page(as string, conv any, more map[string]any) map[string]any {
@@ -216,7 +216,7 @@ func (e *messageEnv) page(as string, conv any, more map[string]any) map[string]a
 	for k, v := range more {
 		m[k] = v
 	}
-	return e.fields("rookery.messages", "MessagePage", e.must(as, "rookery.messages", "Messages.messages", e.mt.MustStruct("MessageQuery", m)))
+	return e.fields("magpie.messages", "MessagePage", e.must(as, "magpie.messages", "Messages.messages", e.mt.MustStruct("MessageQuery", m)))
 }
 
 func (e *messageEnv) bodies(as string, conv any, more map[string]any) []string {
@@ -258,7 +258,7 @@ func (e *messageEnv) names(as string, q map[string]any) []string {
 		m[k] = v
 	}
 	var out []string
-	for _, x := range e.must(as, "rookery.messages", "Conversations.conversations", e.mt.MustStruct("ConversationQuery", m)).([]any) {
+	for _, x := range e.must(as, "magpie.messages", "Conversations.conversations", e.mt.MustStruct("ConversationQuery", m)).([]any) {
 		c := e.conv(x)
 		out = append(out, c["name"].(string))
 	}
@@ -269,7 +269,7 @@ func TestMessagesChannels(t *testing.T) {
 	e := newMessageEnv(t)
 	mt := e.mt
 	mk := func(as, name string) (any, error) {
-		return e.call(as, "rookery.messages", "Conversations.createChannel",
+		return e.call(as, "magpie.messages", "Conversations.createChannel",
 			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name, "topic": "Everything"}))
 	}
 	out, err := mk(mo, "#general")
@@ -277,7 +277,7 @@ func TestMessagesChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	general := e.conv(out)
-	if general["name"] != "general" || general["kind"] != mt.Enum("ConversationKind.channel") || general["level"] != e.ty("rookery.messages").Enum("Level.use") {
+	if general["name"] != "general" || general["kind"] != mt.Enum("ConversationKind.channel") || general["level"] != e.ty("magpie.messages").Enum("Level.use") {
 		t.Fatalf("the channel: %v", general)
 	}
 	_, err = mk(ada, "General")
@@ -320,13 +320,13 @@ func TestMessagesChannels(t *testing.T) {
 	if c["unread"] != uint64(1) || c["mentions"] != uint64(1) || c["lastSeq"] != uint64(2) {
 		t.Fatalf("mo's channel before reading: %v", c)
 	}
-	e.must(mo, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": uint64(99)}))
+	e.must(mo, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": uint64(99)}))
 	c, _ = e.get(mo, id)
 	if c["unread"] != uint64(0) || c["mentions"] != uint64(0) || c["readSeq"] != uint64(2) {
 		t.Fatalf("mo's channel after reading: %v", c)
 	}
 	// Read state only moves forward.
-	e.must(mo, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": uint64(1)}))
+	e.must(mo, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": uint64(1)}))
 	if c, _ = e.get(mo, id); c["readSeq"] != uint64(2) {
 		t.Fatalf("read state went back: %v", c)
 	}
@@ -343,7 +343,7 @@ func TestMessagesChannels(t *testing.T) {
 	if got := e.bodies(mo, id, map[string]any{"thread": second["id"]}); !slices.Equal(got, []string{"An answer", "Another"}) {
 		t.Fatalf("the thread: %v", got)
 	}
-	x := e.msg(e.must(mo, "rookery.messages", "Messages.message", second["id"]))
+	x := e.msg(e.must(mo, "magpie.messages", "Messages.message", second["id"]))
 	if x["replies"] != uint64(2) || x["lastReplyAt"] == nil {
 		t.Fatalf("the thread's first message: %v", x)
 	}
@@ -373,7 +373,7 @@ func TestMessagesChannels(t *testing.T) {
 
 	// Edits: only the author.
 	ed := func(as string, id any, body string) (any, error) {
-		return e.call(as, "rookery.messages", "Messages.editMessage", mt.MustStruct("EditMessage", map[string]any{"id": id, "body": body}))
+		return e.call(as, "magpie.messages", "Messages.editMessage", mt.MustStruct("EditMessage", map[string]any{"id": id, "body": body}))
 	}
 	_, err = ed(ada, first["id"], "Changed by ada")
 	wantCode(t, "ada editing mo's message", err, status.PermissionDenied)
@@ -387,7 +387,7 @@ func TestMessagesChannels(t *testing.T) {
 
 	// Reactions.
 	react := func(as, method string, id any, emoji string) map[string]any {
-		return e.msg(e.must(as, "rookery.messages", "Messages."+method, mt.MustStruct("React", map[string]any{"message": id, "emoji": emoji})))
+		return e.msg(e.must(as, "magpie.messages", "Messages."+method, mt.MustStruct("React", map[string]any{"message": id, "emoji": emoji})))
 	}
 	react(mo, "react", second["id"], ":ship:")
 	react(mo, "react", second["id"], ":ship:")
@@ -396,12 +396,12 @@ func TestMessagesChannels(t *testing.T) {
 	if len(rs) != 1 {
 		t.Fatalf("reactions: %v", rs)
 	}
-	r := e.fields("rookery.messages", "Reaction", rs[0])
+	r := e.fields("magpie.messages", "Reaction", rs[0])
 	if r["count"] != uint64(2) || r["mine"] != true {
 		t.Fatalf("ada's view of the reaction: %v", r)
 	}
 	x = react(mo, "unreact", second["id"], ":ship:")
-	r = e.fields("rookery.messages", "Reaction", x["reactions"].([]any)[0])
+	r = e.fields("magpie.messages", "Reaction", x["reactions"].([]any)[0])
 	if r["count"] != uint64(1) || r["mine"] != false {
 		t.Fatalf("mo's view after unreacting: %v", r)
 	}
@@ -419,18 +419,18 @@ func TestMessagesChannels(t *testing.T) {
 	}
 
 	// Deletes: the author, or manage on the space.
-	_, err = e.call(kit, "rookery.messages", "Messages.deleteMessage", second["id"])
+	_, err = e.call(kit, "magpie.messages", "Messages.deleteMessage", second["id"])
 	if err != nil {
 		t.Fatalf("a delete one may not see is a no-op: %v", err)
 	}
-	_, err = e.call(mo, "rookery.messages", "Messages.deleteMessage", second["id"])
+	_, err = e.call(mo, "magpie.messages", "Messages.deleteMessage", second["id"])
 	wantCode(t, "mo deleting ada's message", err, status.PermissionDenied)
-	e.must(ada, "rookery.messages", "Messages.deleteMessage", r1["id"])
-	x = e.msg(e.must(mo, "rookery.messages", "Messages.message", r1["id"]))
+	e.must(ada, "magpie.messages", "Messages.deleteMessage", r1["id"])
+	x = e.msg(e.must(mo, "magpie.messages", "Messages.message", r1["id"]))
 	if x["deleted"] != true || x["body"] != "" {
 		t.Fatalf("the deleted message: %v", x)
 	}
-	if x = e.msg(e.must(mo, "rookery.messages", "Messages.message", second["id"])); x["replies"] != uint64(1) {
+	if x = e.msg(e.must(mo, "magpie.messages", "Messages.message", second["id"])); x["replies"] != uint64(1) {
 		t.Fatalf("the thread after a delete: %v", x)
 	}
 	_, err = ed(mo, r1["id"], "Back")
@@ -442,7 +442,7 @@ func TestMessagesChannels(t *testing.T) {
 		for k, v := range more {
 			m[k] = v
 		}
-		return e.call(as, "rookery.messages", "Conversations.updateConversation", mt.MustStruct("UpdateConversation", m))
+		return e.call(as, "magpie.messages", "Conversations.updateConversation", mt.MustStruct("UpdateConversation", m))
 	}
 	_, err = upd(mo, map[string]any{"topic": "Mine"})
 	wantCode(t, "mo changing the channel", err, status.PermissionDenied)
@@ -458,10 +458,10 @@ func TestMessagesChannels(t *testing.T) {
 		t.Fatalf("archived channels asked for: %v", got)
 	}
 
-	_, err = e.call(mo, "rookery.messages", "Conversations.deleteConversation", id)
+	_, err = e.call(mo, "magpie.messages", "Conversations.deleteConversation", id)
 	wantCode(t, "mo deleting the channel", err, status.PermissionDenied)
-	e.must(ada, "rookery.messages", "Conversations.deleteConversation", id)
-	e.must(ada, "rookery.messages", "Conversations.deleteConversation", id)
+	e.must(ada, "magpie.messages", "Conversations.deleteConversation", id)
+	e.must(ada, "magpie.messages", "Conversations.deleteConversation", id)
 	if _, err := e.get(mo, id); code(err) != status.NotFound {
 		t.Fatalf("the deleted channel: %v", err)
 	}
@@ -505,7 +505,7 @@ func TestMessagesDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	readable := func(as string) bool {
-		_, err := e.call(as, "rookery.blobs", "Blobs.get", value.UUID(b.ID))
+		_, err := e.call(as, "magpie.blobs", "Blobs.get", value.UUID(b.ID))
 		return err == nil
 	}
 	if readable(mo) {
@@ -514,7 +514,7 @@ func TestMessagesDirect(t *testing.T) {
 	_, err = e.post(mo, dm["id"], "", map[string]any{"attachments": []any{value.UUID(b.ID)}})
 	wantCode(t, "mo attaching kit's file", err, status.NotFound)
 	x := e.mustPost(kit, dm["id"], "", map[string]any{"attachments": []any{value.UUID(b.ID)}})
-	a := e.fields("rookery.messages", "Attachment", x["attachments"].([]any)[0])
+	a := e.fields("magpie.messages", "Attachment", x["attachments"].([]any)[0])
 	if a["name"] != "plan.txt" || a["size"] != uint64(8) {
 		t.Fatalf("the attachment: %v", a)
 	}
@@ -540,7 +540,7 @@ func TestMessagesDirect(t *testing.T) {
 		t.Fatalf("a named group: %v", named)
 	}
 	rm := func(as string, people ...any) (any, error) {
-		return e.call(as, "rookery.messages", "Conversations.removeMembers",
+		return e.call(as, "magpie.messages", "Conversations.removeMembers",
 			mt.MustStruct("Members", map[string]any{"conversation": g["id"], "members": people}))
 	}
 	_, err = rm(kit, lu)
@@ -551,12 +551,12 @@ func TestMessagesDirect(t *testing.T) {
 	if _, err := e.get(lu, g["id"]); code(err) != status.NotFound {
 		t.Fatalf("lu after leaving: %v", err)
 	}
-	out := e.conv(e.must(kit, "rookery.messages", "Conversations.addMembers",
+	out := e.conv(e.must(kit, "magpie.messages", "Conversations.addMembers",
 		mt.MustStruct("Members", map[string]any{"conversation": g["id"], "members": []any{lu, ada}})))
 	if len(out["members"].([]any)) != 4 {
 		t.Fatalf("the group after adding: %v", out)
 	}
-	_, err = e.call(mo, "rookery.messages", "Conversations.addMembers",
+	_, err = e.call(mo, "magpie.messages", "Conversations.addMembers",
 		mt.MustStruct("Members", map[string]any{"conversation": dm["id"], "members": []any{lu}}))
 	wantCode(t, "adding to a direct conversation", err, status.FailedPrecondition)
 	if got := e.names(kit, map[string]any{"kinds": []any{mt.Enum("ConversationKind.group")}}); len(got) != 2 {
@@ -568,7 +568,7 @@ func TestMessagesDirect(t *testing.T) {
 	if n, err := e.ms.Prune(e.ctx, time.Now().Add(72*time.Hour)); err != nil || n != 0 {
 		t.Fatalf("prune with no retention: %d, %v", n, err)
 	}
-	if err := e.set.Set(e.ctx, "rookery", messages.RetentionKey, settings.At{Scope: settings.ScopeGlobal}, int64(1), false, ada); err != nil {
+	if err := e.set.Set(e.ctx, "magpie", messages.RetentionKey, settings.At{Scope: settings.ScopeGlobal}, int64(1), false, ada); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := e.ms.Prune(e.ctx, time.Now().Add(72*time.Hour)); err != nil || n != 2 {
@@ -582,14 +582,14 @@ func TestMessagesDirect(t *testing.T) {
 func TestMessagesWatch(t *testing.T) {
 	e := newMessageEnv(t)
 	mt := e.mt
-	general := e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+	general := e.conv(e.must(ada, "magpie.messages", "Conversations.createChannel",
 		mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": "general"})))
 	id := general["id"]
 	e.mustPost(ada, id, "Before", nil)
 	p := e.page(mo, id, nil)
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
-	cc := e.env.open(mo, "rookery.messages", "Messages.watch",
+	cc := e.env.open(mo, "magpie.messages", "Messages.watch",
 		[]any{mt.MustStruct("WatchFrom", map[string]any{"conversation": id, "version": p["version"]})})
 	next := func() (string, any) {
 		t.Helper()
@@ -603,18 +603,18 @@ func TestMessagesWatch(t *testing.T) {
 	if kind, v := next(); kind != "message" || e.msg(v)["body"] != "While watched" {
 		t.Fatalf("after a post: %s %v", kind, v)
 	}
-	e.must(mo, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": x["seq"]}))
+	e.must(mo, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": x["seq"]}))
 	if kind, v := next(); kind != "conversation" || e.conv(v)["readSeq"] != x["seq"] {
 		t.Fatalf("after reading: %s %v", kind, v)
 	}
 	// Another's read state is theirs.
-	e.must(ada, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": x["seq"]}))
-	e.must(ada, "rookery.messages", "Messages.react", mt.MustStruct("React", map[string]any{"message": x["id"], "emoji": "👍"}))
+	e.must(ada, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": id, "seq": x["seq"]}))
+	e.must(ada, "magpie.messages", "Messages.react", mt.MustStruct("React", map[string]any{"message": x["id"], "emoji": "👍"}))
 	if kind, v := next(); kind != "message" || len(e.msg(v)["reactions"].([]any)) != 1 {
 		t.Fatalf("after a reaction: %s %v", kind, v)
 	}
 	// Retention removes for good.
-	if err := e.set.Set(e.ctx, "rookery", messages.RetentionKey, settings.At{Scope: settings.ScopeSpace, Space: e.project}, int64(1), false, ada); err != nil {
+	if err := e.set.Set(e.ctx, "magpie", messages.RetentionKey, settings.At{Scope: settings.ScopeSpace, Space: e.project}, int64(1), false, ada); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := e.ms.Prune(e.ctx, time.Now().Add(48*time.Hour)); err != nil || n != 2 {
@@ -643,7 +643,7 @@ func TestMessagesWatchDrops(t *testing.T) {
 	e := newMessageEnv(t)
 	mt := e.mt
 	mk := func(name string) any {
-		return e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+		return e.conv(e.must(ada, "magpie.messages", "Conversations.createChannel",
 			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))["id"]
 	}
 	keep, doomed := mk("keep"), mk("doomed")
@@ -651,7 +651,7 @@ func TestMessagesWatchDrops(t *testing.T) {
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
 	from := func(c any) any { return mt.MustStruct("WatchFrom", map[string]any{"conversation": c}) }
-	cc := e.env.open(mo, "rookery.messages", "Messages.watch", []any{from(missing), from(keep), from(doomed)})
+	cc := e.env.open(mo, "magpie.messages", "Messages.watch", []any{from(missing), from(keep), from(doomed)})
 	next := func() (string, any) {
 		t.Helper()
 		v, err := cc.Recv(ctx)
@@ -669,7 +669,7 @@ func TestMessagesWatchDrops(t *testing.T) {
 		t.Fatalf("after the drop: %s %v", kind, v)
 	}
 	// One deleted meanwhile is dropped too, and the other goes on.
-	e.must(ada, "rookery.messages", "Conversations.deleteConversation", doomed)
+	e.must(ada, "magpie.messages", "Conversations.deleteConversation", doomed)
 	e.mustPost(ada, keep, "And here", nil)
 	var kinds []string
 	for len(kinds) < 2 {
@@ -695,7 +695,7 @@ func TestMessagesWatchCatchUpOrder(t *testing.T) {
 	e := newMessageEnv(t)
 	mt := e.mt
 	mk := func(name string) [16]byte {
-		return [16]byte(e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+		return [16]byte(e.conv(e.must(ada, "magpie.messages", "Conversations.createChannel",
 			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))["id"].(value.UUID))
 	}
 	a, b := mk("alpha"), mk("beta")
@@ -745,12 +745,12 @@ func TestMessagesInbox(t *testing.T) {
 	mt := e.mt
 
 	mkChannel := func(name string) map[string]any {
-		return e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+		return e.conv(e.must(ada, "magpie.messages", "Conversations.createChannel",
 			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))
 	}
 	general := mkChannel("general")
 	archived := mkChannel("archived")
-	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+	e.must(ada, "magpie.messages", "Conversations.updateConversation",
 		mt.MustStruct("UpdateConversation", map[string]any{"id": archived["id"], "archived": true}))
 
 	firstMsg := e.mustPost(ada, general["id"], "Welcome [Mo]("+e.userURI(mo)+")", nil)
@@ -760,8 +760,8 @@ func TestMessagesInbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
 
-	moInbox := e.env.open(mo, "rookery.messages", "Messages.inbox", nil)
-	kitInbox := e.env.open(kit, "rookery.messages", "Messages.inbox", nil)
+	moInbox := e.env.open(mo, "magpie.messages", "Messages.inbox", nil)
+	kitInbox := e.env.open(kit, "magpie.messages", "Messages.inbox", nil)
 
 	recv := func(cc *session.ClientCall) (string, any) {
 		t.Helper()
@@ -852,8 +852,8 @@ func TestMessagesInbox(t *testing.T) {
 	}
 
 	// markRead drops unread and mentions for the caller only.
-	e.must(ada, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
-	e.must(mo, "rookery.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
+	e.must(ada, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
+	e.must(mo, "magpie.messages", "Conversations.markRead", mt.MustStruct("MarkRead", map[string]any{"conversation": general["id"], "seq": uint64(3)}))
 	if k, ev := recv(moInbox); k != "changed" {
 		t.Fatalf("mo after markRead = %s", k)
 	} else if c := e.conv(ev); c["id"] != general["id"] || c["readSeq"] != uint64(3) || c["unread"] != uint64(0) || c["mentions"] != uint64(0) {
@@ -861,7 +861,7 @@ func TestMessagesInbox(t *testing.T) {
 	}
 
 	// Archiving shows up as archived=true.
-	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+	e.must(ada, "magpie.messages", "Conversations.updateConversation",
 		mt.MustStruct("UpdateConversation", map[string]any{"id": general["id"], "archived": true}))
 	if k, ev := recv(moInbox); k != "changed" {
 		t.Fatalf("mo after archive = %s", k)
@@ -886,7 +886,7 @@ func TestMessagesInbox(t *testing.T) {
 	}
 
 	// Posts in the revoked space never reach mo; confirm by observing the next group event.
-	e.must(ada, "rookery.messages", "Conversations.updateConversation",
+	e.must(ada, "magpie.messages", "Conversations.updateConversation",
 		mt.MustStruct("UpdateConversation", map[string]any{"id": general["id"], "archived": false}))
 	e.mustPost(ada, general["id"], "Secret after revoke", nil)
 
@@ -899,7 +899,7 @@ func TestMessagesInbox(t *testing.T) {
 	}
 
 	// Removing a member from a group sends removed to them.
-	e.must(mo, "rookery.messages", "Conversations.removeMembers",
+	e.must(mo, "magpie.messages", "Conversations.removeMembers",
 		mt.MustStruct("Members", map[string]any{"conversation": grp["id"], "members": []any{kit}}))
 	if k, ev := recv(moInbox); k != "changed" || len(e.conv(ev)["members"].([]any)) != 1 {
 		t.Fatalf("mo after removing kit = %s %v", k, ev)
@@ -909,7 +909,7 @@ func TestMessagesInbox(t *testing.T) {
 	}
 
 	// Deleting a conversation sends removed to remaining members.
-	e.must(mo, "rookery.messages", "Conversations.deleteConversation", grp["id"])
+	e.must(mo, "magpie.messages", "Conversations.deleteConversation", grp["id"])
 	if k, ev := recv(moInbox); k != "removed" || ev != grp["id"] {
 		t.Fatalf("mo after delete = %s %v, want removed group", k, ev)
 	}
@@ -940,7 +940,7 @@ func TestMessagesInboxFanout(t *testing.T) {
 	// Create many conversations and three subscribers; a post in one DM
 	// must only fan out one event per affected member, never O(conversations^2).
 	for i := range 25 {
-		e.must(ada, "rookery.messages", "Conversations.createChannel",
+		e.must(ada, "magpie.messages", "Conversations.createChannel",
 			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": "chan-" + string(rune('a'+i))}))
 	}
 	dm := e.open(mo, "", kit)

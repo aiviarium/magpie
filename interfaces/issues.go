@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.issues@1: the issues of spaces with a key, such as projects and
+// magpie.issues@1: the issues of spaces with a key, such as projects and
 // teams, numbered by the space's key (ROOK-12). Access follows the
 // space's grants: view reads, use takes part, manage configures and
 // deletes.
@@ -33,7 +33,7 @@ func issuesDef(b *Builder) {
 		F("kind", relKind, "How it relates, seen from this issue."),
 		F("issue", issueId, "The other issue."),
 		F("key", String, "The other issue's key."))
-	state := b.Struct(134, "WorkflowState", "A state of a space's workflow, from the setting rookery.issues.states.",
+	state := b.Struct(134, "WorkflowState", "A state of a space's workflow, from the setting magpie.issues.states.",
 		F("id", String, "Its id, which issues store."),
 		F("name", String, "Its name."),
 		F("category", category, "What it means."),
@@ -56,7 +56,7 @@ func issuesDef(b *Builder) {
 		F("assignees", List(Principal), "Who works on it."),
 		F("labels", List(UUID), "Its labels."),
 		F("relations", List(relation), "Its relations to other issues."),
-		O("description", UUID, "The document that holds its description, in rookery.documents, attached to the issue."),
+		O("description", UUID, "The document that holds its description, in magpie.documents, attached to the issue."),
 		F("subscribed", Bool, "Whether the caller is told of its changes."),
 		F("createdBy", Principal, "Who made it."),
 		F("createdAt", Time, "When it was made."),
@@ -231,7 +231,7 @@ func issuesDef(b *Builder) {
 		F("shared", Bool, "Whether everyone who may view the space sees it, or only its owner."),
 		F("filter", filter, "Which issues. Its spaces are ignored: a view is of its own space."),
 		O("sort", sort, "Their order."),
-		F("display", ValueMap, "How a client shows it, such as a board grouped by state. Rookery keeps it as it is."),
+		F("display", ValueMap, "How a client shows it, such as a board grouped by state. Magpie keeps it as it is."),
 		F("updatedAt", Time, "When it last changed."))
 	saveView := b.Struct(159, "SaveView", "A view to save. A shared one needs manage on the space, a personal one view.",
 		O("id", UUID, "The view to change. Absent: a new one."),

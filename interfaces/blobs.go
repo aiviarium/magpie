@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.blobs@1: files kept by id and hash, sent and read as byte
+// magpie.blobs@1: files kept by id and hash, sent and read as byte
 // streams.
 func blobsDef(b *Builder) {
 	info := b.Struct(128, "BlobInfo", "A blob.",

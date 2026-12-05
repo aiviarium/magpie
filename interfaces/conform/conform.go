@@ -1,4 +1,4 @@
-// Package conform helps a facet implement a Rookery interface: it derives
+// Package conform helps a facet implement a Magpie interface: it derives
 // the facet definition from the interface, binds handlers to it by method
 // name, and checks in one line that a facet implements an interface, with
 // Sparrow's own check (core 6.5).

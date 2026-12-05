@@ -25,9 +25,9 @@ func (d *Documents) index(ctx context.Context, id [16]byte) {
 	}
 	var text string
 	var mentions []string
-	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1", id))
+	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM magpie.documents WHERE id = $1", id))
 	if err == nil {
-		err = dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT search_text, mentions FROM rookery.documents WHERE id = $1", id).Scan(&text, &mentions)
+		err = dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT search_text, mentions FROM magpie.documents WHERE id = $1", id).Scan(&text, &mentions)
 	}
 	if err != nil {
 		d.log.Warn("cannot read a document to index it", "document", URI(id), "err", err)
@@ -48,7 +48,7 @@ func (d *Documents) index(ctx context.Context, id [16]byte) {
 // lockSiblings serialises the ranks of the documents under parent, so two
 // moves to one place cannot take the same rank.
 func lockSiblings(ctx context.Context, tx pgx.Tx, parent string) error {
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.documents.rank:' || $1, 0))", parent)
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.documents.rank:' || $1, 0))", parent)
 	return err
 }
 
@@ -59,7 +59,7 @@ func lastRank(ctx context.Context, tx pgx.Tx, parent string, not [16]byte) (stri
 		return "", err
 	}
 	var last *string
-	err := tx.QueryRow(ctx, "SELECT max(rank) FROM rookery.documents WHERE parent = $1 AND id <> $2", parent, not).Scan(&last)
+	err := tx.QueryRow(ctx, "SELECT max(rank) FROM magpie.documents WHERE parent = $1 AND id <> $2", parent, not).Scan(&last)
 	if last == nil {
 		return "", err
 	}
@@ -123,7 +123,7 @@ func (d *Documents) Move(ctx context.Context, id [16]byte, m Move, by string) (D
 	var doc Document
 	var moved [][16]byte // the documents whose space or parent changed, to index again
 	err := dbtx.Begin(ctx, d.pool, func(ctx context.Context, tx pgx.Tx) error {
-		old, err := scanDoc(tx.QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1 FOR UPDATE", id))
+		old, err := scanDoc(tx.QueryRow(ctx, "SELECT "+docColumns+" FROM magpie.documents WHERE id = $1 FOR UPDATE", id))
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func (d *Documents) Move(ctx context.Context, id [16]byte, m Move, by string) (D
 		if space != nil {
 			sp = *space
 		}
-		if doc, err = scanDoc(tx.QueryRow(ctx, `UPDATE rookery.documents SET parent = $2, space_id = $3, rank = $4, updated_at = now(), updated_by = $5
+		if doc, err = scanDoc(tx.QueryRow(ctx, `UPDATE magpie.documents SET parent = $2, space_id = $3, rank = $4, updated_at = now(), updated_by = $5
 			WHERE id = $1 RETURNING `+docColumns, id, parent, sp, r, by)); err != nil {
 			return err
 		}
@@ -179,11 +179,11 @@ func (d *Documents) Move(ctx context.Context, id [16]byte, m Move, by string) (D
 		}
 		// The pages under it go with it to the other space.
 		rows, err := tx.Query(ctx, `WITH RECURSIVE down(id, depth) AS (
-				SELECT c.id, 1 FROM rookery.documents c WHERE c.parent = $1
+				SELECT c.id, 1 FROM magpie.documents c WHERE c.parent = $1
 				UNION ALL
-				SELECT c.id, down.depth + 1 FROM rookery.documents c JOIN down ON c.parent = 'document://' || replace(down.id::text, '-', '')
+				SELECT c.id, down.depth + 1 FROM magpie.documents c JOIN down ON c.parent = 'document://' || replace(down.id::text, '-', '')
 				WHERE down.depth < $3)
-			UPDATE rookery.documents SET space_id = $2 WHERE id IN (SELECT id FROM down) RETURNING id`, doc.URI(), sp, maxDepth)
+			UPDATE magpie.documents SET space_id = $2 WHERE id IN (SELECT id FROM down) RETURNING id`, doc.URI(), sp, maxDepth)
 		if err != nil {
 			return err
 		}
@@ -216,9 +216,9 @@ func (d *Documents) checkLoop(ctx context.Context, tx pgx.Tx, id [16]byte, paren
 	}
 	var loop bool
 	err := tx.QueryRow(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
-			SELECT id, parent, 0 FROM rookery.documents WHERE id = $1
+			SELECT id, parent, 0 FROM magpie.documents WHERE id = $1
 			UNION ALL
-			SELECT d.id, d.parent, up.depth + 1 FROM rookery.documents d
+			SELECT d.id, d.parent, up.depth + 1 FROM magpie.documents d
 			JOIN up ON d.id = (CASE WHEN up.parent ~ '^document://[0-9a-f]{32}$' THEN substr(up.parent, 12)::uuid END)
 			WHERE up.depth < $3)
 		SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, start, id, maxDepth).Scan(&loop)
@@ -239,7 +239,7 @@ func (d *Documents) between(ctx context.Context, tx pgx.Tx, id [16]byte, parent 
 			return "", fmt.Errorf("a document is not placed next to itself: %w", api.ErrInvalid)
 		}
 		var r string
-		err := tx.QueryRow(ctx, "SELECT rank FROM rookery.documents WHERE id = $1 AND parent = $2", other, parent).Scan(&r)
+		err := tx.QueryRow(ctx, "SELECT rank FROM magpie.documents WHERE id = $1 AND parent = $2", other, parent).Scan(&r)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", fmt.Errorf("document %s is not attached to %s: %w", ids.Hex(other), parent, api.ErrInvalid)
 		}
@@ -266,11 +266,11 @@ func (d *Documents) between(ctx context.Context, tx pgx.Tx, id [16]byte, parent 
 			return "", fmt.Errorf("the document to come after is not before the one to come before: %w", api.ErrInvalid)
 		}
 	case lo != nil:
-		if err := tx.QueryRow(ctx, "SELECT min(rank) FROM rookery.documents WHERE parent = $1 AND rank > $2 AND id <> $3", parent, *lo, id).Scan(&hi); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT min(rank) FROM magpie.documents WHERE parent = $1 AND rank > $2 AND id <> $3", parent, *lo, id).Scan(&hi); err != nil {
 			return "", err
 		}
 	default:
-		if err := tx.QueryRow(ctx, "SELECT max(rank) FROM rookery.documents WHERE parent = $1 AND rank < $2 AND id <> $3", parent, *hi, id).Scan(&lo); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT max(rank) FROM magpie.documents WHERE parent = $1 AND rank < $2 AND id <> $3", parent, *hi, id).Scan(&lo); err != nil {
 			return "", err
 		}
 	}

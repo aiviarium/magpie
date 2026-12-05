@@ -21,7 +21,7 @@ const (
 	ScopeGlobal Scope = "global"
 )
 
-// CollectionDef is a collection of a plugin.
+// CollectionDef is a collection of an app.
 type CollectionDef struct {
 	Name      string     `json:"name"`
 	Scope     Scope      `json:"scope,omitempty"`
@@ -43,7 +43,7 @@ type Retention struct {
 }
 
 // EntityDef makes rows entities: a URI <scheme>://<row id>, a title and
-// the rest, which rookery.entities indexes.
+// the rest, which magpie.entities indexes.
 type EntityDef struct {
 	Scheme   string          `json:"scheme"`
 	Title    string          `json:"title"`
@@ -124,9 +124,9 @@ func validIdent(s string, max int) bool {
 
 func letter(c rune) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
-// ValidPlugin checks a plugin id: lowercase letters, digits and -,
+// ValidApp checks an app id: lowercase letters, digits and -,
 // starting with a letter, at most 40.
-func ValidPlugin(id string) error {
+func ValidApp(id string) error {
 	ok := id != "" && len(id) <= 40 && id[0] >= 'a' && id[0] <= 'z'
 	for _, c := range id {
 		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
@@ -139,11 +139,11 @@ func ValidPlugin(id string) error {
 	return nil
 }
 
-// Rookery is the namespace of Rookery's own data, which rookery.data
+// Magpie is the namespace of Magpie's own data, which magpie.data
 // never writes.
-const Rookery = "rookery"
+const Magpie = "magpie"
 
-// Schema is the Postgres schema of a plugin's collections.
+// Schema is the Postgres schema of an app's collections.
 func Schema(plugin string) string { return "p_" + strings.ReplaceAll(plugin, "-", "_") }
 
 // IsLog reports whether the collection is a log.
@@ -241,7 +241,7 @@ func ParseCollections(raw json.RawMessage) ([]CollectionDef, error) {
 	return defs, checkCollections(defs)
 }
 
-// checkCollections checks a plugin's collections.
+// checkCollections checks an app's collections.
 func checkCollections(defs []CollectionDef) error {
 	seen := map[string]bool{}
 	schemes := map[string]bool{}
@@ -266,7 +266,7 @@ func checkCollections(defs []CollectionDef) error {
 // reservedSchemes are the kernel's own URI schemes, which no collection
 // may take.
 var reservedSchemes = map[string]bool{"space": true, "user": true, "group": true, "host": true, "plugin": true,
-	"row": true, "job": true, "doc": true, "blob": true, "rookery": true, "node": true}
+	"row": true, "job": true, "doc": true, "blob": true, "magpie": true, "node": true}
 
 func (d *CollectionDef) validate() error {
 	bad := func(format string, a ...any) error {

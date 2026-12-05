@@ -2,12 +2,12 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.sources@1: what Rookery keeps about code, whichever provider
-// holds it. A repository is registered as a rookery.vcs@1 facet and the
-// provider's locator; callers read and change it at the provider. Rookery
-// keeps the general parts any plugin builds on: change requests, statuses,
+// magpie.sources@1: what Magpie keeps about code, whichever provider
+// holds it. A repository is registered as a version-control facet and the
+// provider's locator; callers read and change it at the provider. Magpie
+// keeps the general parts any app builds on: change requests, statuses,
 // actions and a timeline of events. A workflow, such as a merge queue, is
-// a plugin made of these, not a method here.
+// an app made of these, not a method here.
 //
 // A repository in a space follows the space's grants; one in no space,
 // its own. View reads, use proposes and reviews changes, comments, posts
@@ -24,7 +24,7 @@ func sourcesDef(b *Builder) {
 		F("uri", Uri, "Its URI, as an entity: repository://<id>."),
 		F("name", String, "Its name for people."),
 		O("space", SpaceId, "The space it belongs to, such as a project."),
-		F("provider", String, "The rookery.vcs@1 facet that holds it, such as host.<id>.vcs."),
+		F("provider", String, "The version-control facet that holds it."),
 		F("locator", String, "The provider's locator of it: the repo of every call to the provider."),
 		F("description", String, "What it is."),
 		F("createdAt", Time, "When it was registered."),
@@ -33,7 +33,7 @@ func sourcesDef(b *Builder) {
 	newRepo := b.Struct(131, "RegisterRepository", "A repository to register.",
 		F("name", String, "Its name for people."),
 		O("space", SpaceId, "Its space. Absent: none, and it is the caller's."),
-		F("provider", String, "The rookery.vcs@1 facet that holds it."),
+		F("provider", String, "The version-control facet that holds it."),
 		F("locator", String, "The provider's locator of it."),
 		O("description", String, "What it is."))
 	updRepo := b.Struct(132, "UpdateRepository", "Changes to a registered repository.",
@@ -55,8 +55,8 @@ func sourcesDef(b *Builder) {
 		F("principal", Principal, "Who."),
 		O("verdict", verdict, "Their latest verdict."),
 		O("at", Time, "When they gave it."))
-	external := b.Struct(137, "External", "Where a change request lives outside Rookery, as a plugin mirrors it.",
-		F("system", String, "The system, such as the plugin's id."),
+	external := b.Struct(137, "External", "Where a change request lives outside Magpie, as an app mirrors it.",
+		F("system", String, "The system, such as the app's id."),
 		F("id", String, "Its id there."),
 		O("url", String, "Where people see it."))
 	change := b.Struct(138, "Change", "A change request: a proposal to land one branch or revision onto another.",
@@ -70,12 +70,12 @@ func sourcesDef(b *Builder) {
 		F("source", String, "The branch or revision proposed."),
 		F("target", String, "The branch it would land on."),
 		O("sourceRevision", String, "The source's revision when last told."),
-		F("state", String, "Its state as its provider or plugin names it, such as open, draft, queued or merged."),
+		F("state", String, "Its state as its provider or app names it, such as open, draft, queued or merged."),
 		F("category", category, "Where it stands."),
 		F("draft", Bool, "Whether it is still a draft."),
 		F("reviewers", List(reviewer), "Who was asked to review, and who reviewed."),
 		F("approvals", Uint, "How many reviewers' latest verdict is approved."),
-		O("external", external, "Where it lives outside Rookery."),
+		O("external", external, "Where it lives outside Magpie."),
 		O("mergedRevision", String, "The revision it landed as."),
 		F("createdAt", Time, "When it was proposed."),
 		F("updatedAt", Time, "When it last changed."),
@@ -91,7 +91,7 @@ func sourcesDef(b *Builder) {
 		F("draft", Bool, "Whether it is a draft."),
 		O("state", String, "Its state. Absent: draft or open."),
 		O("category", category, "Where it stands. Absent: open."),
-		O("external", external, "Where it lives outside Rookery. With one, the change request already mirrored from there is updated instead of a new one made."))
+		O("external", external, "Where it lives outside Magpie. With one, the change request already mirrored from there is updated instead of a new one made."))
 	updChange := b.Struct(140, "UpdateChange", "Changes to a change request. Absent fields stay.",
 		F("id", changeId, "The change request."),
 		O("title", String, "A new title."),
@@ -158,10 +158,10 @@ func sourcesDef(b *Builder) {
 		F("summary", String, "One line for people."),
 		O("detailsUrl", String, "Where to read more."),
 		O("log", String, "Its output, at most 64 KiB, the end kept."),
-		O("data", ValueT, "Anything else, for the plugin's own use."))
-	status := b.Struct(150, "Status", "A status a plugin or person set.",
+		O("data", ValueT, "Anything else, for the app's own use."))
+	status := b.Struct(150, "Status", "A status an app or person set.",
 		F("target", target, "What it is about."),
-		F("namespace", String, "Whose it is: a plugin's id, or user.<id>."),
+		F("namespace", String, "Whose it is: an app's id, or user.<id>."),
 		F("name", String, "Its name in that namespace."),
 		F("state", statusState, "Where it stands."),
 		F("summary", String, "One line for people."),
@@ -194,11 +194,11 @@ func sourcesDef(b *Builder) {
 		F("appliesTo", List(targetKind), "What it is offered on."),
 		F("repositories", List(repoId), "Only on these repositories. Empty: all."),
 		F("categories", List(category), "On change requests, only in these categories. Empty: all."),
-		F("abilities", List(String), "Only where the provider has all these rookery.vcs abilities, which a client reads from it."),
+		F("abilities", List(String), "Only where the provider has all these version-control abilities, which a client reads from it."),
 		F("form", List(field), "What it asks before it runs. Empty: nothing."),
 		O("confirm", String, "A question to confirm before it runs."),
 		O("group", String, "A group of related actions, for menus."))
-	action := b.Struct(154, "Action", "An action a plugin offers.",
+	action := b.Struct(154, "Action", "An action an app offers.",
 		F("namespace", String, "Whose it is."),
 		F("id", String, "Its id in the namespace."),
 		F("label", String, "What a button or menu entry says."),
@@ -218,9 +218,9 @@ func sourcesDef(b *Builder) {
 		F("target", target, "What it runs on."),
 		F("input", ValueMap, "The form's values."))
 	invState := b.Enum(157, "InvocationState", "Where a run of an action stands.",
-		E(153, "pending", "Asked for; the plugin has not answered."),
-		E(154, "succeeded", "The plugin did it."),
-		E(155, "failed", "The plugin could not."))
+		E(153, "pending", "Asked for; the app has not answered."),
+		E(154, "succeeded", "The app did it."),
+		E(155, "failed", "The app could not."))
 	invocation := b.Struct(158, "Invocation", "A run of an action.",
 		F("id", UUID, "Its id."),
 		F("namespace", String, "Whose action."),
@@ -229,10 +229,10 @@ func sourcesDef(b *Builder) {
 		F("input", ValueMap, "The form's values."),
 		F("by", Principal, "Who asked."),
 		F("state", invState, "Where it stands."),
-		O("message", String, "What the plugin said."),
+		O("message", String, "What the app said."),
 		F("at", Time, "When it was asked for."),
-		O("resolvedAt", Time, "When the plugin answered."))
-	resolve := b.Struct(159, "Resolve", "A plugin's answer to a run of its action.",
+		O("resolvedAt", Time, "When the app answered."))
+	resolve := b.Struct(159, "Resolve", "An app's answer to a run of its action.",
 		F("invocation", UUID, "The run."),
 		F("succeeded", Bool, "Whether it did it."),
 		O("message", String, "What to tell who asked."))
@@ -245,7 +245,7 @@ func sourcesDef(b *Builder) {
 	event := b.Struct(161, "Event", "Something that happened, on a repository's timeline and a change request's.",
 		F("seq", Uint, "Its place among every event, from 1."),
 		F("target", target, "What it is about."),
-		F("kind", String, "What happened. Rookery's own start with rookery.: rookery.change.opened, .updated, .reviewed, .commented, rookery.status, rookery.action.invoked and .resolved."),
+		F("kind", String, "What happened. Magpie's own start with magpie.: magpie.change.opened, .updated, .reviewed, .commented, magpie.status, magpie.action.invoked and .resolved."),
 		F("namespace", String, "Whose it is."),
 		F("actor", Principal, "Who did it."),
 		F("at", Time, "When."),
@@ -264,7 +264,7 @@ func sourcesDef(b *Builder) {
 	sourceKind := b.Enum(165, "SourceKind", "What a space's source is.",
 		E(156, "repository", "A registered repository: the space's code."),
 		E(157, "folder", "A folder on a host, read and written through the host's file methods."),
-		E(158, "document", "An entity, such as a document or a page a plugin keeps."))
+		E(158, "document", "An entity, such as a document or a page an app keeps."))
 	source := b.Struct(166, "Source", "Something a space, such as a project, works from: code, files or documents.",
 		F("id", sourceId, "Its id."),
 		F("space", SpaceId, "Its space."),
@@ -292,7 +292,7 @@ func sourcesDef(b *Builder) {
 		O("label", String, "A new label. Empty: none."),
 		O("position", Uint, "A new place in the space's list, from 0."))
 	provider := b.Struct(169, "Provider", "A version control provider a repository can be registered with.",
-		F("id", String, "Its rookery.vcs@1 facet, which RegisterRepository takes as provider."),
+		F("id", String, "Its version-control facet, which RegisterRepository takes as provider."),
 		F("label", String, "What people call it, such as a host's name."),
 		O("help", String, "What it holds, and where."),
 		F("locator", String, "What its locators are, as a label for the field that takes one, such as Folder."))
@@ -307,22 +307,22 @@ func sourcesDef(b *Builder) {
 		Method(20, "createChange", newChange, change, "Proposes a change, or updates the one mirrored from the same external place. Needs use.", errs(invalid, notFound, denied)).
 		Method(21, "change", changeId, change, "One change request.", idem, errs(notFound)).
 		Method(22, "changes", changeQuery, changePage, "A repository's change requests, the most recently changed first.", idem, errs(invalid, notFound)).
-		Method(23, "updateChange", updChange, change, "Changes a change request: its author, or manage on the repository; a plugin with use sets state, category and revisions.", errs(invalid, notFound, denied)).
+		Method(23, "updateChange", updChange, change, "Changes a change request: its author, or manage on the repository; an app with use sets state, category and revisions.", errs(invalid, notFound, denied)).
 		Method(24, "review", review, change, "Reviews a change request. Needs use.", errs(invalid, notFound, denied)).
 		Method(25, "comment", newComment, comment, "Comments on a change request. Needs use.", errs(invalid, notFound, denied)).
 		Method(26, "comments", changeId, List(comment), "A change request's comments and reviews, oldest first.", idem, errs(notFound))
-	b.Service(2, "Statuses", "Statuses any plugin sets on what it checks.").
+	b.Service(2, "Statuses", "Statuses any app sets on what it checks.").
 		Method(40, "postStatus", postStatus, status, "Sets one of the caller's statuses. Needs use.", errs(invalid, notFound, denied)).
 		Method(41, "statuses", target, List(status), "The statuses on a target, by namespace and name.", idem, errs(invalid, notFound))
-	b.Service(3, "Actions", "Actions plugins offer, which clients draw and people run.").
+	b.Service(3, "Actions", "Actions apps offer, which clients draw and people run.").
 		Method(60, "declareAction", declare, action, "Offers an action of the caller's namespace.", errs(invalid)).
 		Method(61, "removeAction", actionRef, Unit, "Takes one of the caller's actions away.", idem).
-		Method(62, "actions", target, List(action), "The actions offered on a target, as far as Rookery can tell: a client still checks abilities against the provider.", idem, errs(invalid, notFound)).
-		Method(63, "invoke", invoke, invocation, "Runs an action: records the run for its plugin, which answers with resolve. Needs use on the repository.", errs(invalid, notFound, denied)).
+		Method(62, "actions", target, List(action), "The actions offered on a target, as far as Magpie can tell: a client still checks abilities against the provider.", idem, errs(invalid, notFound)).
+		Method(63, "invoke", invoke, invocation, "Runs an action: records the run for its app, which answers with resolve. Needs use on the repository.", errs(invalid, notFound, denied)).
 		Method(64, "invocations", Unit, Stream(invocation), "The runs of the caller's actions waiting for an answer, then each new one, until the caller ends the call.").
 		Method(65, "resolve", resolve, invocation, "Answers a run of one of the caller's actions.", idem, errs(notFound, precondition)).
 		Method(66, "get", UUID, invocation, "One run of an action, by its id. Needs view on the repository it ran on.", idem, errs(notFound))
-	b.Service(4, "Timeline", "What happened, as Rookery and plugins record it.").
+	b.Service(4, "Timeline", "What happened, as Magpie and apps record it.").
 		Method(80, "appendEvent", newEvent, event, "Adds an event of the caller's namespace. Needs use.", errs(invalid, notFound, denied)).
 		Method(81, "events", eventQuery, eventPage, "A timeline, oldest first.", idem, errs(invalid, notFound)).
 		Method(82, "watchEvents", eventQuery, Stream(event), "A timeline's events after a seq, then each new one, until the caller ends the call or loses access.", errs(invalid, notFound))

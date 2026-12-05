@@ -1,4 +1,4 @@
-// Content in its three formats, and server-side edits on the XML fragment (rookery.documents edit),
+// Content in its three formats, and server-side edits on the XML fragment (magpie.documents edit),
 // applied in one transaction, with the operations of interfaces/documents.go: replace, append, insert after a heading, set a section.
 import type * as Y from "yjs"
 import { fromMarkdown, toMarkdown } from "./markdown"
@@ -15,7 +15,7 @@ import {
   toJSON,
 } from "./schema"
 
-/** Content in one format, as rookery.documents carries it. */
+/** Content in one format, as magpie.documents carries it. */
 export type Content = { markdown: string } | { prosemirror: unknown } | { text: string }
 
 export type Format = "markdown" | "prosemirror" | "text"

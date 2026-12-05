@@ -135,7 +135,7 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Signal receives a value, coalesced, after a NOTIFY on rookery_signals
+// Signal receives a value, coalesced, after a NOTIFY on magpie_signals
 // with key as its payload, and once after the listener reconnects, until
 // ctx ends.
 func (s *Store) Signal(ctx context.Context, key string) <-chan struct{} {
@@ -194,7 +194,7 @@ func (x secrets) Set(ctx context.Context, k api.SecretKey, value []byte, by stri
 	if len(value) > api.MaxSecret {
 		return fmt.Errorf("a secret is at most 64 KiB: %w", api.ErrInvalid)
 	}
-	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO rookery.secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, $5)
+	_, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO magpie.secrets (namespace, owner, name, sealed, updated_by) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (namespace, owner, name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_by = EXCLUDED.updated_by, updated_at = now()`,
 		k.Namespace, k.Owner, k.Name, x.s.o.Key.Seal(value, secretContext(k)), by)
 	return err
@@ -202,7 +202,7 @@ func (x secrets) Set(ctx context.Context, k api.SecretKey, value []byte, by stri
 
 func (x secrets) Get(ctx context.Context, k api.SecretKey) ([]byte, error) {
 	var sealed []byte
-	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT sealed FROM rookery.secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
+	err := dbtx.On(ctx, x.s.pool).QueryRow(ctx, "SELECT sealed FROM magpie.secrets WHERE namespace = $1 AND owner = $2 AND name = $3",
 		k.Namespace, k.Owner, k.Name).Scan(&sealed)
 	if err != nil {
 		return nil, notFound(err, "secret "+k.Namespace+"/"+k.Name)
@@ -219,7 +219,7 @@ func (x secrets) List(ctx context.Context, q api.SecretQuery) ([]api.SecretInfo,
 	if q.Namespace != "" {
 		ns = &q.Namespace
 	}
-	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT namespace, owner, name, updated_at, updated_by FROM rookery.secrets
+	rows, err := dbtx.On(ctx, x.s.pool).Query(ctx, `SELECT namespace, owner, name, updated_at, updated_by FROM magpie.secrets
 		WHERE ($1::text IS NULL OR namespace = $1) AND ($2::text[] IS NULL OR owner = ANY ($2))
 		ORDER BY namespace, name, owner`, ns, q.Owners)
 	if err != nil {
@@ -233,7 +233,7 @@ func (x secrets) List(ctx context.Context, q api.SecretQuery) ([]api.SecretInfo,
 }
 
 func (x secrets) Delete(ctx context.Context, k api.SecretKey) (bool, error) {
-	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM rookery.secrets WHERE namespace = $1 AND owner = $2 AND name = $3", k.Namespace, k.Owner, k.Name)
+	t, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "DELETE FROM magpie.secrets WHERE namespace = $1 AND owner = $2 AND name = $3", k.Namespace, k.Owner, k.Name)
 	return err == nil && t.RowsAffected() > 0, err
 }
 
@@ -249,7 +249,7 @@ func (x secrets) Rename(ctx context.Context, k api.SecretKey, name, by string) e
 		}
 		to := k
 		to.Name = name
-		_, err = tx.Exec(ctx, `UPDATE rookery.secrets SET name = $4, sealed = $5, updated_by = $6, updated_at = now()
+		_, err = tx.Exec(ctx, `UPDATE magpie.secrets SET name = $4, sealed = $5, updated_by = $6, updated_at = now()
 			WHERE namespace = $1 AND owner = $2 AND name = $3`, k.Namespace, k.Owner, k.Name, name, x.s.o.Key.Seal(v, secretContext(to)), by)
 		if isUnique(err) {
 			return fmt.Errorf("there is a secret %s already: %w", name, api.ErrExists)
@@ -289,8 +289,8 @@ func (s *Store) notify() {
 	}
 }
 
-// listen holds a connection that LISTENs for rookery_changes and
-// rookery_signals. After it reconnects, subscribers are told once, since a
+// listen holds a connection that LISTENs for magpie_changes and
+// magpie_signals. After it reconnects, subscribers are told once, since a
 // change may have been missed meanwhile.
 func (s *Store) listen() {
 	defer s.wg.Done()
@@ -321,7 +321,7 @@ func (s *Store) listenOnce(first *bool) error {
 		return err
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(s.ctx, "LISTEN rookery_changes; LISTEN rookery_signals"); err != nil {
+	if _, err := conn.Exec(s.ctx, "LISTEN magpie_changes; LISTEN magpie_signals"); err != nil {
 		conn.Conn().Close(context.Background())
 		return err
 	}
@@ -340,7 +340,7 @@ func (s *Store) listenOnce(first *bool) error {
 			conn.Conn().Close(context.Background())
 			return err
 		}
-		if n.Channel == "rookery_signals" {
+		if n.Channel == "magpie_signals" {
 			s.sig.Notify(n.Payload)
 			continue
 		}

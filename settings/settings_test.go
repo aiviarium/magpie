@@ -42,7 +42,7 @@ func open(t *testing.T) (*settings.Settings, *pgxpool.Pool, context.Context) {
 		t.Fatal(err)
 	}
 	s, err := settings.New(settings.Options{Pool: pool, Key: key,
-		Builtin: []settings.Declaration{{Namespace: "rookery", Key: "rookery.motd", Title: "Message of the day", Type: "text", Default: "hello"}}})
+		Builtin: []settings.Declaration{{Namespace: "magpie", Key: "magpie.motd", Title: "Message of the day", Type: "text", Default: "hello"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestResolve(t *testing.T) {
 		t.Fatalf("SecretValue: %q %v %v", v, ok, err)
 	}
 	var sealed []byte
-	if err := pool.QueryRow(ctx, "SELECT sealed FROM rookery.setting_values WHERE key = 'notes.apiToken'").Scan(&sealed); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT sealed FROM magpie.setting_values WHERE key = 'notes.apiToken'").Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(sealed, []byte("tok-123")) {
@@ -183,8 +183,8 @@ func TestResolve(t *testing.T) {
 		t.Fatalf("after declaring again: %+v", r)
 	}
 
-	// Rookery's own are declared in code.
-	if r, err := s.Get(ctx, "rookery", "rookery.motd", ada); err != nil || r.Value != "hello" {
+	// Magpie's own are declared in code.
+	if r, err := s.Get(ctx, "magpie", "magpie.motd", ada); err != nil || r.Value != "hello" {
 		t.Fatalf("a built-in setting: %+v %v", r, err)
 	}
 }
@@ -201,7 +201,7 @@ func TestChain(t *testing.T) {
 		slug   string
 		parent *[16]byte
 	}{{team, "team", nil}, {project, "project", &team}, {sub, "sub", &project}} {
-		if _, err := pool.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent) VALUES ($1, $2, $2, 'project', 'user:root', $3)",
+		if _, err := pool.Exec(ctx, "INSERT INTO magpie.spaces (id, slug, name, kind, owner, parent) VALUES ($1, $2, $2, 'project', 'user:root', $3)",
 			sp.id, sp.slug, sp.parent); err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestChain(t *testing.T) {
 		t.Fatalf("another machine: %+v %v", r, err)
 	}
 	ns, err := s.Namespaces(ctx)
-	if err != nil || len(ns) != 2 || ns[0].Namespace != "rookery" || ns[1].Count != 5 {
+	if err != nil || len(ns) != 2 || ns[0].Namespace != "magpie" || ns[1].Count != 5 {
 		t.Fatalf("namespaces: %+v %v", ns, err)
 	}
 }
@@ -349,7 +349,7 @@ func TestServerConfigValues(t *testing.T) {
 		}
 	}
 	var n int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM rookery.setting_values WHERE scope IN ('deployment', 'fixed')").Scan(&n); err != nil || n != 0 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM magpie.setting_values WHERE scope IN ('deployment', 'fixed')").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("config values in the table: %d %v", n, err)
 	}
 	if _, err := settings.New(settings.Options{Pool: pool, Key: key, Fixed: map[string]json.RawMessage{"nodot": json.RawMessage(`1`)}}); err == nil {

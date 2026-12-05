@@ -1,5 +1,5 @@
-// The live documents: one Yjs replica for each open document, kept in rookery serve's tables through
-// the rookery.doctable facet Go serves on the pipe session:
+// The live documents: one Yjs replica for each open document, kept in magpie serve's tables through
+// the magpie.doctable facet Go serves on the pipe session:
 //
 //   - A replica loads its rows as a stream and applies them one by one in one transaction (merging the
 //     updates first is quadratic), and compacts at once when it loaded more than compactAfter of them.
@@ -31,7 +31,7 @@ import {
 } from "./schema"
 
 /** The table facet Go serves (platform/documents/table.go). */
-export const TABLE = "rookery.doctable"
+export const TABLE = "magpie.doctable"
 
 /** The outer y-protocols message types. */
 export const MSG = { sync: 0, awareness: 1, auth: 2, queryAwareness: 3 } as const
@@ -424,7 +424,7 @@ export class Replica {
       try {
         Y.applyUpdate(tmp, Y.encodeStateAsUpdate(this.doc))
         // Set after loading: Yjs picks a new ID when a remote update carries its own.
-        tmp.clientID = clientIdOf(who.principal || "rookery")
+        tmp.clientID = clientIdOf(who.principal || "magpie")
         const before = Y.encodeStateVector(this.doc)
         Y.transact(tmp, () => f(tmp.getXmlFragment(FRAGMENT)))
         Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(tmp, before), { who })
@@ -468,7 +468,7 @@ export function blocksOfState(state: Uint8Array): PMNode[] {
 export function initialState(blocks: PMNode[]): Uint8Array {
   const d = new Y.Doc()
   try {
-    d.clientID = clientIdOf("rookery")
+    d.clientID = clientIdOf("magpie")
     insertBlocks(d.getXmlFragment(FRAGMENT), 0, blocks.length ? blocks : [paragraph()])
     return Y.encodeStateAsUpdate(d)
   } finally {

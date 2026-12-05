@@ -35,7 +35,7 @@ const (
 )
 
 // TellReview is the kind of notification someone asked to review gets.
-const TellReview = "rookery.sources.review"
+const TellReview = "magpie.sources.review"
 
 // Reviewer is someone asked to review a change request, or who did.
 type Reviewer struct {
@@ -45,7 +45,7 @@ type Reviewer struct {
 	At        *time.Time
 }
 
-// External is where a change request lives outside Rookery.
+// External is where a change request lives outside Magpie.
 type External struct {
 	System, ID, URL string
 }
@@ -124,7 +124,7 @@ func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
 		at[c.ID], idl[n] = n, c.ID
 		list[n].Reviewers = []Reviewer{}
 	}
-	rows, err := s.q(ctx).Query(ctx, `SELECT change, principal, requested, verdict, at FROM rookery.change_reviewers
+	rows, err := s.q(ctx).Query(ctx, `SELECT change, principal, requested, verdict, at FROM magpie.change_reviewers
 		WHERE change = ANY ($1) ORDER BY change, coalesce(at, 'infinity'), principal`, idl)
 	if err != nil {
 		return err
@@ -146,7 +146,7 @@ func (s *Sources) loadReviewers(ctx context.Context, list []Change) error {
 
 // Change is a change request.
 func (s *Sources) Change(ctx context.Context, id [16]byte) (Change, error) {
-	c, err := scanChange(s.q(ctx).QueryRow(ctx, "SELECT "+changeColumns+" FROM rookery.change_requests c WHERE c.id = $1", id))
+	c, err := scanChange(s.q(ctx).QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1", id))
 	if err != nil {
 		return c, err
 	}
@@ -195,7 +195,7 @@ type NewChange struct {
 	// the same place is updated instead of a new one made.
 	External *External
 	By       string
-	// Namespace is whose events these are: "" for Rookery's own.
+	// Namespace is whose events these are: "" for Magpie's own.
 	Namespace string
 }
 
@@ -250,7 +250,7 @@ func (n *NewChange) check() error {
 
 func ns(namespace string) string {
 	if namespace == "" {
-		return "rookery"
+		return "magpie"
 	}
 	return namespace
 }
@@ -271,11 +271,11 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		// The repository's row serializes the numbers and the mirrors.
 		var last int64
-		if err := tx.QueryRow(ctx, "SELECT last_change FROM rookery.repositories WHERE id = $1 FOR UPDATE", n.Repository).Scan(&last); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT last_change FROM magpie.repositories WHERE id = $1 FOR UPDATE", n.Repository).Scan(&last); err != nil {
 			return err
 		}
 		if n.External != nil {
-			err := tx.QueryRow(ctx, "SELECT id FROM rookery.change_requests WHERE repository = $1 AND external_system = $2 AND external_id = $3",
+			err := tx.QueryRow(ctx, "SELECT id FROM magpie.change_requests WHERE repository = $1 AND external_system = $2 AND external_id = $3",
 				n.Repository, n.External.System, n.External.ID).Scan(&id)
 			if err == nil {
 				up := Update{Title: &n.Title, Description: &n.Description, Source: &n.Source, Target: &n.Target, State: &n.State,
@@ -299,14 +299,14 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 		if n.Category != CategoryOpen {
 			closed = time.Now()
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.change_requests (id, repository, number, title, description, author, source, target,
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.change_requests (id, repository, number, title, description, author, source, target,
 			source_revision, state, category, draft, external_system, external_id, external_url, closed_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 			id, n.Repository, last+1, n.Title, n.Description, n.By, n.Source, n.Target, nullable(n.SourceRevision), n.State,
 			n.Category, n.Draft, sys, ext, url, closed); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.repositories SET last_change = $2 WHERE id = $1", n.Repository, last+1); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.repositories SET last_change = $2 WHERE id = $1", n.Repository, last+1); err != nil {
 			return err
 		}
 		if err := setReviewers(ctx, tx, id, n.Reviewers); err != nil {
@@ -315,7 +315,7 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 		asked = n.Reviewers
 		cid := id
 		_, err := s.record(ctx, tx, Event{Target: Target{Repository: n.Repository, Kind: TargetChange, Change: &cid},
-			Kind: "rookery.change.opened", Namespace: ns(n.Namespace), Actor: n.By,
+			Kind: "magpie.change.opened", Namespace: ns(n.Namespace), Actor: n.By,
 			Summary: fmt.Sprintf("#%d %s", last+1, n.Title)})
 		return err
 	})
@@ -334,14 +334,14 @@ func (s *Sources) CreateChange(ctx context.Context, n NewChange) (Change, bool, 
 // setReviewers makes people the asked reviewers. Anyone who gave a verdict
 // stays, asked or not, so a review isn't lost when the list changes.
 func setReviewers(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM rookery.change_reviewers WHERE change = $1 AND NOT (principal = ANY ($2)) AND verdict IS NULL`,
+	if _, err := tx.Exec(ctx, `DELETE FROM magpie.change_reviewers WHERE change = $1 AND NOT (principal = ANY ($2)) AND verdict IS NULL`,
 		id, people); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE rookery.change_reviewers SET requested = (principal = ANY ($2)) WHERE change = $1", id, people); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE magpie.change_reviewers SET requested = (principal = ANY ($2)) WHERE change = $1", id, people); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO rookery.change_reviewers (change, principal, requested) SELECT $1, unnest($2::text[]), true
+	_, err := tx.Exec(ctx, `INSERT INTO magpie.change_reviewers (change, principal, requested) SELECT $1, unnest($2::text[]), true
 		ON CONFLICT (change, principal) DO UPDATE SET requested = true`, id, people)
 	return err
 }
@@ -378,7 +378,7 @@ func (s *Sources) UpdateChange(ctx context.Context, id [16]byte, u Update, by, n
 // update changes a change request in tx and records what changed. It
 // answers who was newly asked to review.
 func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, by, namespace string) ([]string, error) {
-	c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM rookery.change_requests c WHERE c.id = $1 FOR UPDATE", id))
+	c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1 FOR UPDATE", id))
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 		if err != nil {
 			return nil, err
 		}
-		rows, err := tx.Query(ctx, "SELECT principal FROM rookery.change_reviewers WHERE change = $1 AND requested", id)
+		rows, err := tx.Query(ctx, "SELECT principal FROM magpie.change_reviewers WHERE change = $1 AND requested", id)
 		if err != nil {
 			return nil, err
 		}
@@ -453,7 +453,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 			closed = time.Now()
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rookery.change_requests SET title = $2, description = $3, source = $4, target = $5, source_revision = $6,
+	if _, err := tx.Exec(ctx, `UPDATE magpie.change_requests SET title = $2, description = $3, source = $4, target = $5, source_revision = $6,
 		state = $7, category = $8, draft = $9, merged_revision = $10, closed_at = $11, updated_at = now() WHERE id = $1`,
 		id, c.Title, c.Description, c.Source, c.Target, nullable(c.SourceRevision), c.State, c.Category, c.Draft,
 		nullable(c.MergedRevision), closed); err != nil {
@@ -465,7 +465,7 @@ func (s *Sources) update(ctx context.Context, tx pgx.Tx, id [16]byte, u Update, 
 	}
 	cid := id
 	_, err = s.record(ctx, tx, Event{Target: Target{Repository: c.Repository, Kind: TargetChange, Change: &cid},
-		Kind: "rookery.change.updated", Namespace: ns(namespace), Actor: by, Summary: summary, Data: changed})
+		Kind: "magpie.change.updated", Namespace: ns(namespace), Actor: by, Summary: summary, Data: changed})
 	return asked, err
 }
 
@@ -528,10 +528,10 @@ func (s *Sources) Changes(ctx context.Context, q ChangeQuery) ([]Change, string,
 	if cats == nil {
 		cats = []string{}
 	}
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+changeColumns+` FROM rookery.change_requests c
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+changeColumns+` FROM magpie.change_requests c
 		WHERE c.repository = $1 AND (cardinality($2::text[]) = 0 OR c.category = ANY ($2))
 		  AND ($3 = '' OR c.author = $3)
-		  AND ($4 = '' OR EXISTS (SELECT 1 FROM rookery.change_reviewers r WHERE r.change = c.id AND r.principal = $4 AND r.requested))
+		  AND ($4 = '' OR EXISTS (SELECT 1 FROM magpie.change_reviewers r WHERE r.change = c.id AND r.principal = $4 AND r.requested))
 		  AND ($5::timestamptz IS NULL OR (c.updated_at, c.id) < ($5, $6))
 		ORDER BY c.updated_at DESC, c.id DESC LIMIT $7`, q.Repository, cats, q.Author, q.Reviewer, at, after, limit+1)
 	if err != nil {
@@ -603,7 +603,7 @@ func (s *Sources) PostComment(ctx context.Context, n NewComment) (Comment, error
 func (s *Sources) comment(ctx context.Context, n NewComment, verdict string) (Comment, error) {
 	id := ids.New()
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM rookery.change_requests c WHERE c.id = $1 FOR UPDATE", n.Change))
+		c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeColumns+" FROM magpie.change_requests c WHERE c.id = $1 FOR UPDATE", n.Change))
 		if err != nil {
 			return err
 		}
@@ -611,31 +611,31 @@ func (s *Sources) comment(ctx context.Context, n NewComment, verdict string) (Co
 		if n.Line > 0 {
 			line = n.Line
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.change_comments (id, change, author, body, path, line, revision, verdict)
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.change_comments (id, change, author, body, path, line, revision, verdict)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, n.Change, n.By, n.Body, nullable(n.Path), line, nullable(n.Revision),
 			nullable(verdict)); err != nil {
 			return err
 		}
-		kind, summary := "rookery.change.commented", fmt.Sprintf("#%d: a comment", c.Number)
+		kind, summary := "magpie.change.commented", fmt.Sprintf("#%d: a comment", c.Number)
 		if verdict != "" {
-			if _, err := tx.Exec(ctx, `INSERT INTO rookery.change_reviewers (change, principal, verdict, at) VALUES ($1, $2, $3, now())
+			if _, err := tx.Exec(ctx, `INSERT INTO magpie.change_reviewers (change, principal, verdict, at) VALUES ($1, $2, $3, now())
 				ON CONFLICT (change, principal) DO UPDATE SET verdict = EXCLUDED.verdict, at = EXCLUDED.at`, n.Change, n.By, verdict); err != nil {
 				return err
 			}
-			kind, summary = "rookery.change.reviewed", fmt.Sprintf("#%d: %s", c.Number, verdict)
+			kind, summary = "magpie.change.reviewed", fmt.Sprintf("#%d: %s", c.Number, verdict)
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.change_requests SET updated_at = now() WHERE id = $1", n.Change); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.change_requests SET updated_at = now() WHERE id = $1", n.Change); err != nil {
 			return err
 		}
 		cid := n.Change
 		_, err = s.record(ctx, tx, Event{Target: Target{Repository: c.Repository, Kind: TargetChange, Change: &cid}, Kind: kind,
-			Namespace: "rookery", Actor: n.By, Summary: summary, Data: api.Values{"comment": ids.Hex(id)}})
+			Namespace: "magpie", Actor: n.By, Summary: summary, Data: api.Values{"comment": ids.Hex(id)}})
 		return err
 	})
 	if err != nil {
 		return Comment{}, err
 	}
-	return scanComment(s.q(ctx).QueryRow(ctx, "SELECT "+commentColumns+" FROM rookery.change_comments WHERE id = $1", id))
+	return scanComment(s.q(ctx).QueryRow(ctx, "SELECT "+commentColumns+" FROM magpie.change_comments WHERE id = $1", id))
 }
 
 // Review records a verdict, with its comment.
@@ -671,7 +671,7 @@ func scanComment(row pgx.Row) (Comment, error) {
 
 // Comments are a change request's comments and reviews, oldest first.
 func (s *Sources) Comments(ctx context.Context, change [16]byte) ([]Comment, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+commentColumns+" FROM rookery.change_comments WHERE change = $1 ORDER BY created_at, id", change)
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+commentColumns+" FROM magpie.change_comments WHERE change = $1 ORDER BY created_at, id", change)
 	if err != nil {
 		return nil, err
 	}

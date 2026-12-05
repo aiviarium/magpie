@@ -1,5 +1,5 @@
 // Package seal encrypts values at rest: AES-256-GCM under a key that
-// Rookery holds in a file outside the database. A sealed value names its
+// Magpie holds in a file outside the database. A sealed value names its
 // key by a short id, so a later rekey can tell old values from new ones,
 // and binds what it is (its table, scope and name) as associated data, so
 // a sealed value copied to another row does not open.
@@ -46,7 +46,7 @@ func NewKey(b []byte) (*Key, error) {
 		return nil, err
 	}
 	k := &Key{aead: aead}
-	sum := sha256.Sum256(append([]byte("rookery seal key id\x00"), b...))
+	sum := sha256.Sum256(append([]byte("magpie seal key id\x00"), b...))
 	copy(k.id[:], sum[:4])
 	return k, nil
 }

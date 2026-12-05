@@ -52,7 +52,7 @@ func newEnvWith(t *testing.T, idp api.IdentityProvider) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := node.New(node.Options{ID: "rookery"})
+	srv := node.New(node.Options{ID: "magpie"})
 	for _, f := range fs {
 		if _, err := srv.Add(ctx, f); err != nil {
 			t.Fatal(err)
@@ -143,12 +143,12 @@ var moNS = api.UserNamespace(mo)
 // seen makes ada the administrator and mo a person.
 func (e *env) seen() {
 	e.t.Helper()
-	ut := e.ty("rookery.users")
-	me := e.fields("rookery.users", "Me", e.must(ada, "rookery.users", "Users.me", nil))
+	ut := e.ty("magpie.users")
+	me := e.fields("magpie.users", "Me", e.must(ada, "magpie.users", "Users.me", nil))
 	if me["admin"] != true {
 		e.t.Fatalf("the first person is no administrator: %v", me)
 	}
-	me = e.fields("rookery.users", "Me", e.must(mo, "rookery.users", "Users.me", nil))
+	me = e.fields("magpie.users", "Me", e.must(mo, "magpie.users", "Users.me", nil))
 	if me["admin"] == true {
 		e.t.Fatal("the second person is an administrator")
 	}
@@ -160,9 +160,9 @@ func TestImplementsInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"rookery.access": interfaces.Access, "rookery.audit": interfaces.Audit,
-		"rookery.events": interfaces.Events, "rookery.jobs": interfaces.Jobs, "rookery.notify": interfaces.Notify, "rookery.secrets": interfaces.Secrets,
-		"rookery.storage": interfaces.Storage, "rookery.topics": interfaces.Topics, "rookery.users": interfaces.Users}
+	defs := map[string]*interfaces.Def{"magpie.access": interfaces.Access, "magpie.audit": interfaces.Audit,
+		"magpie.events": interfaces.Events, "magpie.jobs": interfaces.Jobs, "magpie.notify": interfaces.Notify, "magpie.secrets": interfaces.Secrets,
+		"magpie.storage": interfaces.Storage, "magpie.topics": interfaces.Topics, "magpie.users": interfaces.Users}
 	if len(fs) != len(defs) || len(fs) != len(facets.Names) {
 		t.Fatalf("%d facets", len(fs))
 	}
@@ -186,7 +186,7 @@ func TestImplementsInterfaces(t *testing.T) {
 func TestJobs(t *testing.T) {
 	e := newEnv(t)
 	e.seen()
-	jt := e.ty("rookery.jobs")
+	jt := e.ty("magpie.jobs")
 	done := make(chan struct{})
 	e.p.Jobs().Handle(moNS+".echo", api.JobHandlerFunc(func(ctx context.Context, r api.JobRun) (api.Value, error) {
 		_ = r.Log(ctx, api.LogLine{Level: api.LogInfo, Text: "echoing"})
@@ -201,7 +201,7 @@ func TestJobs(t *testing.T) {
 	go func() { _ = e.p.Jobs().Work(wctx) }()
 
 	enq := func(as, kind string) (any, error) {
-		return e.call(as, "rookery.jobs", "Jobs.enqueue", jt.MustStruct("Enqueue", map[string]any{"kind": kind,
+		return e.call(as, "magpie.jobs", "Jobs.enqueue", jt.MustStruct("Enqueue", map[string]any{"kind": kind,
 			"params": map[string]any{"say": text(jt, "hi")}}))
 	}
 	_, err := enq(mo, "hosts.status")
@@ -210,13 +210,13 @@ func TestJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := e.fields("rookery.jobs", "JobRef", ref)["id"]
+	id := e.fields("magpie.jobs", "JobRef", ref)["id"]
 
-	_, err = e.call(hst, "rookery.jobs", "Jobs.get", id)
+	_, err = e.call(hst, "magpie.jobs", "Jobs.get", id)
 	wantCode(t, "another's job", err, status.NotFound)
-	e.must(ada, "rookery.jobs", "Jobs.get", id)
+	e.must(ada, "magpie.jobs", "Jobs.get", id)
 
-	w := e.open(mo, "rookery.jobs", "Jobs.watch", jt.MustStruct("WatchJob", map[string]any{"id": id, "log": true}))
+	w := e.open(mo, "magpie.jobs", "Jobs.watch", jt.MustStruct("WatchJob", map[string]any{"id": id, "log": true}))
 	var states []string
 	var logs []string
 	sawLog := false
@@ -228,15 +228,15 @@ func TestJobs(t *testing.T) {
 		name, v := jt.Variant("JobEvent", ev)
 		switch name {
 		case "state":
-			states = append(states, jt.EnumName(e.fields("rookery.jobs", "Job", v)["state"]))
+			states = append(states, jt.EnumName(e.fields("magpie.jobs", "Job", v)["state"]))
 			if states[len(states)-1] == "succeeded" {
-				j := e.fields("rookery.jobs", "Job", v)
+				j := e.fields("magpie.jobs", "Job", v)
 				if n, x := jt.Variant("Value", j["result"]); n != "text" || x != "hi" {
 					t.Fatalf("result %v %v", n, x)
 				}
 			}
 		case "log":
-			logs = append(logs, sval.String(e.fields("rookery.jobs", "LogItem", v), "text"))
+			logs = append(logs, sval.String(e.fields("magpie.jobs", "LogItem", v), "text"))
 			if !sawLog {
 				sawLog = true
 				close(done)
@@ -246,31 +246,31 @@ func TestJobs(t *testing.T) {
 	if len(states) < 2 || states[0] == "succeeded" || states[len(states)-1] != "succeeded" || len(logs) != 1 || logs[0] != "echoing" {
 		t.Fatalf("watched states %v, log %v", states, logs)
 	}
-	page := e.fields("rookery.jobs", "JobPage", e.must(hst, "rookery.jobs", "Jobs.list", jt.MustStruct("JobQuery", map[string]any{"kinds": []any{}, "states": []any{}})))
+	page := e.fields("magpie.jobs", "JobPage", e.must(hst, "magpie.jobs", "Jobs.list", jt.MustStruct("JobQuery", map[string]any{"kinds": []any{}, "states": []any{}})))
 	if len(sval.List(page, "jobs")) != 0 {
 		t.Fatal("a node lists another's jobs")
 	}
-	_, err = e.call(hst, "rookery.jobs", "Jobs.retry", id)
+	_, err = e.call(hst, "magpie.jobs", "Jobs.retry", id)
 	wantCode(t, "retrying another's job", err, status.NotFound)
-	_, err = e.call(mo, "rookery.jobs", "Jobs.retry", id)
+	_, err = e.call(mo, "magpie.jobs", "Jobs.retry", id)
 	wantCode(t, "retrying a job that succeeded", err, status.FailedPrecondition)
 }
 
 func TestLeases(t *testing.T) {
 	e := newEnv(t)
 	e.seen()
-	jt := e.ty("rookery.jobs")
-	l := e.fields("rookery.jobs", "Lease", e.must(hst, "rookery.jobs", "Leases.acquire",
+	jt := e.ty("magpie.jobs")
+	l := e.fields("magpie.jobs", "Lease", e.must(hst, "magpie.jobs", "Leases.acquire",
 		jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "a", "ttlMs": uint64(5000)})))
-	_, err := e.call(mo, "rookery.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
+	_, err := e.call(mo, "magpie.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
 	wantCode(t, "a lease in another's namespace", err, status.PermissionDenied)
-	_, err = e.call("", "rookery.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
+	_, err = e.call("", "magpie.jobs", "Leases.acquire", jt.MustStruct("LeaseRequest", map[string]any{"name": "host.0a.lock", "holder": "b", "ttlMs": uint64(5000)}))
 	wantCode(t, "a held lease", err, status.Aborted)
-	e.must(hst, "rookery.jobs", "Leases.renew", jt.MustStruct("LeaseRenew", map[string]any{"name": "host.0a.lock", "fence": l["fence"], "ttlMs": uint64(5000)}))
-	_, err = e.call("", "rookery.jobs", "Leases.renew", jt.MustStruct("LeaseRenew", map[string]any{"name": "host.0a.lock", "fence": l["fence"], "ttlMs": uint64(5000)}))
+	e.must(hst, "magpie.jobs", "Leases.renew", jt.MustStruct("LeaseRenew", map[string]any{"name": "host.0a.lock", "fence": l["fence"], "ttlMs": uint64(5000)}))
+	_, err = e.call("", "magpie.jobs", "Leases.renew", jt.MustStruct("LeaseRenew", map[string]any{"name": "host.0a.lock", "fence": l["fence"], "ttlMs": uint64(5000)}))
 	wantCode(t, "renewing another's lease", err, status.Aborted)
-	e.must(hst, "rookery.jobs", "Leases.release", jt.MustStruct("LeaseRelease", map[string]any{"name": "host.0a.lock", "fence": l["fence"]}))
-	st := e.fields("rookery.jobs", "LeaseState", e.must(hst, "rookery.jobs", "Leases.inspect", "host.0a.lock"))
+	e.must(hst, "magpie.jobs", "Leases.release", jt.MustStruct("LeaseRelease", map[string]any{"name": "host.0a.lock", "fence": l["fence"]}))
+	st := e.fields("magpie.jobs", "LeaseState", e.must(hst, "magpie.jobs", "Leases.inspect", "host.0a.lock"))
 	if st["lease"] != nil {
 		t.Fatalf("a released lease is held: %v", st)
 	}
@@ -278,16 +278,16 @@ func TestLeases(t *testing.T) {
 
 func TestTopicsAndEvents(t *testing.T) {
 	e := newEnv(t)
-	tt := e.ty("rookery.topics")
-	_, err := e.call(hst, "rookery.topics", "Topics.publish", tt.MustStruct("PublishRequest", map[string]any{"topic": "other.t", "messages": []any{text(tt, "x")}}))
+	tt := e.ty("magpie.topics")
+	_, err := e.call(hst, "magpie.topics", "Topics.publish", tt.MustStruct("PublishRequest", map[string]any{"topic": "other.t", "messages": []any{text(tt, "x")}}))
 	wantCode(t, "publishing to another's topic", err, status.PermissionDenied)
 
-	cc := e.open(hst, "rookery.topics", "Topics.consume", nil)
+	cc := e.open(hst, "magpie.topics", "Topics.consume", nil)
 	if err := cc.Send(e.ctx, tt.MustUnion("ConsumeInput", "start", tt.MustStruct("Subscribe",
 		map[string]any{"topic": "host.0a.t", "subscription": "s", "fromStart": true}))); err != nil {
 		t.Fatal(err)
 	}
-	e.must(hst, "rookery.topics", "Topics.publish", tt.MustStruct("PublishRequest", map[string]any{"topic": "host.0a.t",
+	e.must(hst, "magpie.topics", "Topics.publish", tt.MustStruct("PublishRequest", map[string]any{"topic": "host.0a.t",
 		"messages": []any{text(tt, "one"), text(tt, "two")}}))
 	recv := func() map[string]any {
 		t.Helper()
@@ -295,7 +295,7 @@ func TestTopicsAndEvents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return e.fields("rookery.topics", "TopicMessage", m)
+		return e.fields("magpie.topics", "TopicMessage", m)
 	}
 	m := recv()
 	if _, p := tt.Variant("Value", m["payload"]); p != "one" || m["attempt"] != uint64(1) {
@@ -320,19 +320,19 @@ func TestTopicsAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.t.Log("acked")
-	info := e.fields("rookery.topics", "TopicInfo", e.must(hst, "rookery.topics", "Topics.inspect", "host.0a.t"))
+	info := e.fields("magpie.topics", "TopicInfo", e.must(hst, "magpie.topics", "Topics.inspect", "host.0a.t"))
 	if info["head"] != uint64(2) {
 		t.Fatalf("info %v", info)
 	}
 	_ = cc.CloseSend(nil)
 
 	// Events reach a subscriber in their audience only.
-	et := e.ty("rookery.events")
-	sub := e.open(mo, "rookery.events", "Events.subscribe", et.MustStruct("EventSubscribe", map[string]any{"names": []any{"host.0a.*"}}))
-	other := e.open("user:zed", "rookery.events", "Events.subscribe", et.MustStruct("EventSubscribe", map[string]any{"names": []any{"host.0a.*"}}))
+	et := e.ty("magpie.events")
+	sub := e.open(mo, "magpie.events", "Events.subscribe", et.MustStruct("EventSubscribe", map[string]any{"names": []any{"host.0a.*"}}))
+	other := e.open("user:zed", "magpie.events", "Events.subscribe", et.MustStruct("EventSubscribe", map[string]any{"names": []any{"host.0a.*"}}))
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		out := e.fields("rookery.events", "Delivered", e.must(hst, "rookery.events", "Events.publish", et.MustStruct("EventPublish",
+		out := e.fields("magpie.events", "Delivered", e.must(hst, "magpie.events", "Events.publish", et.MustStruct("EventPublish",
 			map[string]any{"name": "host.0a.changed", "payload": text(et, "p"), "audience": et.MustUnion("Audience", "principals", []any{mo})})))
 		if out["delivered"] == uint64(1) {
 			break
@@ -346,7 +346,7 @@ func TestTopicsAndEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := e.fields("rookery.events", "Event", ev); f["source"] != hst || f["name"] != "host.0a.changed" {
+	if f := e.fields("magpie.events", "Event", ev); f["source"] != hst || f["name"] != "host.0a.changed" {
 		t.Fatalf("event %v", f)
 	}
 	_ = other
@@ -355,24 +355,24 @@ func TestTopicsAndEvents(t *testing.T) {
 func TestNotifyStorageAudit(t *testing.T) {
 	e := newEnv(t)
 	e.seen()
-	nt := e.ty("rookery.notify")
+	nt := e.ty("magpie.notify")
 	send := nt.MustStruct("Send", map[string]any{"to": mo, "kind": "host.0a.ask", "title": "Reboot?", "data": map[string]any{},
 		"actions": []any{nt.MustStruct("NotifyAction", map[string]any{"id": "yes", "label": "Yes"})}})
-	_, err := e.call(mo, "rookery.notify", "Notify.send", send)
+	_, err := e.call(mo, "magpie.notify", "Notify.send", send)
 	wantCode(t, "a person sending", err, status.PermissionDenied)
-	answered := e.ty("rookery.events")
-	sub := e.open(hst, "rookery.events", "Events.subscribe", answered.MustStruct("EventSubscribe", map[string]any{"names": []any{facets.AnsweredEvent}}))
-	sent := e.fields("rookery.notify", "Sent", e.must(hst, "rookery.notify", "Notify.send", send))
-	n := e.fields("rookery.notify", "Notification", sent["notification"])
-	page := e.fields("rookery.notify", "NotificationPage", e.must(mo, "rookery.notify", "Notify.list", nt.MustStruct("NotifyQuery", map[string]any{"unreadOnly": false})))
+	answered := e.ty("magpie.events")
+	sub := e.open(hst, "magpie.events", "Events.subscribe", answered.MustStruct("EventSubscribe", map[string]any{"names": []any{facets.AnsweredEvent}}))
+	sent := e.fields("magpie.notify", "Sent", e.must(hst, "magpie.notify", "Notify.send", send))
+	n := e.fields("magpie.notify", "Notification", sent["notification"])
+	page := e.fields("magpie.notify", "NotificationPage", e.must(mo, "magpie.notify", "Notify.list", nt.MustStruct("NotifyQuery", map[string]any{"unreadOnly": false})))
 	if page["unread"] != uint64(1) || len(sval.List(page, "notifications")) != 1 {
 		t.Fatalf("inbox %v", page)
 	}
-	_, err = e.call(ada, "rookery.notify", "Notify.answer", nt.MustStruct("Answer", map[string]any{"id": n["id"], "action": "yes"}))
+	_, err = e.call(ada, "magpie.notify", "Notify.answer", nt.MustStruct("Answer", map[string]any{"id": n["id"], "action": "yes"}))
 	wantCode(t, "answering another's", err, status.NotFound)
 	// Wait for the subscription with a probe from the local socket.
 	for i := 0; ; i++ {
-		out := e.fields("rookery.events", "Delivered", e.must("", "rookery.events", "Events.publish", answered.MustStruct("EventPublish",
+		out := e.fields("magpie.events", "Delivered", e.must("", "magpie.events", "Events.publish", answered.MustStruct("EventPublish",
 			map[string]any{"name": facets.AnsweredEvent, "payload": text(answered, "probe"), "audience": answered.MustUnion("Audience", "everyone", nil)})))
 		if out["delivered"] == uint64(1) {
 			break
@@ -385,46 +385,46 @@ func TestNotifyStorageAudit(t *testing.T) {
 	if _, err := sub.Recv(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	e.must(mo, "rookery.notify", "Notify.answer", nt.MustStruct("Answer", map[string]any{"id": n["id"], "action": "yes"}))
+	e.must(mo, "magpie.notify", "Notify.answer", nt.MustStruct("Answer", map[string]any{"id": n["id"], "action": "yes"}))
 	ev, err := sub.Recv(e.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := e.fields("rookery.events", "Event", ev); f["source"] != mo {
+	if f := e.fields("magpie.events", "Event", ev); f["source"] != mo {
 		t.Fatalf("answered event %v", f)
 	}
 
-	st := e.ty("rookery.storage")
+	st := e.ty("magpie.storage")
 	key := func(ns, scope string) value.Struct {
 		return st.MustStruct("StorageKey", map[string]any{"namespace": ns, "scope": st.Enum("StorageScope." + scope), "key": "k"})
 	}
-	_, err = e.call(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key("host.0a", "global"), "value": text(st, "v")}))
+	_, err = e.call(mo, "magpie.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key("host.0a", "global"), "value": text(st, "v")}))
 	wantCode(t, "another's namespace", err, status.PermissionDenied)
-	rev := e.must(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "v"), "ifRevision": uint64(0)}))
+	rev := e.must(mo, "magpie.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "v"), "ifRevision": uint64(0)}))
 	if rev != uint64(1) {
 		t.Fatalf("revision %v", rev)
 	}
-	_, err = e.call(mo, "rookery.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "w"), "ifRevision": uint64(0)}))
+	_, err = e.call(mo, "magpie.storage", "Storage.set", st.MustStruct("StorageSet", map[string]any{"key": key(moNS, "user"), "value": text(st, "w"), "ifRevision": uint64(0)}))
 	wantCode(t, "a stale revision", err, status.Aborted)
-	got := e.fields("rookery.storage", "Entry", e.must(mo, "rookery.storage", "Storage.get", key(moNS, "user")))
+	got := e.fields("magpie.storage", "Entry", e.must(mo, "magpie.storage", "Storage.get", key(moNS, "user")))
 	if _, v := st.Variant("Value", got["value"]); v != "v" {
 		t.Fatalf("stored %v", got)
 	}
-	if e.must(ada, "rookery.storage", "Storage.get", key(moNS, "user")) != nil {
+	if e.must(ada, "magpie.storage", "Storage.get", key(moNS, "user")) != nil {
 		t.Fatal("a person's value is another's")
 	}
 
-	at := e.ty("rookery.audit")
-	seq := e.must(hst, "rookery.audit", "Audit.record", at.MustStruct("AuditRecord", map[string]any{"action": "host.0a.reboot",
+	at := e.ty("magpie.audit")
+	seq := e.must(hst, "magpie.audit", "Audit.record", at.MustStruct("AuditRecord", map[string]any{"action": "host.0a.reboot",
 		"onBehalfOf": mo, "details": map[string]any{}}))
-	_, err = e.call(mo, "rookery.audit", "Audit.list", at.MustStruct("AuditQuery", map[string]any{"actions": []any{}, "failedOnly": false}))
+	_, err = e.call(mo, "magpie.audit", "Audit.list", at.MustStruct("AuditQuery", map[string]any{"actions": []any{}, "failedOnly": false}))
 	wantCode(t, "a person reading the record", err, status.PermissionDenied)
-	ap := e.fields("rookery.audit", "AuditPage", e.must(ada, "rookery.audit", "Audit.list", at.MustStruct("AuditQuery", map[string]any{"actions": []any{"host.*"}, "failedOnly": false})))
+	ap := e.fields("magpie.audit", "AuditPage", e.must(ada, "magpie.audit", "Audit.list", at.MustStruct("AuditQuery", map[string]any{"actions": []any{"host.*"}, "failedOnly": false})))
 	es := sval.List(ap, "entries")
 	if len(es) != 1 {
 		t.Fatalf("entries %v", ap)
 	}
-	if en := e.fields("rookery.audit", "AuditEntry", es[0]); en["seq"] != seq || en["actor"] != mo || en["via"] != hst {
+	if en := e.fields("magpie.audit", "AuditEntry", es[0]); en["seq"] != seq || en["actor"] != mo || en["via"] != hst {
 		t.Fatalf("entry %v", en)
 	}
 }
@@ -432,36 +432,36 @@ func TestNotifyStorageAudit(t *testing.T) {
 func TestUsersAndAccess(t *testing.T) {
 	e := newEnv(t)
 	e.seen()
-	ut := e.ty("rookery.users")
-	_, err := e.call(mo, "rookery.users", "Groups.createGroup", ut.MustStruct("CreateGroup", map[string]any{"name": "ops"}))
+	ut := e.ty("magpie.users")
+	_, err := e.call(mo, "magpie.users", "Groups.createGroup", ut.MustStruct("CreateGroup", map[string]any{"name": "ops"}))
 	wantCode(t, "a person making a group", err, status.PermissionDenied)
-	g := e.fields("rookery.users", "Group", e.must(ada, "rookery.users", "Groups.createGroup", ut.MustStruct("CreateGroup", map[string]any{"name": "ops"})))
-	me := e.fields("rookery.users", "Me", e.must(mo, "rookery.users", "Users.me", nil))
-	moID := e.fields("rookery.users", "User", me["user"])["id"]
-	e.must(ada, "rookery.users", "Groups.addMember", ut.MustStruct("Membership", map[string]any{"group": g["id"], "user": moID}))
+	g := e.fields("magpie.users", "Group", e.must(ada, "magpie.users", "Groups.createGroup", ut.MustStruct("CreateGroup", map[string]any{"name": "ops"})))
+	me := e.fields("magpie.users", "Me", e.must(mo, "magpie.users", "Users.me", nil))
+	moID := e.fields("magpie.users", "User", me["user"])["id"]
+	e.must(ada, "magpie.users", "Groups.addMember", ut.MustStruct("Membership", map[string]any{"group": g["id"], "user": moID}))
 
-	xt := e.ty("rookery.access")
+	xt := e.ty("magpie.access")
 	grant := xt.MustStruct("GrantRequest", map[string]any{"resource": "host://0a", "principal": "group:ops", "level": xt.Enum("Level.use")})
-	_, err = e.call(mo, "rookery.access", "Access.grant", grant)
+	_, err = e.call(mo, "magpie.access", "Access.grant", grant)
 	wantCode(t, "granting without manage", err, status.PermissionDenied)
-	e.must(ada, "rookery.access", "Access.grant", grant)
-	held := e.fields("rookery.access", "Held", e.must(mo, "rookery.access", "Access.level", "host://0a"))
+	e.must(ada, "magpie.access", "Access.grant", grant)
+	held := e.fields("magpie.access", "Held", e.must(mo, "magpie.access", "Access.level", "host://0a"))
 	if xt.EnumName(held["level"]) != "use" {
 		t.Fatalf("held %v", held)
 	}
-	got := e.must(mo, "rookery.access", "Access.filter", xt.MustStruct("FilterRequest", map[string]any{"resources": []any{"host://0a", "host://0b"}, "level": xt.Enum("Level.view")}))
+	got := e.must(mo, "magpie.access", "Access.filter", xt.MustStruct("FilterRequest", map[string]any{"resources": []any{"host://0a", "host://0b"}, "level": xt.Enum("Level.view")}))
 	if l, _ := got.([]any); len(l) != 1 || l[0] != "host://0a" {
 		t.Fatalf("filtered %v", got)
 	}
 
 	// Disabling mo refuses mo everything, and is recorded.
-	e.must(ada, "rookery.users", "Users.setDisabled", ut.MustStruct("SetDisabled", map[string]any{"id": moID, "disabled": true}))
-	_, err = e.call(mo, "rookery.users", "Users.me", nil)
+	e.must(ada, "magpie.users", "Users.setDisabled", ut.MustStruct("SetDisabled", map[string]any{"id": moID, "disabled": true}))
+	_, err = e.call(mo, "magpie.users", "Users.me", nil)
 	wantCode(t, "a disabled person", err, status.PermissionDenied)
-	at := e.ty("rookery.audit")
-	ap := e.fields("rookery.audit", "AuditPage", e.must(ada, "rookery.audit", "Audit.list",
-		at.MustStruct("AuditQuery", map[string]any{"actions": []any{"rookery.*"}, "failedOnly": false})))
+	at := e.ty("magpie.audit")
+	ap := e.fields("magpie.audit", "AuditPage", e.must(ada, "magpie.audit", "Audit.list",
+		at.MustStruct("AuditQuery", map[string]any{"actions": []any{"magpie.*"}, "failedOnly": false})))
 	if n := len(sval.List(ap, "entries")); n != 4 {
-		t.Fatalf("%d entries of Rookery's own, want 4 (group, member, grant, disable)", n)
+		t.Fatalf("%d entries of Magpie's own, want 4 (group, member, grant, disable)", n)
 	}
 }

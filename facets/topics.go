@@ -18,8 +18,8 @@ import (
 type topicsFacet struct{ base }
 
 func buildTopics(d Deps) (*node.Facet, error) {
-	f := &topicsFacet{newBase(d, interfaces.Topics, "rookery.topics")}
-	return f.bind(interfaces.Topics, "rookery.topics", map[string]handler{
+	f := &topicsFacet{newBase(d, interfaces.Topics, "magpie.topics")}
+	return f.bind(interfaces.Topics, "magpie.topics", map[string]handler{
 		"Topics.publish":     f.publish,
 		"Topics.consume":     f.consume,
 		"Topics.inspect":     f.inspect,
@@ -256,8 +256,8 @@ func (f *topicsFacet) discard(ctx context.Context, call *session.ServerCall, c c
 type eventsFacet struct{ base }
 
 func buildEvents(d Deps) (*node.Facet, error) {
-	f := &eventsFacet{newBase(d, interfaces.Events, "rookery.events")}
-	return f.bind(interfaces.Events, "rookery.events", map[string]handler{
+	f := &eventsFacet{newBase(d, interfaces.Events, "magpie.events")}
+	return f.bind(interfaces.Events, "magpie.events", map[string]handler{
 		"Events.publish":   f.publish,
 		"Events.subscribe": f.subscribe,
 	})

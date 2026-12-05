@@ -2,16 +2,16 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.data@2: collections that plugins and applications declare, with
+// magpie.data@1: collections that apps declare, with
 // the structured filter of FILTER.md, live queries and the change feed as
 // streams, batches in one transaction, and history.
 //
-// Rookery checks every row against the acting principal of the call: rows
+// Magpie checks every row against the acting principal of the call: rows
 // of a space by the caller's level on the space, rows of a person by who
 // the caller is, and record grants where the collection has them.
 func dataDef(b *Builder) {
-	collection := b.Struct(128, "CollectionRef", "A collection: its namespace, which is the plugin or application that declares it, and its name.",
-		F("namespace", String, "The plugin or application, such as notes."),
+	collection := b.Struct(128, "CollectionRef", "A collection: its namespace, which is the app that declares it, and its name.",
+		F("namespace", String, "The app, such as notes."),
 		F("name", String, "The collection, such as items."))
 	row := b.Struct(129, "Row", "A row of a collection.",
 		F("id", RecordId, "Its id."),
@@ -253,7 +253,7 @@ func dataDef(b *Builder) {
 		Method(20, "live", query, Stream(liveEvent), "A query whose result stays current: its first page, then each change, until the caller ends the call.", errs(invalid, notFound)).
 		Method(21, "changes", feedReq, Stream(feedEvent), "Every change of the caller's own collections, from a position, until the caller ends the call.", errs(denied, outOfRange))
 
-	// Raw SQL for plugins is gone: plugins never see the database.
+	// Raw SQL for apps is gone: apps never see the database.
 	b.Retire(SpaceService, 2)
 	b.Retire(SpaceMethod, 30, 31, 32, 33, 34, 35)
 	b.Retire(SpaceType, 174, 175, 176, 177, 178, 179, 180, 181)

@@ -113,7 +113,7 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		// The space's row orders adds, so two never take one position.
 		var one int
-		err := tx.QueryRow(ctx, "SELECT 1 FROM rookery.spaces WHERE id = $1 FOR UPDATE", n.Space).Scan(&one)
+		err := tx.QueryRow(ctx, "SELECT 1 FROM magpie.spaces WHERE id = $1 FOR UPDATE", n.Space).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("no such space: %w", api.ErrNotFound)
 		}
@@ -121,14 +121,14 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 			return err
 		}
 		var count, next int
-		if err := tx.QueryRow(ctx, "SELECT count(*), coalesce(max(position) + 1, 0) FROM rookery.space_sources WHERE space_id = $1",
+		if err := tx.QueryRow(ctx, "SELECT count(*), coalesce(max(position) + 1, 0) FROM magpie.space_sources WHERE space_id = $1",
 			n.Space).Scan(&count, &next); err != nil {
 			return err
 		}
 		if count >= MaxSources {
 			return fmt.Errorf("a space holds at most %d sources: %w", MaxSources, api.ErrInvalid)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO rookery.space_sources (id, space_id, kind, label, repository_id, host_id, path, uri, position, created_by)
+		_, err = tx.Exec(ctx, `INSERT INTO magpie.space_sources (id, space_id, kind, label, repository_id, host_id, path, uri, position, created_by)
 			VALUES ($1, $2, $3, nullif($4, ''), $5, $6, nullif($7, ''), nullif($8, ''), $9, $10)`,
 			id, n.Space, n.Kind, n.Label, n.Repository, n.Host, n.Path, n.URI, next, n.By)
 		var pe *pgconn.PgError
@@ -148,12 +148,12 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 
 // SpaceSource is one source.
 func (s *Sources) SpaceSource(ctx context.Context, id [16]byte) (Source, error) {
-	return scanSource(s.q(ctx).QueryRow(ctx, "SELECT "+sourceColumns+" FROM rookery.space_sources WHERE id = $1", id))
+	return scanSource(s.q(ctx).QueryRow(ctx, "SELECT "+sourceColumns+" FROM magpie.space_sources WHERE id = $1", id))
 }
 
 // SpaceSources are a space's sources, in its order.
 func (s *Sources) SpaceSources(ctx context.Context, space [16]byte) ([]Source, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+sourceColumns+` FROM rookery.space_sources WHERE space_id = $1
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+sourceColumns+` FROM magpie.space_sources WHERE space_id = $1
 		ORDER BY position, created_at, id`, space)
 	if err != nil {
 		return nil, err
@@ -172,19 +172,19 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 		label = &l
 	}
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		x, err := scanSource(tx.QueryRow(ctx, "SELECT "+sourceColumns+" FROM rookery.space_sources WHERE id = $1", id))
+		x, err := scanSource(tx.QueryRow(ctx, "SELECT "+sourceColumns+" FROM magpie.space_sources WHERE id = $1", id))
 		if err != nil {
 			return err
 		}
 		if label != nil {
-			if _, err := tx.Exec(ctx, "UPDATE rookery.space_sources SET label = nullif($2, '') WHERE id = $1", id, *label); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE magpie.space_sources SET label = nullif($2, '') WHERE id = $1", id, *label); err != nil {
 				return err
 			}
 		}
 		if position == nil {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT id FROM rookery.space_sources WHERE space_id = $1 ORDER BY position, created_at, id FOR UPDATE`, x.Space)
+		rows, err := tx.Query(ctx, `SELECT id FROM magpie.space_sources WHERE space_id = $1 ORDER BY position, created_at, id FOR UPDATE`, x.Space)
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 		order = slices.Insert(order, at, id)
 		// Numbering the list again keeps positions the places people see.
 		for i, o := range order {
-			if _, err := tx.Exec(ctx, "UPDATE rookery.space_sources SET position = $2 WHERE id = $1", o, i); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE magpie.space_sources SET position = $2 WHERE id = $1", o, i); err != nil {
 				return err
 			}
 		}
@@ -212,7 +212,7 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 // RemoveSource takes a source out of its space; one that is gone is
 // fine.
 func (s *Sources) RemoveSource(ctx context.Context, id [16]byte) error {
-	_, err := s.q(ctx).Exec(ctx, "DELETE FROM rookery.space_sources WHERE id = $1", id)
+	_, err := s.q(ctx).Exec(ctx, "DELETE FROM magpie.space_sources WHERE id = $1", id)
 	return err
 }
 

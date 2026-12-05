@@ -96,7 +96,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U magpie" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      ROOKERY_TEST_POSTGRES: postgres://magpie:magpie-test@127.0.0.1:5432/postgres?sslmode=disable
+      MAGPIE_TEST_POSTGRES: postgres://magpie:magpie-test@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v5

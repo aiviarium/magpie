@@ -13,16 +13,16 @@ import (
 	"github.com/aiviarium/magpie/settings"
 )
 
-// RetentionKey is the setting, in namespace rookery, of how many days
+// RetentionKey is the setting, in namespace magpie, of how many days
 // messages are kept.
-const RetentionKey = "rookery.messages.retention"
+const RetentionKey = "magpie.messages.retention"
 
 var zero = 0.0
 
 // Setting declares RetentionKey, at global and space scope: a channel
 // takes its space's value, and direct and group conversations the
 // installation's.
-var Setting = settings.Declaration{Namespace: "rookery", Key: RetentionKey, Title: "Message retention", Type: "integer",
+var Setting = settings.Declaration{Namespace: "magpie", Key: RetentionKey, Title: "Message retention", Type: "integer",
 	Category: "Messages", Scopes: []settings.Scope{settings.ScopeGlobal, settings.ScopeSpace}, Default: int64(0), Minimum: &zero,
 	Description: "How many days a message is kept after it is posted; 0 keeps messages. A channel takes its space's value, and direct and group conversations the installation's. A thread goes with its first message."}
 
@@ -36,7 +36,7 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 	if m.o.Settings == nil {
 		return 0, nil
 	}
-	r, err := m.o.Settings.Get(ctx, "rookery", RetentionKey, settings.Target{Space: space})
+	r, err := m.o.Settings.Get(ctx, "magpie", RetentionKey, settings.Target{Space: space})
 	if err != nil {
 		return 0, err
 	}
@@ -73,7 +73,7 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 // Prune removes the messages that retention no longer keeps, as of now,
 // and the change log's old entries. It answers how many messages went.
 func (m *Messages) Prune(ctx context.Context, now time.Time) (int, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT id, space_id FROM rookery.conversations ORDER BY id")
+	rows, err := m.q(ctx).Query(ctx, "SELECT id, space_id FROM magpie.conversations ORDER BY id")
 	if err != nil {
 		return 0, err
 	}
@@ -117,7 +117,7 @@ func (m *Messages) Prune(ctx context.Context, now time.Time) (int, error) {
 			return removed, err
 		}
 	}
-	_, err = m.q(ctx).Exec(ctx, "DELETE FROM rookery.message_changes WHERE at < $1", now.Add(-changesKept))
+	_, err = m.q(ctx).Exec(ctx, "DELETE FROM magpie.message_changes WHERE at < $1", now.Add(-changesKept))
 	return removed, err
 }
 
@@ -125,7 +125,7 @@ func (m *Messages) Prune(ctx context.Context, now time.Time) (int, error) {
 // threads.
 func (m *Messages) prune(ctx context.Context, id [16]byte, cutoff time.Time) (int, error) {
 	var old bool
-	if err := m.q(ctx).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.messages WHERE conversation = $1 AND created_at < $2)",
+	if err := m.q(ctx).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.messages WHERE conversation = $1 AND created_at < $2)",
 		id, cutoff).Scan(&old); err != nil || !old {
 		return 0, err
 	}
@@ -137,8 +137,8 @@ func (m *Messages) prune(ctx context.Context, id [16]byte, cutoff time.Time) (in
 			return err
 		}
 		channel = c.Kind == KindChannel
-		rows, err := tx.Query(ctx, `DELETE FROM rookery.messages WHERE conversation = $1
-			AND (created_at < $2 OR thread IN (SELECT id FROM rookery.messages WHERE conversation = $1 AND created_at < $2))
+		rows, err := tx.Query(ctx, `DELETE FROM magpie.messages WHERE conversation = $1
+			AND (created_at < $2 OR thread IN (SELECT id FROM magpie.messages WHERE conversation = $1 AND created_at < $2))
 			RETURNING id`, id, cutoff)
 		if err != nil {
 			return err

@@ -37,9 +37,9 @@ type Space struct {
 	Key string
 }
 
-// SpaceKind is a kind of space a plugin contributes.
+// SpaceKind is a kind of space an app contributes.
 type SpaceKind struct {
-	Kind, Plugin, Label, Description string
+	Kind, App, Label, Description string
 }
 
 // PersonalKind is the kind of personal spaces.
@@ -93,8 +93,8 @@ func checkKey(k string) error {
 }
 
 // KeyOf makes a key of a name: the initials of a name of several words,
-// or the start of a single word, such as RWC for Rookery Web Console and
-// ROOK for Rookery.
+// or the start of a single word, such as MWC for Magpie Web Console and
+// MAGP for Magpie.
 func KeyOf(name string) string {
 	var words [][]byte
 	for _, w := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
@@ -131,7 +131,7 @@ func freeKey(ctx context.Context, tx pgx.Tx, base string) (string, error) {
 	key := base
 	for n := 2; ; n++ {
 		var taken bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.spaces WHERE key = $1)", key).Scan(&taken); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.spaces WHERE key = $1)", key).Scan(&taken); err != nil {
 			return "", err
 		}
 		if !taken {
@@ -161,7 +161,7 @@ func freeSlug(ctx context.Context, tx pgx.Tx, base string) (string, error) {
 	slug := base
 	for n := 2; ; n++ {
 		var taken bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.spaces WHERE slug = $1)", slug).Scan(&taken); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.spaces WHERE slug = $1)", slug).Scan(&taken); err != nil {
 			return "", err
 		}
 		if !taken {
@@ -178,7 +178,7 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 		return Space{}, fmt.Errorf("only a person has a personal space: %w", api.ErrInvalid)
 	}
 	get := func() ([]Space, error) {
-		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces WHERE owner = $1 AND personal", principal)
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM magpie.spaces WHERE owner = $1 AND personal", principal)
 		if err != nil {
 			return nil, err
 		}
@@ -206,14 +206,14 @@ func (d *Data) EnsurePersonal(ctx context.Context, principal string) (Space, err
 	var made bool
 	id := ids.New()
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.spaces', 0))"); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.spaces', 0))"); err != nil {
 			return err
 		}
 		slug, err := freeSlug(ctx, tx, "~"+Slugify(local))
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO rookery.spaces (id, slug, name, kind, owner, personal) VALUES ($1, $2, $3, $4, $5, true)
+		tag, err := tx.Exec(ctx, `INSERT INTO magpie.spaces (id, slug, name, kind, owner, personal) VALUES ($1, $2, $3, $4, $5, true)
 			ON CONFLICT (owner) WHERE personal DO NOTHING`, id, slug, name, PersonalKind, principal)
 		made = err == nil && tag.RowsAffected() == 1
 		return err
@@ -248,7 +248,7 @@ func (d *Data) Spaces(ctx context.Context, a api.Actor) ([]Space, error) {
 			return nil, err
 		}
 	}
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM rookery.spaces ORDER BY name, id")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT "+spaceCols+" FROM magpie.spaces ORDER BY name, id")
 	if err != nil {
 		return nil, err
 	}
@@ -317,9 +317,9 @@ func (d *Data) Space(ctx context.Context, a api.Actor, ref SpaceRef) (Space, err
 			return Space{}, err
 		}
 	default:
-		q, arg, what := "SELECT "+spaceCols+" FROM rookery.spaces WHERE slug = $1", any(ref.Slug), ref.Slug
+		q, arg, what := "SELECT "+spaceCols+" FROM magpie.spaces WHERE slug = $1", any(ref.Slug), ref.Slug
 		if ref.ID != nil {
-			q, arg, what = "SELECT "+spaceCols+" FROM rookery.spaces WHERE id = $1", *ref.ID, ids.Hex(*ref.ID)
+			q, arg, what = "SELECT "+spaceCols+" FROM magpie.spaces WHERE id = $1", *ref.ID, ids.Hex(*ref.ID)
 		}
 		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, q, arg)
 		if err != nil {
@@ -379,7 +379,7 @@ func (d *Data) parentFor(ctx context.Context, a api.Actor, id [16]byte) error {
 	return nil
 }
 
-// CreateSpace makes a space of a kind Rookery or a plugin contributes,
+// CreateSpace makes a space of a kind Magpie or an app contributes,
 // owned by the actor, at the top or in another space.
 func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space, error) {
 	w, err := d.resolve(ctx, a, "")
@@ -405,7 +405,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 		}
 	}
 	var known bool
-	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
+	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.space_kinds WHERE kind = $1)", kind).Scan(&known); err != nil {
 		return Space{}, err
 	}
 	if !known || kind == PersonalKind {
@@ -419,7 +419,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 	id := ids.New()
 	owner := w.by()
 	err = dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.spaces', 0))"); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.spaces', 0))"); err != nil {
 			return err
 		}
 		s := slug
@@ -434,7 +434,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO rookery.spaces (id, slug, name, kind, owner, parent, description, key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+		_, err := tx.Exec(ctx, "INSERT INTO magpie.spaces (id, slug, name, kind, owner, parent, description, key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
 			id, s, name, kind, owner, n.Parent, desc, k)
 		return err
 	})
@@ -449,7 +449,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 		return Space{}, err
 	}
 	undo := func(err error) (Space, error) {
-		_, _ = dbtx.On(ctx, d.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.spaces WHERE id = $1", id)
+		_, _ = dbtx.On(ctx, d.o.Pool).Exec(context.WithoutCancel(ctx), "DELETE FROM magpie.spaces WHERE id = $1", id)
 		return Space{}, err
 	}
 	if err := d.o.Platform.Access().SetOwner(ctx, SpaceURI(id), owner); err != nil {
@@ -519,9 +519,9 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 		}
 		var cycle bool
 		if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
-				SELECT id, parent, 0 FROM rookery.spaces WHERE id = $1
+				SELECT id, parent, 0 FROM magpie.spaces WHERE id = $1
 				UNION ALL
-				SELECT s.id, s.parent, up.depth + 1 FROM rookery.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
+				SELECT s.id, s.parent, up.depth + 1 FROM magpie.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
 			) SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, *ch.Parent, id).Scan(&cycle); err != nil {
 			return Space{}, err
 		}
@@ -540,7 +540,7 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 		}
 		s.Parent, moved = nil, true
 	}
-	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, `UPDATE rookery.spaces SET name = $2, slug = $3, description = $4, archived = $5, parent = $6, updated_at = now()
+	_, err = dbtx.On(ctx, d.o.Pool).Exec(ctx, `UPDATE magpie.spaces SET name = $2, slug = $3, description = $4, archived = $5, parent = $6, updated_at = now()
 		WHERE id = $1`, id, s.Name, s.Slug, s.Description, s.Archived, s.Parent)
 	if isUnique(err) {
 		return Space{}, fmt.Errorf("a space has the slug %s: %w", s.Slug, api.ErrExists)
@@ -560,15 +560,15 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 	return s, nil
 }
 
-// SpaceKinds lists the kinds of space plugins contribute.
+// SpaceKinds lists the kinds of space apps contribute.
 func (d *Data) SpaceKinds(ctx context.Context) ([]SpaceKind, error) {
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, plugin, label, coalesce(description, '') FROM rookery.space_kinds ORDER BY plugin, kind")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, plugin, label, coalesce(description, '') FROM magpie.space_kinds ORDER BY plugin, kind")
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SpaceKind, error) {
 		var k SpaceKind
-		return k, r.Scan(&k.Kind, &k.Plugin, &k.Label, &k.Description)
+		return k, r.Scan(&k.Kind, &k.App, &k.Label, &k.Description)
 	})
 }
 

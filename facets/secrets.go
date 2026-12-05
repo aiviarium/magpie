@@ -13,7 +13,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-// rookery.secrets: a namespace's global secrets are its owner's (the
+// magpie.secrets: a namespace's global secrets are its owner's (the
 // plugin, or node:<namespace>) and an administrator's; a person's own are
 // theirs alone, an administrator's included. A plugin's host half reaches
 // its own namespace only, and a person's own secrets there only while it
@@ -21,8 +21,8 @@ import (
 type secretsFacet struct{ base }
 
 func buildSecrets(d Deps) (*node.Facet, error) {
-	f := &secretsFacet{newBase(d, interfaces.Secrets, "rookery.secrets")}
-	return f.bind(interfaces.Secrets, "rookery.secrets", map[string]handler{
+	f := &secretsFacet{newBase(d, interfaces.Secrets, "magpie.secrets")}
+	return f.bind(interfaces.Secrets, "magpie.secrets", map[string]handler{
 		"Secrets.list":   f.list,
 		"Secrets.get":    f.get,
 		"Secrets.set":    f.set,
@@ -31,8 +31,8 @@ func buildSecrets(d Deps) (*node.Facet, error) {
 	})
 }
 
-func rookerySecrets() error {
-	return session.Errorf(status.PermissionDenied, "the secrets of namespace %s are Rookery's own and not served", api.RookeryNamespace)
+func ownSecrets() error {
+	return session.Errorf(status.PermissionDenied, "the secrets of namespace %s are Magpie's own and not served", api.MagpieNamespace)
 }
 
 func secretResource(k api.SecretKey) string { return "secret://" + k.Namespace + "/" + k.Name }
@@ -47,8 +47,8 @@ func (f *secretsFacet) key(c caller, v any) (api.SecretKey, error) {
 	if k.Namespace == "" {
 		return k, invalid("a secret has a namespace")
 	}
-	if k.Namespace == api.RookeryNamespace {
-		return k, rookerySecrets()
+	if k.Namespace == api.MagpieNamespace {
+		return k, ownSecrets()
 	}
 	if err := c.pluginNamespace(k.Namespace); err != nil {
 		return k, err
@@ -83,8 +83,8 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	q := api.SecretQuery{Namespace: sval.String(in, "namespace")}
-	if q.Namespace == api.RookeryNamespace {
-		return nil, rookerySecrets()
+	if q.Namespace == api.MagpieNamespace {
+		return nil, ownSecrets()
 	}
 	if c.Plugin != "" {
 		q.Namespace = c.Plugin
@@ -108,8 +108,8 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 	}
 	out := []any{}
 	for _, i := range infos {
-		// Global ones only of namespaces the caller owns; Rookery's never.
-		if i.Key.Namespace == api.RookeryNamespace || i.Key.Global() && !c.ownsNamespace(i.Key.Namespace) {
+		// Global ones only of namespaces the caller owns; Magpie's never.
+		if i.Key.Namespace == api.MagpieNamespace || i.Key.Global() && !c.ownsNamespace(i.Key.Namespace) {
 			continue
 		}
 		out = append(out, f.mustStruct("SecretInfo", map[string]any{"key": f.keyOut(i.Key), "updatedAt": i.UpdatedAt, "updatedBy": i.UpdatedBy}))

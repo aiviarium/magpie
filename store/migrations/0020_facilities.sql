@@ -2,7 +2,7 @@
 -- groups, notifications, stored values, grants on resources and the audit
 -- record. Values are jsonb in the encoding of platform/internal/dyn.
 
-CREATE TABLE rookery.jobs (
+CREATE TABLE magpie.jobs (
     id               uuid PRIMARY KEY,
     kind             text NOT NULL,
     subject          text,
@@ -28,14 +28,14 @@ CREATE TABLE rookery.jobs (
     finished_at      timestamptz
 );
 
-CREATE UNIQUE INDEX jobs_idempotency ON rookery.jobs (kind, idempotency_key) WHERE idempotency_key IS NOT NULL;
-CREATE INDEX jobs_ready ON rookery.jobs (run_after, id) WHERE state = 'queued';
-CREATE INDEX jobs_running ON rookery.jobs (claimed_until) WHERE state = 'running';
-CREATE INDEX jobs_subject ON rookery.jobs (subject, id DESC) WHERE subject IS NOT NULL;
-CREATE INDEX jobs_parent ON rookery.jobs (parent) WHERE parent IS NOT NULL;
+CREATE UNIQUE INDEX jobs_idempotency ON magpie.jobs (kind, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX jobs_ready ON magpie.jobs (run_after, id) WHERE state = 'queued';
+CREATE INDEX jobs_running ON magpie.jobs (claimed_until) WHERE state = 'running';
+CREATE INDEX jobs_subject ON magpie.jobs (subject, id DESC) WHERE subject IS NOT NULL;
+CREATE INDEX jobs_parent ON magpie.jobs (parent) WHERE parent IS NOT NULL;
 
-CREATE TABLE rookery.job_log (
-    job_id  uuid NOT NULL REFERENCES rookery.jobs (id) ON DELETE CASCADE,
+CREATE TABLE magpie.job_log (
+    job_id  uuid NOT NULL REFERENCES magpie.jobs (id) ON DELETE CASCADE,
     seq     bigint NOT NULL,
     at      timestamptz NOT NULL DEFAULT now(),
     attempt integer NOT NULL,
@@ -47,14 +47,14 @@ CREATE TABLE rookery.job_log (
 
 -- The fence goes up each time a lease changes hands, and stays when it is
 -- released.
-CREATE TABLE rookery.leases (
+CREATE TABLE magpie.leases (
     name       text PRIMARY KEY,
     holder     text,
     fence      bigint NOT NULL,
     expires_at timestamptz
 );
 
-CREATE TABLE rookery.topic_messages (
+CREATE TABLE magpie.topic_messages (
     seq          bigserial PRIMARY KEY,
     topic        text NOT NULL,
     payload      jsonb NOT NULL,
@@ -62,9 +62,9 @@ CREATE TABLE rookery.topic_messages (
     published_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX topic_messages_topic ON rookery.topic_messages (topic, seq);
+CREATE INDEX topic_messages_topic ON magpie.topic_messages (topic, seq);
 
-CREATE TABLE rookery.topic_subscriptions (
+CREATE TABLE magpie.topic_subscriptions (
     topic        text NOT NULL,
     subscription text NOT NULL,
     -- Every message up to here is acknowledged or dead.
@@ -75,10 +75,10 @@ CREATE TABLE rookery.topic_subscriptions (
     PRIMARY KEY (topic, subscription)
 );
 
-CREATE TABLE rookery.dead_letters (
+CREATE TABLE magpie.dead_letters (
     topic        text NOT NULL,
     subscription text NOT NULL,
-    seq          bigint NOT NULL REFERENCES rookery.topic_messages (seq) ON DELETE CASCADE,
+    seq          bigint NOT NULL REFERENCES magpie.topic_messages (seq) ON DELETE CASCADE,
     attempts     integer NOT NULL,
     failure      jsonb NOT NULL,
     -- Delivered to its subscription again, before the messages after its
@@ -89,7 +89,7 @@ CREATE TABLE rookery.dead_letters (
 );
 
 -- People, by the principal the hub names them with.
-CREATE TABLE rookery.users (
+CREATE TABLE magpie.users (
     id           uuid PRIMARY KEY,
     principal    text NOT NULL UNIQUE CHECK (principal LIKE 'user:_%'),
     name         text NOT NULL,
@@ -99,9 +99,9 @@ CREATE TABLE rookery.users (
     last_seen_at timestamptz
 );
 
-CREATE INDEX users_email ON rookery.users (lower(email));
+CREATE INDEX users_email ON magpie.users (lower(email));
 
-CREATE TABLE rookery.groups (
+CREATE TABLE magpie.groups (
     id          uuid PRIMARY KEY,
     name        text NOT NULL UNIQUE,
     description text NOT NULL DEFAULT '',
@@ -109,20 +109,20 @@ CREATE TABLE rookery.groups (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO rookery.groups (id, name, description, builtin)
+INSERT INTO magpie.groups (id, name, description, builtin)
 VALUES (gen_random_uuid(), 'admins', 'People who manage the installation.', true);
 
-CREATE TABLE rookery.group_members (
-    group_id uuid NOT NULL REFERENCES rookery.groups (id) ON DELETE CASCADE,
-    user_id  uuid NOT NULL REFERENCES rookery.users (id) ON DELETE CASCADE,
+CREATE TABLE magpie.group_members (
+    group_id uuid NOT NULL REFERENCES magpie.groups (id) ON DELETE CASCADE,
+    user_id  uuid NOT NULL REFERENCES magpie.users (id) ON DELETE CASCADE,
     PRIMARY KEY (group_id, user_id)
 );
 
-CREATE INDEX group_members_user ON rookery.group_members (user_id);
+CREATE INDEX group_members_user ON magpie.group_members (user_id);
 
-CREATE TABLE rookery.notifications (
+CREATE TABLE magpie.notifications (
     id          uuid PRIMARY KEY,
-    recipient   text NOT NULL REFERENCES rookery.users (principal) ON DELETE CASCADE,
+    recipient   text NOT NULL REFERENCES magpie.users (principal) ON DELETE CASCADE,
     kind        text NOT NULL,
     title       text NOT NULL,
     body        text NOT NULL DEFAULT '',
@@ -136,10 +136,10 @@ CREATE TABLE rookery.notifications (
     answered_at timestamptz
 );
 
-CREATE INDEX notifications_recipient ON rookery.notifications (recipient, id DESC);
+CREATE INDEX notifications_recipient ON magpie.notifications (recipient, id DESC);
 
-CREATE TABLE rookery.notification_prefs (
-    recipient text NOT NULL REFERENCES rookery.users (principal) ON DELETE CASCADE,
+CREATE TABLE magpie.notification_prefs (
+    recipient text NOT NULL REFERENCES magpie.users (principal) ON DELETE CASCADE,
     kind      text NOT NULL,
     muted     boolean NOT NULL,
     native    boolean NOT NULL,
@@ -148,7 +148,7 @@ CREATE TABLE rookery.notification_prefs (
 
 -- Stored values: owner is '' for global, a space's id for space, and a
 -- person's principal for user.
-CREATE TABLE rookery.storage (
+CREATE TABLE magpie.storage (
     namespace  text NOT NULL,
     scope      text NOT NULL CHECK (scope IN ('global', 'space', 'user')),
     owner      text NOT NULL,
@@ -160,7 +160,7 @@ CREATE TABLE rookery.storage (
 );
 
 -- Grants on any resource URI. Levels: 1 view, 2 use, 3 manage.
-CREATE TABLE rookery.grants (
+CREATE TABLE magpie.grants (
     resource   text NOT NULL,
     principal  text NOT NULL,
     level      smallint NOT NULL CHECK (level BETWEEN 1 AND 3),
@@ -169,20 +169,20 @@ CREATE TABLE rookery.grants (
     PRIMARY KEY (resource, principal)
 );
 
-CREATE INDEX grants_principal ON rookery.grants (principal);
+CREATE INDEX grants_principal ON magpie.grants (principal);
 
-CREATE TABLE rookery.owners (
+CREATE TABLE magpie.owners (
     resource  text PRIMARY KEY,
     principal text NOT NULL
 );
 
 -- A resource inherits the grants of the one it is in.
-CREATE TABLE rookery.parents (
+CREATE TABLE magpie.parents (
     resource text PRIMARY KEY,
     parent   text NOT NULL
 );
 
-CREATE TABLE rookery.audit (
+CREATE TABLE magpie.audit (
     seq     bigserial PRIMARY KEY,
     at      timestamptz NOT NULL DEFAULT now(),
     actor   text NOT NULL,
@@ -193,55 +193,55 @@ CREATE TABLE rookery.audit (
     outcome jsonb
 );
 
-CREATE INDEX audit_action ON rookery.audit (action, seq DESC);
-CREATE INDEX audit_subject ON rookery.audit (subject, seq DESC) WHERE subject IS NOT NULL;
+CREATE INDEX audit_action ON magpie.audit (action, seq DESC);
+CREATE INDEX audit_subject ON magpie.audit (subject, seq DESC) WHERE subject IS NOT NULL;
 
 -- Signals wake whoever waits in any process on this database: a job that
 -- changed or may be ready, a topic, a person's inbox, the audit record.
 -- Postgres folds repeats within a transaction.
-CREATE FUNCTION rookery.signal_job() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION magpie.signal_job() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('rookery_signals', 'job:' || replace(NEW.id::text, '-', ''));
+    PERFORM pg_notify('magpie_signals', 'job:' || replace(NEW.id::text, '-', ''));
     IF NEW.state = 'queued' THEN
-        PERFORM pg_notify('rookery_signals', 'jobs');
+        PERFORM pg_notify('magpie_signals', 'jobs');
     END IF;
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER jobs_signal AFTER INSERT OR UPDATE ON rookery.jobs
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_job();
+CREATE TRIGGER jobs_signal AFTER INSERT OR UPDATE ON magpie.jobs
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_job();
 
-CREATE FUNCTION rookery.signal_topic() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION magpie.signal_topic() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        PERFORM pg_notify('rookery_signals', 'topic:' || OLD.topic);
+        PERFORM pg_notify('magpie_signals', 'topic:' || OLD.topic);
     ELSE
-        PERFORM pg_notify('rookery_signals', 'topic:' || NEW.topic);
+        PERFORM pg_notify('magpie_signals', 'topic:' || NEW.topic);
     END IF;
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER topic_messages_signal AFTER INSERT ON rookery.topic_messages
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_topic();
-CREATE TRIGGER topic_subscriptions_signal AFTER UPDATE ON rookery.topic_subscriptions
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_topic();
-CREATE TRIGGER dead_letters_signal AFTER INSERT OR UPDATE OR DELETE ON rookery.dead_letters
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_topic();
+CREATE TRIGGER topic_messages_signal AFTER INSERT ON magpie.topic_messages
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_topic();
+CREATE TRIGGER topic_subscriptions_signal AFTER UPDATE ON magpie.topic_subscriptions
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_topic();
+CREATE TRIGGER dead_letters_signal AFTER INSERT OR UPDATE OR DELETE ON magpie.dead_letters
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_topic();
 
-CREATE FUNCTION rookery.signal_inbox() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION magpie.signal_inbox() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('rookery_signals', 'notify:' || NEW.recipient);
+    PERFORM pg_notify('magpie_signals', 'notify:' || NEW.recipient);
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER notifications_signal AFTER INSERT ON rookery.notifications
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_inbox();
+CREATE TRIGGER notifications_signal AFTER INSERT ON magpie.notifications
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_inbox();
 
-CREATE FUNCTION rookery.signal_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION magpie.signal_audit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('rookery_signals', 'audit');
+    PERFORM pg_notify('magpie_signals', 'audit');
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER audit_signal AFTER INSERT ON rookery.audit
-    FOR EACH STATEMENT EXECUTE FUNCTION rookery.signal_audit();
+CREATE TRIGGER audit_signal AFTER INSERT ON magpie.audit
+    FOR EACH STATEMENT EXECUTE FUNCTION magpie.signal_audit();

@@ -160,7 +160,7 @@ func Doc(d *interfaces.Def) string {
 func DocIndex() string {
 	var b strings.Builder
 	b.WriteString(header)
-	b.WriteString("# Rookery interfaces\n\nThe reference of every interface, generated from the definitions. See [../README.md](../README.md) for how they are made and changed.\n\n")
+	b.WriteString("# Magpie interfaces\n\nThe reference of every interface, generated from the definitions. See [../README.md](../README.md) for how they are made and changed.\n\n")
 	b.WriteString("| Interface | Version | Implemented by | Covers |\n|---|---|---|---|\n")
 	for _, d := range interfaces.All() {
 		fmt.Fprintf(&b, "| [%s](%s.md) | %s | %s | %s |\n", d.ID(), d.ID(), d.Version, cell(d.Implementers), cell(d.Summary))

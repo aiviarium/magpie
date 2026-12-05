@@ -1,7 +1,7 @@
 -- Schedules, webhooks and connections had no user, so their tables are
 -- gone. Dropping a table drops its indexes and triggers with it.
-DROP TABLE IF EXISTS rookery.webhook_deliveries;
-DROP TABLE IF EXISTS rookery.webhooks;
-DROP TABLE IF EXISTS rookery.schedules;
-DROP TABLE IF EXISTS rookery.connections;
-DROP TABLE IF EXISTS rookery.connection_types;
+DROP TABLE IF EXISTS magpie.webhook_deliveries;
+DROP TABLE IF EXISTS magpie.webhooks;
+DROP TABLE IF EXISTS magpie.schedules;
+DROP TABLE IF EXISTS magpie.connections;
+DROP TABLE IF EXISTS magpie.connection_types;

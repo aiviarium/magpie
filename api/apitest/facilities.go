@@ -675,7 +675,7 @@ func secrets(t *testing.T, f api.Facilities) {
 	must(t, s.Set(c, g, []byte("global-1"), "plugin:notes"))
 	must(t, s.Set(c, ada, []byte("ada-1"), "user:ada"))
 	must(t, s.Set(c, g, []byte("global-2"), "plugin:notes"))
-	must(t, s.Set(c, api.SecretKey{Namespace: "rookery", Name: "token"}, []byte("other"), "node:rookery"))
+	must(t, s.Set(c, api.SecretKey{Namespace: "magpie", Name: "token"}, []byte("other"), "node:magpie"))
 	for k, want := range map[api.SecretKey]string{g: "global-2", ada: "ada-1"} {
 		if v, err := s.Get(c, k); err != nil || string(v) != want {
 			t.Fatalf("%+v: %q %v", k, v, err)
@@ -686,7 +686,7 @@ func secrets(t *testing.T, f api.Facilities) {
 	if len(list) != 1 || !list[0].Key.Global() || list[0].UpdatedBy != "plugin:notes" || list[0].UpdatedAt.IsZero() {
 		t.Fatalf("list: %+v", list)
 	}
-	if all, _ := s.List(c, api.SecretQuery{}); len(all) != 3 || all[0].Key != g || all[1].Key != ada || all[2].Key.Namespace != "rookery" {
+	if all, _ := s.List(c, api.SecretQuery{}); len(all) != 3 || all[0].Key.Namespace != "magpie" || all[1].Key != g || all[2].Key != ada {
 		t.Fatalf("list all: %+v", all)
 	}
 	must(t, s.Rename(c, ada, "token2", "user:ada"))
@@ -742,7 +742,7 @@ func access(t *testing.T, f api.Facilities) {
 		return l
 	}
 	if level("user:ada", "host://h1") != api.LevelUse || level("user:bob", "host://h1") != api.LevelView ||
-		level("user:root", "host://h1") != api.LevelManage || level("node:rookery", "x://y") != api.LevelManage ||
+		level("user:root", "host://h1") != api.LevelManage || level("node:magpie", "x://y") != api.LevelManage ||
 		level("user:ada", "host://h2") != api.LevelNone {
 		t.Fatal("levels")
 	}
@@ -764,7 +764,7 @@ func access(t *testing.T, f api.Facilities) {
 		t.Fatalf("owner: %+v", gs)
 	}
 	// A plugin is granted like a person, but isn't everyone signed in.
-	for _, bad := range []string{"plugin:", "plugin:Lint", "plugin:rookery"} {
+	for _, bad := range []string{"plugin:", "plugin:Lint", "plugin:magpie"} {
 		_, err = a.Grant(c, api.ResourceGrant{Resource: "host://h1", Principal: bad, Level: api.LevelUse})
 		is(t, err, api.ErrInvalid, bad)
 	}
@@ -807,7 +807,7 @@ func audit(t *testing.T, f api.Facilities) {
 		e := api.AuditEntry{Actor: "user:ada", Action: act, Subject: fmt.Sprintf("host://%d", i), Details: api.Values{"i": int64(i)}}
 		if i == 1 {
 			e.Outcome = &api.Failure{Code: 7, Message: "no"}
-			e.Via = "node:rookery"
+			e.Via = "node:magpie"
 		}
 		s, err := a.Record(c, e)
 		must(t, err)
@@ -828,7 +828,7 @@ func audit(t *testing.T, f api.Facilities) {
 	}
 	p, err := a.List(c, api.AuditQuery{Actions: []string{"hosts.*"}, Limit: 1})
 	must(t, err)
-	if len(p.Entries) != 1 || p.Entries[0].Action != "hosts.remove" || p.Next == "" || p.Entries[0].Via != "node:rookery" || p.Entries[0].Outcome == nil {
+	if len(p.Entries) != 1 || p.Entries[0].Action != "hosts.remove" || p.Next == "" || p.Entries[0].Via != "node:magpie" || p.Entries[0].Outcome == nil {
 		t.Fatalf("page: %+v", p)
 	}
 	p, _ = a.List(c, api.AuditQuery{Actions: []string{"hosts.*"}, After: p.Next})

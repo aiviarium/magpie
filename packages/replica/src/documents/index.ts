@@ -1,4 +1,4 @@
-// The documents' built-in host half: the Yjs replica of rookery.documents, with its conversions and
+// The documents' built-in host half: the Yjs replica of magpie.documents, with its conversions and
 // server-side edits. Go keeps the tables and decides who may do what (platform/documents).
 import type { Builtin } from "../builtins"
 import { documentsFacet, documentsHandlers, FACET } from "./facet"

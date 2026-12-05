@@ -2,8 +2,8 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.entities@1: the things plugins register so others can find,
-// reference and search them, each by a URI of its plugin's scheme.
+// magpie.entities@1: the things apps register so others can find,
+// reference and search them, each by a URI of its app's scheme.
 func entitiesDef(b *Builder) {
 	info := b.Struct(128, "EntityInfo", "An entity.",
 		F("uri", Uri, "Its URI."),
@@ -69,5 +69,5 @@ func entitiesDef(b *Builder) {
 		Method(3, "resolve", List(Uri), List(info), "The entities of some URIs that the caller may view, aliases followed.", idem).
 		Method(4, "search", search, result, "Entities the caller may view that match words, best first, with counts by scheme.", idem, errs(invalid)).
 		Method(5, "text", textReq, textResult, "The text of entities the caller may read, to read, search or give a model.", idem, errs(invalid)).
-		Method(6, "references", refQuery, List(reference), "What an entity refers to, or what refers to it, across plugins, as far as the caller may view.", idem, errs(notFound))
+		Method(6, "references", refQuery, List(reference), "What an entity refers to, or what refers to it, across apps, as far as the caller may view.", idem, errs(notFound))
 }
