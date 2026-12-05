@@ -33,6 +33,7 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/apps"
 	"github.com/aiviarium/magpie/blobs"
 	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/documents"
@@ -56,6 +57,8 @@ type Deps struct {
 
 	// The platform's parts beyond the facilities. A facet whose part is
 	// nil is not built, so a server or a test can publish a subset.
+	// Apps serves magpie.apps.
+	Apps *apps.Apps
 	// Data serves magpie.data (Rows, Live) and magpie.spaces.
 	Data *data.Data
 	// Entities serves magpie.entities.
@@ -83,7 +86,7 @@ type Deps struct {
 }
 
 // Names of the facilities' facets Build always makes, in its order.
-var Names = []string{"magpie.access", "magpie.audit", "magpie.events", "magpie.jobs", "magpie.notify",
+var Names = []string{"magpie.access", "magpie.audit", "magpie.directory", "magpie.events", "magpie.jobs", "magpie.notify",
 	"magpie.secrets", "magpie.storage", "magpie.topics", "magpie.users"}
 
 // builders make every facet, by name. The facilities' are always made; a
@@ -93,9 +96,11 @@ var builders = []struct {
 	build func(Deps) (*node.Facet, error)
 }{
 	{"magpie.access", buildAccess},
+	{"magpie.apps", buildApps},
 	{"magpie.audit", buildAudit},
 	{"magpie.blobs", buildBlobs},
 	{"magpie.data", buildData},
+	{"magpie.directory", buildDirectory},
 	{"magpie.documents", buildDocuments},
 	{"magpie.entities", buildEntities},
 	{"magpie.events", buildEvents},
@@ -162,6 +167,9 @@ type caller struct {
 // has no personal settings layers (caller.ownPrincipal).
 var guestMethods = map[string]bool{
 	"magpie.users/Users.search":           true,
+	"magpie.directory/Directory.lookup":   true,
+	"magpie.directory/Directory.search":   true,
+	"magpie.directory/Directory.avatar":   true,
 	"magpie.spaces/Spaces.list":           true,
 	"magpie.spaces/Spaces.get":            true,
 	"magpie.settings/Settings.get":        true,

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/apps"
 	"github.com/aiviarium/magpie/blobs"
 	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/documents"
@@ -45,6 +46,7 @@ type Options struct {
 // Parts are the platform's parts beyond the facilities, built
 // once per process and shared by every published node.
 type Parts struct {
+	Apps      *apps.Apps
 	Data      *data.Data
 	Entities  *entities.Entities
 	Settings  *settings.Settings
@@ -98,6 +100,10 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})
+	step("apps", func() (e error) {
+		p.Apps, e = apps.New(apps.Options{Pool: o.Pool, Data: p.Data, Settings: p.Settings})
+		return
+	})
 	step("blobs", func() (e error) {
 		p.Blobs, e = blobs.Open(blobs.Options{Pool: o.Pool, Dir: filepath.Join(o.DataDir, "blobs")})
 		return
@@ -130,7 +136,7 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 
 // Deps fills the parts into the facets' dependencies.
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
-	d.Data, d.Entities = p.Data, p.Entities
+	d.Apps, d.Data, d.Entities = p.Apps, p.Data, p.Entities
 	d.Settings, d.Blobs = p.Settings, p.Blobs
 	d.Documents, d.Issues, d.Messages, d.Sources = p.Documents, p.Issues, p.Messages, p.Sources
 	return d

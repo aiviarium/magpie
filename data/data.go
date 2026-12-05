@@ -231,8 +231,7 @@ func lockApp(ctx context.Context, tx pgx.Tx, app string) error {
 
 // Install applies an app's declared collections, which may only grow
 // (new collections, fields, indexes, enum values); any other change needs
-// a step (Alter) in the app's migrateData first, and Install says
-// which. It also records the kinds of space the app contributes.
+// a step (Alter) first, and Install says which. It also records the kinds of space the app contributes.
 // Running it again changes nothing.
 func (d *Data) Install(ctx context.Context, app string, decl Declarations) error {
 	if err := ValidApp(app); err != nil {
@@ -336,7 +335,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 			found = found || n.Name == s.Name
 		}
 		if !found {
-			diffs = append(diffs, Difference{s.Name, "", "was removed; drop it with a dropCollection step in migrateData"})
+			diffs = append(diffs, Difference{s.Name, "", "was removed; declare it again, or prune it once it holds no rows"})
 		}
 	}
 	type step struct {
@@ -365,7 +364,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 		for i, x := range diffs {
 			msgs[i] = x.String()
 		}
-		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways that need steps in migrateData: %s",
+		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways a declaration cannot make: %s",
 			app, strings.Join(msgs, "; "))}
 	}
 	if stored != nil && sameDefs(stored, defs) {
@@ -416,7 +415,16 @@ type SchemaError struct {
 	msg         string
 }
 
-func (e *SchemaError) Error() string { return e.msg }
+func (e *SchemaError) Error() string {
+	if e.msg != "" {
+		return e.msg
+	}
+	msgs := make([]string, len(e.Differences))
+	for i, x := range e.Differences {
+		msgs[i] = x.String()
+	}
+	return strings.Join(msgs, "; ")
+}
 
 // Unwrap makes it an api.ErrPrecondition.
 func (e *SchemaError) Unwrap() error { return api.ErrPrecondition }
@@ -571,4 +579,67 @@ func (d *Data) upkeep(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Declared returns the collections an app declared, installed or not: nil
+// when it declared none.
+func (d *Data) Declared(ctx context.Context, app string) ([]CollectionDef, error) {
+	var out []CollectionDef
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		out, err = loadStored(ctx, tx, app)
+		return err
+	})
+	return out, err
+}
+
+// DropEmpty drops a collection an app declared, when it holds no rows; a
+// SchemaError (ErrPrecondition) when it holds some. One it never declared
+// is no change.
+func (d *Data) DropEmpty(ctx context.Context, app, name string) error {
+	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockApp(ctx, tx, app); err != nil {
+			return err
+		}
+		defs, err := loadStored(ctx, tx, app)
+		if err != nil {
+			return err
+		}
+		i := findDef(defs, name)
+		if i < 0 {
+			return nil
+		}
+		var rows bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+newCollection(app, defs[i]).Table+")").Scan(&rows); err != nil {
+			return err
+		}
+		if rows {
+			return &SchemaError{Differences: []Difference{{Collection: name, Description: "holds rows, so it is not dropped"}},
+				msg: fmt.Sprintf("collection %s of %s holds rows; remove the app with purge to drop them", name, app)}
+		}
+		if defs, err = applyStep(ctx, tx, app, defs, Step{Op: "dropCollection", Collection: name}); err != nil {
+			return err
+		}
+		return saveStored(ctx, tx, app, defs)
+	})
+	if err != nil {
+		return err
+	}
+	return d.reload(ctx)
+}
+
+// Holds reports whether a collection an app declared holds rows, in its
+// trash or out; false for one it never declared.
+func (d *Data) Holds(ctx context.Context, app, name string) (bool, error) {
+	defs, err := d.Declared(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	i := findDef(defs, name)
+	if i < 0 {
+		return false, nil
+	}
+	var rows bool
+	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+newCollection(app, defs[i]).Table+")").Scan(&rows)
+	return rows, err
 }

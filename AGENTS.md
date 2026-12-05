@@ -9,7 +9,7 @@ One Go module, `github.com/aiviarium/magpie`, at the root.
 | Path | What |
 | --- | --- |
 | `api/`, `api/apitest/` | The facilities contract the primitives and apps program against, and its conformance helpers |
-| `data/`, `entities/`, `settings/`, `blobs/`, `jobs/`, `events/`, `seal/`, `filter/`, `parts/` | The primitives |
+| `apps/`, `data/`, `entities/`, `settings/`, `blobs/`, `jobs/`, `events/`, `seal/`, `filter/`, `parts/` | The primitives |
 | `documents/`, `issues/`, `messages/`, `sources/` | The first-party apps on them |
 | `cmd/magpie/`, `cli/` | The `magpie` program and its commands |
 | `config/`, `serve/`, `slicectl/` | `server.json`; `magpie serve`, which opens everything and serves the local socket; the controller of Magpie's slice of the hub's document, which dials in as node magpie |

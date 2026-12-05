@@ -157,7 +157,7 @@ func TestImplementsInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"magpie.access": interfaces.Access, "magpie.audit": interfaces.Audit,
+	defs := map[string]*interfaces.Def{"magpie.access": interfaces.Access, "magpie.audit": interfaces.Audit, "magpie.directory": interfaces.Directory,
 		"magpie.events": interfaces.Events, "magpie.jobs": interfaces.Jobs, "magpie.notify": interfaces.Notify, "magpie.secrets": interfaces.Secrets,
 		"magpie.storage": interfaces.Storage, "magpie.topics": interfaces.Topics, "magpie.users": interfaces.Users}
 	if len(fs) != len(defs) || len(fs) != len(facets.Names) {

@@ -13,8 +13,7 @@ import (
 // Step is a change to an app's collection that a new definition cannot
 // make by growing: renameField (From, To), dropField (Field),
 // renameCollection (Collection is the old name, To the new), dropCollection
-// and purgeTrash. An app's migrateData asks for them during an upgrade
-// (ExtHost.alter), before Install applies the new definition.
+// and purgeTrash. It runs before Install applies the new definition.
 type Step struct {
 	Op, Collection, From, To, Field string
 }

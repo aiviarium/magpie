@@ -12,6 +12,18 @@
     "sigils": 3
   },
   {
+    "interface": "magpie.apps@1",
+    "version": "1.0.0",
+    "hash": "01216293a449cc80d9fe730b3377110cd7b33a0f3b704b0661dd9630c1183db4cb",
+    "implementers": "magpie.apps on node magpie",
+    "vectors": "vectors/magpie.apps@1.json",
+    "docs": "docs/magpie.apps@1.md",
+    "types": 5,
+    "services": 1,
+    "methods": 4,
+    "sigils": 0
+  },
+  {
     "interface": "magpie.data@1",
     "version": "1.0.0",
     "hash": "01a1ad0feb4e13e0bedc074e9dcc5fcbf31a9e5b413edc4492356df12a5b9bab88",

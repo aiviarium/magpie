@@ -35,7 +35,7 @@ func Manifest(version, commit string) *compat.Manifest {
 	m := &compat.Manifest{Schema: compat.SchemaVersion, Component: Component,
 		Version: ManifestVersion(version), Commit: buildCommit(commit),
 		Provides: map[string]string{}, Requires: map[string]string{}}
-	for _, d := range interfaces.All() {
+	for _, d := range append(interfaces.All(), interfaces.Directory) {
 		m.Provides[d.Name] = d.Version
 	}
 	protocol := compat.ProtocolVersion(session.ProtocolVersion)

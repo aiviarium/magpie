@@ -179,18 +179,18 @@ func diff(old, nw *Collection) (alterPlan, []Difference) {
 		d("", "kind changed; a collection is regular or a log for good")
 	}
 	if o.Trash && !n.Trash {
-		d("", "trash was turned off; empty it with a purgeTrash step in migrateData first")
+		d("", "trash was turned off; it needs a purgeTrash step first")
 	}
 	for i := range o.Fields {
 		of := &o.Fields[i]
 		nf := n.Field(of.Name)
 		if nf == nil {
-			d(of.Name, "was removed; drop it with a dropField step in migrateData")
+			d(of.Name, "was removed; it needs a dropField step")
 			continue
 		}
 		switch {
 		case of.Type != nf.Type:
-			d(of.Name, fmt.Sprintf("type changed from %s to %s; add a field of the new type and copy the values in migrateData", of.Type, nf.Type))
+			d(of.Name, fmt.Sprintf("type changed from %s to %s; add a field of the new type instead", of.Type, nf.Type))
 		case of.Type == "enum":
 			var removed []string
 			for _, v := range of.enum {
