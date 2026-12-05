@@ -1,0 +1,11 @@
+/dist/
+/build/
+/bin/
+*.exe
+*.test
+*.out
+*.db
+*.db-wal
+*.db-shm
+node_modules/
+.DS_Store
