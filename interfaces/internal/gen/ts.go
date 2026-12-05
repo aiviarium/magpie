@@ -19,7 +19,7 @@ import (
 // it: the SDK's (the platform's interfaces and the pipe's views, which
 // plugins' server halves call on the extension host's pipe, and the
 // internal ones of that pipe)
-// and @rookery/api's (every published interface, for clients such as Crow).
+// and @rookery/api's (every published interface, for clients).
 const (
 	SDKFile = "../sdk/src/generated.ts"
 	APIFile = "../api/src/index.ts"
