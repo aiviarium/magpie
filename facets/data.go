@@ -706,9 +706,8 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 		return nil, err
 	}
 	out := []any{}
-	for _, x := range cs {
-		info := x.Info()
-		if info.AdminOnly && !c.admin && c.Principal != "node:"+x.App {
+	for _, info := range cs {
+		if info.AdminOnly && !c.admin && c.Principal != "node:"+info.Collection.Namespace {
 			continue
 		}
 		fields := make([]any, len(info.Fields))
@@ -721,7 +720,7 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 			kind = "log"
 		}
 		out = append(out, f.mustStruct("CollectionInfo", map[string]any{
-			"collection": f.refOut(data.Ref{Namespace: x.App, Name: x.Def.Name}),
+			"collection": f.refOut(info.Collection),
 			"kind":       f.t.Enum("CollectionKind." + kind), "scope": f.t.Enum("CollectionScope." + string(info.Scope)),
 			"fields": fields, "trash": info.Trash, "searchFields": toAnyStrings(info.SearchFields)}))
 	}

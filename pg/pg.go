@@ -3,8 +3,14 @@
 package pg
 
 import (
+	"log/slog"
+
+	pgdata "github.com/aiviarium/magpie/pg/data"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/parts"
 	"github.com/aiviarium/magpie/pg/apps"
 	"github.com/aiviarium/magpie/pg/blobs"
@@ -12,7 +18,12 @@ import (
 	"github.com/aiviarium/magpie/pg/settings"
 )
 
-// Storages are the parts' storage in pool.
-func Storages(pool *pgxpool.Pool) parts.Storages {
-	return parts.Storages{Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool}}
+// Storages are the parts' storage in pool. The data layer checks access
+// with the platform's facilities and wakes on its signals.
+func Storages(pool *pgxpool.Pool, platform api.Facilities, signals data.Signals, log *slog.Logger) (parts.Storages, error) {
+	d, err := pgdata.New(pgdata.Options{Pool: pool, Platform: platform, Signals: signals, Log: log})
+	if err != nil {
+		return parts.Storages{}, err
+	}
+	return parts.Storages{Data: d, Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool}}, nil
 }

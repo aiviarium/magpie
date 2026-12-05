@@ -4,8 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"reflect"
 	"strings"
+
+	"github.com/aiviarium/magpie/data"
 )
 
 // indexSpec is an index a definition implies. Its name hashes what it is,
@@ -14,11 +15,11 @@ type indexSpec struct {
 	name, create string
 }
 
-func scopeCols(s Scope) []string {
+func scopeCols(s data.Scope) []string {
 	switch s {
-	case ScopeSpace:
+	case data.ScopeSpace:
 		return []string{"space_id"}
-	case ScopeUser:
+	case data.ScopeUser:
 		return []string{"user_id"}
 	}
 	return nil
@@ -41,7 +42,7 @@ func (c *Collection) spec(unique bool, method string, cols []string, partial boo
 
 func (c *Collection) indexSpecs() []indexSpec {
 	d := &c.Def
-	scope := scopeCols(d.scope())
+	scope := scopeCols(d.ScopeOf())
 	var out []indexSpec
 	with := func(cols ...string) []string { return append(append([]string{}, scope...), cols...) }
 	for i := range d.Fields {
@@ -55,10 +56,10 @@ func (c *Collection) indexSpecs() []indexSpec {
 		case f.Type == "sequence":
 			per := f.Per
 			if per == "" {
-				per = d.scope()
+				per = d.ScopeOf()
 			}
 			out = append(out, c.spec(true, "btree", append(scopeCols(per), col), false))
-		case f.indexed():
+		case f.Indexed():
 			out = append(out, c.spec(false, "btree", with(col), false))
 		}
 		if f.Unique && f.Type != "sequence" {
@@ -93,7 +94,7 @@ func (c *Collection) indexSpecs() []indexSpec {
 	return dedup
 }
 
-func columnSQL(f *FieldDef) string { return quote(f.Name) + " " + f.sqlType() }
+func columnSQL(f *data.FieldDef) string { return quote(f.Name) + " " + f.SQLType() }
 
 func (c *Collection) seqName() string {
 	return quote(c.schema) + "." + quote(c.Def.Name+"__seq")
@@ -117,7 +118,7 @@ func (c *Collection) createSQL() []string {
 		cols = append(cols, columnSQL(&c.Def.Fields[i]))
 	}
 	out = append(out, fmt.Sprintf("CREATE TABLE %s (%s)", c.Table, strings.Join(cols, ", ")))
-	if s := scopeCols(c.Def.scope()); s != nil {
+	if s := scopeCols(c.Def.ScopeOf()); s != nil {
 		order := "id"
 		if c.Def.IsLog() {
 			order = "seq"
@@ -137,37 +138,24 @@ func (c *Collection) createSQL() []string {
 
 // alterPlan is what applying a definition does to one existing collection.
 type alterPlan struct {
-	addFields     []FieldDef
+	addFields     []data.FieldDef
 	createIndexes []indexSpec
 	dropIndexes   []string
 	reindexSearch bool
 	notes         []string
 }
 
-// Difference is a change of a collection's definition that applying a
-// definition cannot make by itself: it needs a step (Alter).
-type Difference struct {
-	Collection  string
-	Field       string
-	Description string
-}
-
-func (d Difference) String() string {
-	if d.Field != "" {
-		return fmt.Sprintf("%s.%s %s", d.Collection, d.Field, d.Description)
-	}
-	return d.Collection + " " + d.Description
-}
-
 // diff is the additive change from old to new, or every difference that
 // is not additive.
-func diff(old, nw *Collection) (alterPlan, []Difference) {
+func diff(old, nw *Collection) (alterPlan, []data.Difference) {
 	o, n := &old.Def, &nw.Def
-	var diffs []Difference
+	var diffs []data.Difference
 	var plan alterPlan
-	d := func(field, desc string) { diffs = append(diffs, Difference{n.Name, field, desc}) }
-	if o.scope() != n.scope() {
-		d("", fmt.Sprintf("scope changed from %s to %s", o.scope(), n.scope()))
+	d := func(field, desc string) {
+		diffs = append(diffs, data.Difference{Collection: n.Name, Field: field, Description: desc})
+	}
+	if o.ScopeOf() != n.ScopeOf() {
+		d("", fmt.Sprintf("scope changed from %s to %s", o.ScopeOf(), n.ScopeOf()))
 	}
 	switch {
 	case o.Entity != nil && n.Entity == nil:
@@ -193,8 +181,8 @@ func diff(old, nw *Collection) (alterPlan, []Difference) {
 			d(of.Name, fmt.Sprintf("type changed from %s to %s; add a field of the new type instead", of.Type, nf.Type))
 		case of.Type == "enum":
 			var removed []string
-			for _, v := range of.enum {
-				if !contains(nf.enum, v) {
+			for _, v := range of.EnumValues() {
+				if !data.Contains(nf.EnumValues(), v) {
 					removed = append(removed, v)
 				}
 			}
@@ -252,24 +240,11 @@ func diff(old, nw *Collection) (alterPlan, []Difference) {
 	return plan, nil
 }
 
-func seqPer(f *FieldDef, d *CollectionDef) Scope {
+func seqPer(f *data.FieldDef, d *data.CollectionDef) data.Scope {
 	if f.Per != "" {
 		return f.Per
 	}
-	return d.scope()
+	return d.ScopeOf()
 }
 
 // sameDefs reports whether two declarations are the same.
-func sameDefs(a, b []CollectionDef) bool { return reflect.DeepEqual(strip(a), strip(b)) }
-
-func strip(ds []CollectionDef) []CollectionDef {
-	out := make([]CollectionDef, len(ds))
-	for i, d := range ds {
-		d.Fields = append([]FieldDef(nil), d.Fields...)
-		for j := range d.Fields {
-			d.Fields[j].enum, d.Fields[j].pattern = nil, nil
-		}
-		out[i] = d
-	}
-	return out
-}

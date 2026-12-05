@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiviarium/magpie/data"
+
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/filter"
 	"github.com/aiviarium/magpie/internal/ids"
@@ -60,11 +62,11 @@ type sqlRecording struct {
 
 func loadRecording(t *testing.T, name string) sqlRecording {
 	t.Helper()
-	b, err := os.ReadFile("../filter/testdata/" + name)
+	b, err := os.ReadFile("../../filter/testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := decodeJSON(b)
+	v, err := data.DecodeJSON(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,17 +170,17 @@ func replaySQL(t *testing.T, name, key string) {
 			var nv any
 			if f.Type == "sequence" {
 				nv = v
-			} else if nv, err = f.normalize(v); err != nil {
+			} else if nv, err = f.Normalize(v); err != nil {
 				t.Fatalf("%s of %v: %v", f.Name, row[key], err)
 			}
 			cols = append(cols, quote(f.Name))
-			vals = append(vals, a.add(nv)+"::"+f.sqlType())
+			vals = append(vals, a.add(nv)+"::"+f.SQLType())
 		}
 		if _, err := d.o.Pool.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", c.Table, strings.Join(cols, ", "), strings.Join(vals, ", ")), a...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ref := Ref{"vec", c.Def.Name}
+	ref := data.Ref{Namespace: "vec", Name: c.Def.Name}
 	// Here createdBy is the principal that wrote the row, never null and
 	// not a uuid, so the recorded cases that rely on the Rust store's
 	// nullable uuid are left out.
@@ -190,7 +192,7 @@ func replaySQL(t *testing.T, name, key string) {
 		if byUUID(cs.Where) {
 			continue
 		}
-		p, err := d.Find(ctx, api.System, Query{Collection: ref, Where: cs.Where, Limit: MaxLimit})
+		p, err := d.Find(ctx, api.System, data.Query{Collection: ref, Where: cs.Where, Limit: data.MaxLimit})
 		if err != nil {
 			t.Errorf("%s: %v", show(cs.Where), err)
 			continue
@@ -213,7 +215,7 @@ func replaySQL(t *testing.T, name, key string) {
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("%s: got %v, want %v", show(cs.Where), got, want)
 		}
-		if n, err := d.Count(ctx, api.System, Query{Collection: ref, Where: cs.Where}); err != nil || int(n) != len(want) {
+		if n, err := d.Count(ctx, api.System, data.Query{Collection: ref, Where: cs.Where}); err != nil || int(n) != len(want) {
 			t.Errorf("%s: count %d, %v", show(cs.Where), n, err)
 		}
 	}
@@ -221,7 +223,7 @@ func replaySQL(t *testing.T, name, key string) {
 		if byUUID(w) {
 			continue
 		}
-		if _, err := d.Find(ctx, api.System, Query{Collection: ref, Where: w}); !errors.Is(err, api.ErrInvalid) {
+		if _, err := d.Find(ctx, api.System, data.Query{Collection: ref, Where: w}); !errors.Is(err, api.ErrInvalid) {
 			t.Errorf("%s: %v", show(w), err)
 		}
 	}
@@ -231,16 +233,16 @@ func replaySQL(t *testing.T, name, key string) {
 			// is the id's.
 			continue
 		}
-		var order []Order
+		var order []data.Order
 		for _, x := range o.OrderBy {
 			switch v := x.(type) {
 			case string:
-				order = append(order, Order{Field: v})
+				order = append(order, data.Order{Field: v})
 			case []any:
-				order = append(order, Order{Field: v[0].(string), Descending: v[1] == "desc"})
+				order = append(order, data.Order{Field: v[0].(string), Descending: v[1] == "desc"})
 			}
 		}
-		p, err := d.Find(ctx, api.System, Query{Collection: ref, OrderBy: order})
+		p, err := d.Find(ctx, api.System, data.Query{Collection: ref, OrderBy: order})
 		if err != nil {
 			t.Fatal(err)
 		}

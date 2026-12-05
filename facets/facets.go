@@ -61,7 +61,7 @@ type Deps struct {
 	// Apps serves magpie.apps.
 	Apps *apps.Apps
 	// Data serves magpie.data (Rows, Live) and magpie.spaces.
-	Data *data.Data
+	Data data.Storage
 	// Entities serves magpie.entities.
 	Entities *entities.Entities
 	// Settings and Blobs serve magpie.settings and magpie.blobs.

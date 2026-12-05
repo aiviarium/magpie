@@ -121,7 +121,11 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer st.Close()
-	p, err := parts.Open(ctx, parts.Options{Storages: pg.Storages(st.Pool()), Pool: st.Pool(), Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
+	storages, err := pg.Storages(st.Pool(), st, st, log.With("part", "data"))
+	if err != nil {
+		return err
+	}
+	p, err := parts.Open(ctx, parts.Options{Storages: storages, Pool: st.Pool(), Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
 		SettingsDefaults: c.Settings.Defaults, SettingsFixed: c.Settings.Fixed, Log: log})
 	if err != nil {
 		return err

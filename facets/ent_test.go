@@ -3,9 +3,10 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
-	pgentities "github.com/aiviarium/magpie/pg/entities"
 	"testing"
 	"time"
+
+	pgentities "github.com/aiviarium/magpie/pg/entities"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/status"

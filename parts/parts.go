@@ -29,6 +29,7 @@ import (
 
 // Storages are the parts' storage, from a backend (pg.Storages).
 type Storages struct {
+	Data     data.Storage
 	Apps     apps.Storage
 	Blobs    blobs.Storage
 	Entities entities.Storage
@@ -57,7 +58,7 @@ type Options struct {
 // once per process and shared by every published node.
 type Parts struct {
 	Apps      *apps.Apps
-	Data      *data.Data
+	Data      data.Storage
 	Entities  *entities.Entities
 	Settings  *settings.Settings
 	Blobs     *blobs.Blobs
@@ -89,10 +90,7 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 			}
 		}
 	}
-	step("data", func() (e error) {
-		p.Data, e = data.New(data.Options{Pool: o.Pool, Platform: o.Platform, Signals: o.Signals, Log: log.With("part", "data")})
-		return
-	})
+	p.Data = o.Storages.Data
 	step("entities", func() (e error) {
 		// A document's text is its whole plain text, not the part of it
 		// the index keeps; the documents are made after the entities.

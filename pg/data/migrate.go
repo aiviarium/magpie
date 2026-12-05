@@ -4,23 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/aiviarium/magpie/data"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
-// Step is a change to an app's collection that a new definition cannot
-// make by growing: renameField (From, To), dropField (Field),
-// renameCollection (Collection is the old name, To the new), dropCollection
-// and purgeTrash. It runs before Install applies the new definition.
-type Step struct {
-	Op, Collection, From, To, Field string
-}
-
 // Alter makes one step on an app's collections, in a transaction of
 // its own.
-func (d *Data) Alter(ctx context.Context, app string, s Step) error {
+func (d *Data) Alter(ctx context.Context, app string, s data.Step) error {
 	switch s.Op {
 	case "renameField", "dropField", "renameCollection", "dropCollection", "purgeTrash":
 	default:
@@ -48,7 +42,7 @@ func (d *Data) Alter(ctx context.Context, app string, s Step) error {
 	return d.reload(ctx)
 }
 
-func findDef(defs []CollectionDef, name string) int {
+func findDef(defs []data.CollectionDef, name string) int {
 	for i := range defs {
 		if defs[i].Name == name {
 			return i
@@ -57,7 +51,7 @@ func findDef(defs []CollectionDef, name string) int {
 	return -1
 }
 
-func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef, s Step) ([]CollectionDef, error) {
+func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []data.CollectionDef, s data.Step) ([]data.CollectionDef, error) {
 	coll := s.Collection
 	if s.Op == "renameCollection" {
 		coll = s.From
@@ -83,7 +77,7 @@ func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef,
 		if err != nil {
 			return nil, err
 		}
-		if !validIdent(s.To, 63) || reserved[s.To] || def.Field(s.To) != nil {
+		if !data.ValidIdent(s.To, 63) || data.Reserved[s.To] || def.Field(s.To) != nil {
 			return nil, fmt.Errorf("%q is no free field name: %w", s.To, api.ErrInvalid)
 		}
 		if err := exec("ALTER TABLE " + c.Table + " RENAME COLUMN " + quote(s.From) + " TO " + quote(s.To)); err != nil {
@@ -103,7 +97,7 @@ func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef,
 		def.Fields = append(def.Fields[:j], def.Fields[j+1:]...)
 		dropFrom(def, name)
 	case "renameCollection":
-		if !validIdent(s.To, 48) || findDef(defs, s.To) >= 0 {
+		if !data.ValidIdent(s.To, 48) || findDef(defs, s.To) >= 0 {
 			return nil, fmt.Errorf("%q is no free collection name: %w", s.To, api.ErrInvalid)
 		}
 		if err := exec("ALTER TABLE " + c.Table + " RENAME TO " + quote(s.To)); err != nil {
@@ -149,7 +143,7 @@ func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef,
 }
 
 // renameIn follows a field's rename in the options that name it.
-func renameIn(d *CollectionDef, from, to string) {
+func renameIn(d *data.CollectionDef, from, to string) {
 	ren := func(s *string) {
 		if *s == from {
 			*s = to
@@ -170,11 +164,11 @@ func renameIn(d *CollectionDef, from, to string) {
 }
 
 // dropFrom drops the indexes that name a dropped field.
-func dropFrom(d *CollectionDef, name string) {
+func dropFrom(d *data.CollectionDef, name string) {
 	keep := func(set [][]string) [][]string {
 		var out [][]string
 		for _, idx := range set {
-			if !contains(idx, name) {
+			if !data.Contains(idx, name) {
 				out = append(out, idx)
 			}
 		}

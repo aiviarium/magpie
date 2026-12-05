@@ -42,7 +42,7 @@ type Storage interface {
 // Options configure New.
 type Options struct {
 	Storage  Storage
-	Data     *data.Data
+	Data     data.Storage
 	Settings *settings.Settings
 }
 

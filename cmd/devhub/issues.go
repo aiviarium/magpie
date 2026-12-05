@@ -37,7 +37,7 @@ func seedIssues(ctx context.Context, p *parts.Parts) error {
 	return seedProject(ctx, p.Data, p.Issues)
 }
 
-func seedProject(ctx context.Context, d *data.Data, is *issues.Issues) error {
+func seedProject(ctx context.Context, d data.Storage, is *issues.Issues) error {
 	owner := api.Actor{Principal: ownerPrincipal}
 	space, err := d.CreateSpace(ctx, owner, data.NewSpace{Name: seedProjectName, Kind: "project", Key: seedProjectKey,
 		Description: "A sample project, to try the console's issues and board."})

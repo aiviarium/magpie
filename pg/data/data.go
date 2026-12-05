@@ -1,4 +1,4 @@
-// Package data is the platform's data layer: spaces, the collections
+// Package data is data.Storage on Postgres, the platform's data layer: spaces, the collections
 // apps declare (tables in the schema p_<app>), their rows with the
 // structured filter, search, history, the trash, batches in one
 // transaction, the change feed and live queries.
@@ -37,6 +37,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiviarium/magpie/data"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,22 +46,24 @@ import (
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
-// Signals tells of changes by key, as the store's listener hears them
-// (store.Store implements it).
-type Signals interface {
-	Signal(ctx context.Context, key string) <-chan struct{}
-}
-
 // Options configure New.
 type Options struct {
 	Pool     *pgxpool.Pool
 	Platform api.Facilities
 	// Signals wakes live queries and the change feed; nil polls.
-	Signals Signals
+	Signals data.Signals
 	// Poll is how often live queries and the feed look for changes
 	// without a signal (default 2 s; 200 ms without Signals).
 	Poll time.Duration
 	Log  *slog.Logger
+}
+
+// Collection is a declared collection.
+type Collection struct {
+	App    string
+	Def    data.CollectionDef
+	schema string
+	Table  string // schema.table, quoted
 }
 
 // Data is the data layer.
@@ -71,16 +75,8 @@ type Data struct {
 	colls map[string]*Collection // app/name
 }
 
-// Collection is a declared collection.
-type Collection struct {
-	App    string
-	Def    CollectionDef
-	schema string
-	Table  string // schema.table, quoted
-}
-
-func newCollection(app string, d CollectionDef) *Collection {
-	s := Schema(app)
+func newCollection(app string, d data.CollectionDef) *Collection {
+	s := data.Schema(app)
 	return &Collection{App: app, Def: d, schema: s, Table: quote(s) + "." + quote(d.Name)}
 }
 
@@ -115,7 +111,7 @@ func (d *Data) reload(ctx context.Context) error {
 		if err := rows.Scan(&app, &raw); err != nil {
 			return err
 		}
-		defs, err := ParseCollections(raw)
+		defs, err := data.ParseCollections(raw)
 		if err != nil {
 			d.log.Error("a stored collection does not parse", "app", app, "err", err)
 			continue
@@ -155,7 +151,7 @@ func (d *Data) Collection(ctx context.Context, app, name string) (*Collection, e
 
 // Collections returns the declared collections, of one app or of all
 // (""), by app and name.
-func (d *Data) Collections(ctx context.Context, app string) ([]*Collection, error) {
+func (d *Data) collections(ctx context.Context, app string) ([]*Collection, error) {
 	if err := d.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -190,36 +186,6 @@ func (d *Data) byScheme(scheme string) *Collection {
 
 // ---- installing an app's data
 
-// Declarations are what an app keeps in the platform's data: its
-// collections and the kinds of space it brings.
-type Declarations struct {
-	Collections []CollectionDef `json:"collections"`
-	SpaceKinds  []SpaceKindDef  `json:"spaceKinds"`
-}
-
-// SpaceKindDef is a kind of space an app brings.
-type SpaceKindDef struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-}
-
-// ParseDeclarations reads declarations written as JSON and checks them.
-func ParseDeclarations(b []byte) (Declarations, error) {
-	var raw struct {
-		Collections json.RawMessage `json:"collections"`
-		SpaceKinds  []SpaceKindDef  `json:"spaceKinds"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return Declarations{}, fmt.Errorf("the declarations: %v: %w", err, api.ErrInvalid)
-	}
-	cols, err := ParseCollections(raw.Collections)
-	if err != nil {
-		return Declarations{}, err
-	}
-	return Declarations{Collections: cols, SpaceKinds: raw.SpaceKinds}, nil
-}
-
 // lockApp serializes changes to one app's collections.
 func lockApp(ctx context.Context, tx pgx.Tx, app string) error {
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '10s'"); err != nil {
@@ -233,15 +199,15 @@ func lockApp(ctx context.Context, tx pgx.Tx, app string) error {
 // (new collections, fields, indexes, enum values); any other change needs
 // a step (Alter) first, and Install says which. It also records the kinds of space the app contributes.
 // Running it again changes nothing.
-func (d *Data) Install(ctx context.Context, app string, decl Declarations) error {
-	if err := ValidApp(app); err != nil {
+func (d *Data) Install(ctx context.Context, app string, decl data.Declarations) error {
+	if err := data.ValidApp(app); err != nil {
 		return err
 	}
-	if app == Magpie {
-		return fmt.Errorf("magpie is Magpie's own namespace: %w", api.ErrInvalid)
+	if app == data.Magpie {
+		return fmt.Errorf("magpie is data.Magpie's own namespace: %w", api.ErrInvalid)
 	}
 	defs := decl.Collections
-	if err := checkCollections(defs); err != nil {
+	if err := data.CheckCollections(defs); err != nil {
 		return err
 	}
 	var known int
@@ -286,8 +252,8 @@ func (d *Data) Install(ctx context.Context, app string, decl Declarations) error
 		// app://<id> holds the global rows: everyone signed in may use
 		// them, until an administrator narrows that.
 		for i := range defs {
-			if defs[i].scope() == ScopeGlobal {
-				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: AppURI(app), Principal: "*",
+			if defs[i].ScopeOf() == data.ScopeGlobal {
+				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: data.AppURI(app), Principal: "*",
 					Level: api.LevelUse, CreatedBy: "system:magpie"}); err != nil {
 					return err
 				}
@@ -300,7 +266,7 @@ func (d *Data) Install(ctx context.Context, app string, decl Declarations) error
 
 // apply makes the declared collections, in a transaction holding the
 // app's lock.
-func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef) error {
+func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []data.CollectionDef) error {
 	// Entity schemes are unique across apps.
 	rows, err := tx.Query(ctx, `SELECT app, c->'entity'->>'scheme' FROM magpie.app_schemas, jsonb_array_elements(collections) c
 		WHERE app <> $1 AND c->'entity'->>'scheme' IS NOT NULL`, app)
@@ -328,14 +294,14 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 	if err != nil {
 		return err
 	}
-	var diffs []Difference
+	var diffs []data.Difference
 	for _, s := range stored {
 		found := false
 		for _, n := range defs {
 			found = found || n.Name == s.Name
 		}
 		if !found {
-			diffs = append(diffs, Difference{s.Name, "", "was removed; declare it again, or prune it once it holds no rows"})
+			diffs = append(diffs, data.Difference{Collection: s.Name, Field: "", Description: "was removed; declare it again, or prune it once it holds no rows"})
 		}
 	}
 	type step struct {
@@ -345,7 +311,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 	var steps []step
 	for _, def := range defs {
 		nc := newCollection(app, def)
-		var old *CollectionDef
+		var old *data.CollectionDef
 		for i := range stored {
 			if stored[i].Name == def.Name {
 				old = &stored[i]
@@ -364,13 +330,13 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 		for i, x := range diffs {
 			msgs[i] = x.String()
 		}
-		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways a declaration cannot make: %s",
+		return &data.SchemaError{Differences: diffs, Message: fmt.Sprintf("the collections of %s changed in ways a declaration cannot make: %s",
 			app, strings.Join(msgs, "; "))}
 	}
-	if stored != nil && sameDefs(stored, defs) {
+	if stored != nil && data.SameDefs(stored, defs) {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quote(Schema(app))); err != nil {
+	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quote(data.Schema(app))); err != nil {
 		return err
 	}
 	for _, s := range steps {
@@ -409,27 +375,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []Collecti
 	return saveStored(ctx, tx, app, defs)
 }
 
-// SchemaError lists the changes Install cannot make without steps (Alter).
-type SchemaError struct {
-	Differences []Difference
-	msg         string
-}
-
-func (e *SchemaError) Error() string {
-	if e.msg != "" {
-		return e.msg
-	}
-	msgs := make([]string, len(e.Differences))
-	for i, x := range e.Differences {
-		msgs[i] = x.String()
-	}
-	return strings.Join(msgs, "; ")
-}
-
-// Unwrap makes it an api.ErrPrecondition.
-func (e *SchemaError) Unwrap() error { return api.ErrPrecondition }
-
-func loadStored(ctx context.Context, q pgx.Tx, app string) ([]CollectionDef, error) {
+func loadStored(ctx context.Context, q pgx.Tx, app string) ([]data.CollectionDef, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, "SELECT collections FROM magpie.app_schemas WHERE app = $1", app).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -438,16 +384,16 @@ func loadStored(ctx context.Context, q pgx.Tx, app string) ([]CollectionDef, err
 	if err != nil {
 		return nil, err
 	}
-	defs, err := ParseCollections(raw)
+	defs, err := data.ParseCollections(raw)
 	if defs == nil && err == nil {
-		defs = []CollectionDef{}
+		defs = []data.CollectionDef{}
 	}
 	return defs, err
 }
 
-func saveStored(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef) error {
+func saveStored(ctx context.Context, tx pgx.Tx, app string, defs []data.CollectionDef) error {
 	if defs == nil {
-		defs = []CollectionDef{}
+		defs = []data.CollectionDef{}
 	}
 	raw, err := json.Marshal(defs)
 	if err != nil {
@@ -486,7 +432,7 @@ func reindexSearch(ctx context.Context, tx pgx.Tx, c *Collection) error {
 // stays unless purge is set, which drops its schema with every table in
 // it.
 func (d *Data) Uninstall(ctx context.Context, app string, purge bool) error {
-	if err := ValidApp(app); err != nil {
+	if err := data.ValidApp(app); err != nil {
 		return err
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
@@ -501,7 +447,7 @@ func (d *Data) Uninstall(ctx context.Context, app string, purge bool) error {
 			return err
 		}
 		for _, q := range []string{
-			"DROP SCHEMA IF EXISTS " + quote(Schema(app)) + " CASCADE",
+			"DROP SCHEMA IF EXISTS " + quote(data.Schema(app)) + " CASCADE",
 			"DELETE FROM magpie.app_schemas WHERE app = $1",
 			"DELETE FROM magpie.sequences WHERE app = $1",
 			"DELETE FROM magpie.history WHERE app = $1",
@@ -543,9 +489,6 @@ func (d *Data) Run(ctx context.Context) error {
 	}
 }
 
-// FeedRetention is how long the change feed keeps changes.
-const FeedRetention = 7 * 24 * time.Hour
-
 func (d *Data) upkeep(ctx context.Context) error {
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -554,7 +497,7 @@ func (d *Data) upkeep(ctx context.Context) error {
 	}
 	err := dbtx.Begin(cctx, d.o.Pool, func(cctx context.Context, tx pgx.Tx) error {
 		var through *int64
-		if err := tx.QueryRow(cctx, "SELECT max(seq) FROM magpie.changes WHERE at < $1", time.Now().Add(-FeedRetention)).Scan(&through); err != nil || through == nil {
+		if err := tx.QueryRow(cctx, "SELECT max(seq) FROM magpie.changes WHERE at < $1", time.Now().Add(-data.FeedRetention)).Scan(&through); err != nil || through == nil {
 			return err
 		}
 		if _, err := tx.Exec(cctx, "DELETE FROM magpie.changes WHERE seq <= $1", *through); err != nil {
@@ -566,7 +509,7 @@ func (d *Data) upkeep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cs, err := d.Collections(cctx, "")
+	cs, err := d.collections(cctx, "")
 	if err != nil {
 		return err
 	}
@@ -583,8 +526,8 @@ func (d *Data) upkeep(ctx context.Context) error {
 
 // Declared returns the collections an app declared, installed or not: nil
 // when it declared none.
-func (d *Data) Declared(ctx context.Context, app string) ([]CollectionDef, error) {
-	var out []CollectionDef
+func (d *Data) Declared(ctx context.Context, app string) ([]data.CollectionDef, error) {
+	var out []data.CollectionDef
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		out, err = loadStored(ctx, tx, app)
@@ -614,10 +557,10 @@ func (d *Data) DropEmpty(ctx context.Context, app, name string) error {
 			return err
 		}
 		if rows {
-			return &SchemaError{Differences: []Difference{{Collection: name, Description: "holds rows, so it is not dropped"}},
-				msg: fmt.Sprintf("collection %s of %s holds rows; remove the app with purge to drop them", name, app)}
+			return &data.SchemaError{Differences: []data.Difference{{Collection: name, Description: "holds rows, so it is not dropped"}},
+				Message: fmt.Sprintf("collection %s of %s holds rows; remove the app with purge to drop them", name, app)}
 		}
-		if defs, err = applyStep(ctx, tx, app, defs, Step{Op: "dropCollection", Collection: name}); err != nil {
+		if defs, err = applyStep(ctx, tx, app, defs, data.Step{Op: "dropCollection", Collection: name}); err != nil {
 			return err
 		}
 		return saveStored(ctx, tx, app, defs)
@@ -643,3 +586,19 @@ func (d *Data) Holds(ctx context.Context, app, name string) (bool, error) {
 	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+newCollection(app, defs[i]).Table+")").Scan(&rows)
 	return rows, err
 }
+
+// Collections describes the declared collections of an app, or of every
+// app for "".
+func (d *Data) Collections(ctx context.Context, app string) ([]data.Info, error) {
+	cs, err := d.collections(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]data.Info, len(cs))
+	for i, c := range cs {
+		out[i] = c.Info()
+	}
+	return out, nil
+}
+
+var _ data.Storage = (*Data)(nil)

@@ -14,7 +14,6 @@ var waiting = map[string]string{
 	"documents":  "mono#95 moves the apps onto the primitives",
 	"issues":     "mono#95 moves the apps onto the primitives",
 	"messages":   "mono#95 moves the apps onto the primitives",
-	"data":       "mono#92's second step",
 	"sources":    "mono#92's second step",
 	"parts":      "mono#92's second step: it hands the pool to the parts above",
 	"cmd/devhub": "mono#92's second step",

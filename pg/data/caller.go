@@ -11,14 +11,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // SpaceURI is a space's resource.
 func SpaceURI(id [16]byte) string { return "space://" + hex.EncodeToString(id[:]) }
-
-// AppURI is an app's resource, the container of its global rows.
-func AppURI(app string) string { return "app://" + app }
 
 // RowURI is the resource of a row of a global collection.
 func RowURI(app, collection string, id [16]byte) string {
@@ -125,7 +123,7 @@ func (d *Data) levelOn(ctx context.Context, w who, resource string) (api.Level, 
 
 // checkCollection refuses a caller a collection is not for.
 func (d *Data) checkCollection(c *Collection, w who) error {
-	if c.Def.access().Admin && !w.admin && (!w.own || w.Principal != "node:"+c.App) {
+	if c.Def.AccessOf().Admin && !w.admin && (!w.own || w.Principal != "node:"+c.App) {
 		return fmt.Errorf("the collection %s.%s is for administrators: %w", c.App, c.Def.Name, api.ErrDenied)
 	}
 	return nil
@@ -136,19 +134,19 @@ func (d *Data) rowLevel(ctx context.Context, c *Collection, w who, space, user *
 	if w.all {
 		return api.LevelManage, nil
 	}
-	switch c.Def.scope() {
-	case ScopeSpace:
+	switch c.Def.ScopeOf() {
+	case data.ScopeSpace:
 		if space == nil {
 			return api.LevelNone, nil
 		}
 		return d.levelOn(ctx, w, SpaceURI(*space))
-	case ScopeUser:
+	case data.ScopeUser:
 		if user != nil && w.user != nil && *user == *w.user {
 			return api.LevelManage, nil
 		}
 		return api.LevelNone, nil
 	}
-	a, err := d.levelOn(ctx, w, AppURI(c.App))
+	a, err := d.levelOn(ctx, w, data.AppURI(c.App))
 	if err != nil {
 		return 0, err
 	}
@@ -166,8 +164,8 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 		}
 		return n
 	}
-	switch c.Def.scope() {
-	case ScopeSpace:
+	switch c.Def.ScopeOf() {
+	case data.ScopeSpace:
 		if len(spaces) == 0 {
 			if w.all {
 				return "TRUE", nil
@@ -186,7 +184,7 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 			return "FALSE", nil
 		}
 		return col("space_id") + " = ANY(" + a.add(ok) + "::uuid[])", nil
-	case ScopeUser:
+	case data.ScopeUser:
 		if w.all && w.user == nil {
 			return "TRUE", nil
 		}
@@ -198,7 +196,7 @@ func (d *Data) scopeSQL(ctx context.Context, c *Collection, w who, spaces [][16]
 	if w.all {
 		return "TRUE", nil
 	}
-	lv, err := d.levelOn(ctx, w, AppURI(c.App))
+	lv, err := d.levelOn(ctx, w, data.AppURI(c.App))
 	if err != nil {
 		return "", err
 	}
