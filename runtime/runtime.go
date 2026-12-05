@@ -30,7 +30,8 @@ import (
 
 // Options configure a Runtime.
 type Options struct {
-	Platform api.Facilities
+	// Platform runs the plugins' jobs.
+	Platform interface{ Jobs() api.Jobs }
 	// PlatformFacets builds the platform's facets that plugins call on
 	// the extension host's pipe, with the caller that reads the call's
 	// token: facets.Build(facets.Deps{..., Caller: caller}).

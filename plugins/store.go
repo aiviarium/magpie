@@ -3,19 +3,13 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/api/plugindef"
-	"github.com/aiviarium/rookery/platform/internal/dbtx"
 )
 
 // Record is an installed plugin: the one record Rookery keeps of it.
@@ -208,119 +202,4 @@ func (m *MemoryStore) Save(_ context.Context, r Record, docs [][]byte) error {
 	m.putLocked(r)
 	m.addInterfacesLocked(r.ID, docs)
 	return nil
-}
-
-// PGStore is a Store in Postgres: rookery.plugins and rookery.web_keys
-// (migration 0170).
-type PGStore struct{ Pool *pgxpool.Pool }
-
-const recordCols = "id, dir, source, source_commit, version, manifest, definition, enabled, problem, installed_at, updated_at"
-
-func scanRecord(row pgx.Row) (Record, error) {
-	var r Record
-	err := row.Scan(&r.ID, &r.Dir, &r.Source, &r.Commit, &r.Version, &r.Manifest, &r.Definition, &r.Enabled, &r.Problem, &r.InstalledAt, &r.UpdatedAt)
-	return r, err
-}
-
-func (s *PGStore) List(ctx context.Context) ([]Record, error) {
-	rows, err := dbtx.On(ctx, s.Pool).Query(ctx, "SELECT "+recordCols+" FROM rookery.plugins ORDER BY id")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Record
-	for rows.Next() {
-		r, err := scanRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (s *PGStore) Get(ctx context.Context, id string) (Record, error) {
-	r, err := scanRecord(dbtx.On(ctx, s.Pool).QueryRow(ctx, "SELECT "+recordCols+" FROM rookery.plugins WHERE id = $1", id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Record{}, fmt.Errorf("plugin %s: %w", id, api.ErrNotFound)
-	}
-	return r, err
-}
-
-func (s *PGStore) Put(ctx context.Context, r Record) error {
-	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, `INSERT INTO rookery.plugins (id, dir, source, source_commit, version, manifest, definition, enabled, problem)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (id) DO UPDATE SET dir = $2, source = $3, source_commit = $4, version = $5, manifest = $6,
-			definition = $7, enabled = $8, problem = $9, updated_at = now()`,
-		r.ID, r.Dir, r.Source, r.Commit, r.Version, r.Manifest, r.Definition, r.Enabled, r.Problem)
-	return err
-}
-
-func (s *PGStore) Delete(ctx context.Context, id string) error {
-	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, "DELETE FROM rookery.plugins WHERE id = $1", id)
-	return err
-}
-
-func (s *PGStore) SetProblem(ctx context.Context, id, problem string) error {
-	_, err := dbtx.On(ctx, s.Pool).Exec(ctx, "UPDATE rookery.plugins SET problem = $2, updated_at = now() WHERE id = $1", id, problem)
-	return err
-}
-
-func (s *PGStore) Key(ctx context.Context, name string) ([]byte, bool, error) {
-	var b []byte
-	err := dbtx.On(ctx, s.Pool).QueryRow(ctx, "SELECT sealed FROM rookery.web_keys WHERE name = $1", name).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
-	return b, err == nil, err
-}
-
-func (s *PGStore) AddKey(ctx context.Context, name string, sealed []byte) ([]byte, error) {
-	if _, err := dbtx.On(ctx, s.Pool).Exec(ctx, "INSERT INTO rookery.web_keys (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
-		name, sealed); err != nil {
-		return nil, err
-	}
-	b, _, err := s.Key(ctx, name)
-	return b, err
-}
-
-func (s *PGStore) Interfaces(ctx context.Context, plugin string) ([][]byte, error) {
-	rows, err := dbtx.On(ctx, s.Pool).Query(ctx, "SELECT document FROM rookery.plugin_interfaces WHERE plugin = $1 ORDER BY seq", plugin)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out [][]byte
-	for rows.Next() {
-		var doc []byte
-		if err := rows.Scan(&doc); err != nil {
-			return nil, err
-		}
-		out = append(out, doc)
-	}
-	return out, rows.Err()
-}
-
-func (s *PGStore) AddInterfaces(ctx context.Context, plugin string, docs [][]byte) error {
-	for _, doc := range docs {
-		if len(doc) == 0 {
-			continue
-		}
-		sum := sha256.Sum256(doc)
-		if _, err := dbtx.On(ctx, s.Pool).Exec(ctx,
-			"INSERT INTO rookery.plugin_interfaces (plugin, digest, document) VALUES ($1, $2, $3) ON CONFLICT (plugin, digest) DO NOTHING",
-			plugin, sum[:], doc); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *PGStore) Save(ctx context.Context, r Record, docs [][]byte) error {
-	return dbtx.Begin(ctx, s.Pool, func(ctx context.Context, _ pgx.Tx) error {
-		if err := s.Put(ctx, r); err != nil {
-			return err
-		}
-		return s.AddInterfaces(ctx, r.ID, docs)
-	})
 }
