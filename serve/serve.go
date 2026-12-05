@@ -125,7 +125,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	p, err := parts.Open(ctx, parts.Options{Storages: storages, Pool: st.Pool(), Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
+	p, err := parts.Open(ctx, parts.Options{Storages: storages, Platform: st, Key: key, Signals: st, DataDir: c.DataDir,
 		SettingsDefaults: c.Settings.Defaults, SettingsFixed: c.Settings.Fixed, Log: log})
 	if err != nil {
 		return err

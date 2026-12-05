@@ -24,15 +24,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/sparrow/go/admin"
 	"github.com/aiviarium/sparrow/go/adminiface"
@@ -130,7 +127,7 @@ func run(ctx context.Context, opts options) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	dbURL, drop, err := freshDatabase(ctx, opts.postgres)
+	dbURL, drop, err := pgtest.Fresh(ctx, opts.postgres)
 	if err != nil {
 		return err
 	}
@@ -313,32 +310,6 @@ func defineSlice(ctx context.Context, connect func(context.Context, *node.Node, 
 		return err
 	}
 	return ac.Confirm(ctx, rev)
-}
-
-// freshDatabase creates a database on the server and returns its URL and
-// the function that drops it.
-func freshDatabase(ctx context.Context, server string) (string, func(), error) {
-	u, err := url.Parse(server)
-	if err != nil {
-		return "", nil, fmt.Errorf("the Postgres address: %w", err)
-	}
-	conn, err := pgx.Connect(ctx, server)
-	if err != nil {
-		return "", nil, fmt.Errorf("cannot reach Postgres at %s (is make pg-up running?): %w", u.Redacted(), err)
-	}
-	name := "magpie_devhub_" + token()[:12]
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		conn.Close(ctx)
-		return "", nil, err
-	}
-	db := *u
-	db.Path = "/" + name
-	return db.String(), func() {
-		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = conn.Exec(c, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-		conn.Close(c)
-	}, nil
 }
 
 // ticketAuth accepts a Web Profile ticket in Hello as ["bearer", ticket].

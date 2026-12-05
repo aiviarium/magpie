@@ -11,6 +11,9 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/data"
+	"github.com/aiviarium/magpie/documents"
+	"github.com/aiviarium/magpie/issues"
+	"github.com/aiviarium/magpie/messages"
 	"github.com/aiviarium/magpie/parts"
 	"github.com/aiviarium/magpie/pg/apps"
 	"github.com/aiviarium/magpie/pg/blobs"
@@ -30,5 +33,8 @@ func Storages(pool *pgxpool.Pool, platform api.Facilities, signals data.Signals,
 	return parts.Storages{Data: d, Apps: apps.Storage{Pool: pool}, Blobs: blobs.Storage{Pool: pool}, Entities: entities.Storage{Pool: pool}, Settings: settings.Storage{Pool: pool},
 		Sources: func(d sources.Deps) (sources.Storage, error) {
 			return pgsources.New(pgsources.Options{Pool: pool, Platform: d.Platform, Entities: d.Entities, Signals: d.Signals, Log: d.Log})
-		}}, nil
+		},
+		Documents: func(o documents.Options) (*documents.Documents, error) { o.Pool = pool; return documents.New(o) },
+		Issues:    func(o issues.Options) (*issues.Issues, error) { o.Pool = pool; return issues.New(o) },
+		Messages:  func(o messages.Options) (*messages.Messages, error) { o.Pool = pool; return messages.New(o) }}, nil
 }

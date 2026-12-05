@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/apps"
 	"github.com/aiviarium/magpie/blobs"
@@ -36,13 +34,16 @@ type Storages struct {
 	Settings settings.Storage
 	// Sources is made once the entities are.
 	Sources func(sources.Deps) (sources.Storage, error)
+	// The apps reach their tables themselves until mono#95 moves them onto
+	// the primitives: the backend makes them with its database.
+	Documents func(documents.Options) (*documents.Documents, error)
+	Issues    func(issues.Options) (*issues.Issues, error)
+	Messages  func(messages.Options) (*messages.Messages, error)
 }
 
 // Options configure Open.
 type Options struct {
 	Storages Storages
-	// Pool is the database of the parts that reach it themselves still.
-	Pool     *pgxpool.Pool
 	Platform api.Facilities
 	Key      *seal.Key
 	// Signals wakes live queries and the change feed
@@ -73,8 +74,8 @@ type Parts struct {
 // Open builds every part. It starts nothing; Background is their
 // background work.
 func Open(ctx context.Context, o Options) (*Parts, error) {
-	if o.Pool == nil || o.Platform == nil || o.Key == nil {
-		return nil, errors.New("parts: the parts need a pool, the facilities and the sealing key")
+	if o.Platform == nil || o.Key == nil {
+		return nil, errors.New("parts: the parts need the facilities and the sealing key")
 	}
 	if o.DataDir == "" {
 		return nil, errors.New("parts: the parts need a data directory, for blobs")
@@ -119,17 +120,17 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		return
 	})
 	step("documents", func() (e error) {
-		p.Documents, e = documents.New(documents.Options{Pool: o.Pool, Platform: o.Platform, Entities: p.Entities,
+		p.Documents, e = o.Storages.Documents(documents.Options{Platform: o.Platform, Entities: p.Entities,
 			Log: log.With("part", "documents")})
 		return
 	})
 	step("issues", func() (e error) {
-		p.Issues, e = issues.New(issues.Options{Pool: o.Pool, Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
+		p.Issues, e = o.Storages.Issues(issues.Options{Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
 			Documents: p.Documents, Signals: o.Signals, Log: log.With("part", "issues")})
 		return
 	})
 	step("messages", func() (e error) {
-		p.Messages, e = messages.New(messages.Options{Pool: o.Pool, Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
+		p.Messages, e = o.Storages.Messages(messages.Options{Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
 			Signals: o.Signals, Log: log.With("part", "messages")})
 		return
 	})
