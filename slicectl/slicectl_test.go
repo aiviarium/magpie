@@ -127,10 +127,7 @@ func TestSliceController(t *testing.T) {
 	}
 
 	// A member reaches magpie.users; someone in no group does not see it.
-	mo := e.Client(hubtest.MemberToken)
-	if !hubtest.Sees(mo, "magpie.users") {
-		t.Fatal("a member does not see magpie.users")
-	}
+	mo := e.ClientSeeing(hubtest.MemberToken, "magpie.users")
 	if _, err := mo.Call(e.Ctx, "magpie.users", "Users.me", nil); err != nil {
 		t.Fatalf("a member calls magpie.users: %v", err)
 	}
@@ -174,9 +171,7 @@ func TestSliceController(t *testing.T) {
 	if after, _ := sc.Get(e.Ctx); after.Revision != before.Revision {
 		t.Fatalf("a restart committed revision %d after %d", after.Revision, before.Revision)
 	}
-	if !hubtest.Sees(e.Client(hubtest.MemberToken), "magpie.users") {
-		t.Fatal("a member does not see magpie.users after a restart")
-	}
+	e.ClientSeeing(hubtest.MemberToken, "magpie.users")
 }
 
 // A node whose connection closes as it dials in has no session: the

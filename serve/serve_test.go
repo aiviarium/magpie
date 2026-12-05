@@ -87,7 +87,7 @@ func TestServe(t *testing.T) {
 	}
 	stop := start()
 
-	mo := h.Client(hubtest.MemberToken)
+	mo := h.ClientSeeing(hubtest.MemberToken, "magpie.spaces")
 	if _, err := mo.Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
 		t.Fatalf("a member lists spaces: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestServe(t *testing.T) {
 	if after, err := sc.Get(ctx); err != nil || after.Revision != before.Revision {
 		t.Fatalf("a restart committed the slice again: %v %v", after, err)
 	}
-	if _, err := h.Client(hubtest.MemberToken).Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
+	if _, err := h.ClientSeeing(hubtest.MemberToken, "magpie.spaces").Call(ctx, "magpie.spaces", "Spaces.list", nil); err != nil {
 		t.Fatalf("a member lists spaces after a restart: %v", err)
 	}
 }
