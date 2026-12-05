@@ -29,21 +29,23 @@ func runServerInstall(ctx context.Context, e *Env, args []string) error {
 	fs.BoolVar(&a.NoLiveDocuments, "no-live-documents", false, "do not install Bun: the live methods of documents answer unavailable")
 	fs.StringVar(&a.IssuerID, "issuer-id", "", "the issuer whose groups admin and member administer and use Magpie, unless --admin-group and --member-group are given")
 	fs.BoolVar(&a.OwnHub, "own-hub", false, "install a Sparrow hub here, from its newest release that suits this Magpie, instead of joining one")
-	fs.StringVar(&a.Host, "host", "", "with --own-hub: the DNS name or address people reach this server at")
+	fs.BoolVar(&a.SignIn, "sign-in", false, "with --hub: serve Magpie's own sign-in here too, for the hub to trust (on by default with --own-hub)")
+	fs.StringVar(&a.Host, "host", "", "with --own-hub or --sign-in: the DNS name or address people reach this server at")
 	fs.IntVar(&a.HubPort, "hub-port", 0, "with --own-hub: the hub's port (default 4443)")
-	fs.IntVar(&a.SignInPort, "sign-in-port", 0, "with --own-hub: the port of Magpie's own sign-in (default 8443)")
-	fs.StringVar(&a.TLSCert, "tls-cert", "", "with --own-hub: a certificate for --host, for the hub and the sign-in; without it they make their own")
-	fs.StringVar(&a.TLSKey, "tls-key", "", "with --own-hub: the key of --tls-cert")
+	fs.IntVar(&a.SignInPort, "sign-in-port", 0, "with --own-hub or --sign-in: the port of Magpie's own sign-in (default 8443)")
+	fs.StringVar(&a.TLSCert, "tls-cert", "", "with --own-hub or --sign-in: a certificate for --host, for the hub and the sign-in; without it they make their own")
+	fs.StringVar(&a.TLSKey, "tls-key", "", "the key of --tls-cert")
 	fs.BoolVar(&a.NoSignIn, "no-sign-in", false, "with --own-hub: leave Magpie's own sign-in off and trust --oidc-issuer instead")
 	fs.StringVar(&a.OIDCIssuer, "oidc-issuer", "", "with --own-hub --no-sign-in: the OpenID issuer the hub trusts, named --issuer-id")
 	fs.StringVar(&a.SparrowURL, "sparrow-url", "", "with --own-hub: a mirror of Sparrow's releases (URL/latest, URL/TAG/FILE) for a server without GitHub")
-	var admins, members list
+	var admins, members, redirects list
+	fs.Var(&redirects, "redirect", "with the sign-in: a redirect besides loopback ones that people may sign in to, such as a web client's https://HOST:PORT/; repeatable")
 	fs.Var(&admins, "admin-group", "a group that administers Magpie, group:NAME@ISSUER; repeatable")
 	fs.Var(&members, "member-group", "a group that uses Magpie, group:NAME@ISSUER; repeatable")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	a.AdminGroups, a.MemberGroups = admins, members
+	a.AdminGroups, a.MemberGroups, a.Redirects = admins, members, redirects
 	if !*plan && os.Geteuid() != 0 {
 		return errors.New("installing a server needs root: run it with sudo")
 	}
