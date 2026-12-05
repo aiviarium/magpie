@@ -14,13 +14,12 @@ One Go module, `github.com/aiviarium/magpie`, at the root.
 | `cmd/magpie/`, `cli/` | The `magpie` program and its commands |
 | `config/`, `serve/`, `slicectl/` | `server.json`; `magpie serve`, which opens everything and serves the local socket; the controller of Magpie's slice of the hub's document, which dials in as node magpie |
 | `signin/` | Magpie's own sign-in: the OpenID Connect issuer on `zitadel/oidc`, accounts, invites, passwords, sessions, rate limits and lockout, its TLS, and the pages in `signin/web/` |
-| `store/` | Postgres: the pool, the migrations and the schema |
+| `pg/` | The Postgres backend, the only code that reaches Postgres: the facilities (`pg/store`), each part's `Storage` (`pg/<part>`), the migrations (`pg/migrations`), transactions (`pg/dbtx`), and `pg/pgtest`, a database per test cloned from a migrated template. `internal/deprule` keeps `pgx` inside it |
 | `facets/` | The Sparrow facets that serve it all |
 | `interfaces/` | The interface definitions (`idl`, `conform`), and `cmd/gen`, which writes `vectors/`, `docs/` and `packages/api/src/index.ts` from them |
 | `packages/api/` | The generated TypeScript package for clients |
 | `packages/replica/`, `replica/` | The live documents' Yjs replica in TypeScript, and the Go side that runs its embedded bundle (`replica/bundle`, `make replica-bundle`) on Bun over a stdio pipe |
-| `internal/` | Helpers: transactions, ids, names, ranks, signals, and `hubtest`, a Sparrow hub in memory for tests |
-| `pgtest/` | A database per test, cloned from a migrated template |
+| `internal/` | Helpers: ids, names, ranks, signals, and `hubtest`, a Sparrow hub in memory for tests |
 
 ## Building and testing
 

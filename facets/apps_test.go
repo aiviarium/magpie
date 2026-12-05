@@ -3,6 +3,8 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
+	pgapps "github.com/aiviarium/magpie/pg/apps"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"testing"
 	"time"
 
@@ -17,10 +19,10 @@ import (
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
-	"github.com/aiviarium/magpie/store"
 )
 
 // magpie.apps: node:shop declares app shop. ada is the administrator,
@@ -59,11 +61,11 @@ func newAppsEnv(t *testing.T) appsEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	se, err := settings.New(settings.Options{Pool: st.Pool(), Key: key, Builtin: settings.Magpie})
+	se, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: st.Pool()}, Key: key, Builtin: settings.Magpie})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := apps.New(apps.Options{Pool: st.Pool(), Data: d, Settings: se})
+	a, err := apps.New(apps.Options{Storage: pgapps.Storage{Pool: st.Pool()}, Data: d, Settings: se})
 	if err != nil {
 		t.Fatal(err)
 	}

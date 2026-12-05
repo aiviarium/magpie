@@ -22,11 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/ids"
 )
 
@@ -64,9 +60,25 @@ type Put struct {
 	By          string
 }
 
+// Storage keeps the blobs' records; the files are the package's own.
+type Storage interface {
+	// Insert records b and sets its CreatedAt. place puts its file where
+	// it goes; it runs while no other blob with the same bytes is
+	// inserted or deleted, and when it fails nothing is recorded.
+	Insert(ctx context.Context, b *Blob, place func() error) error
+	// Get answers a blob's record; api.ErrNotFound when there is none.
+	Get(ctx context.Context, id [16]byte) (Blob, error)
+	// Delete removes a blob's record and answers whether there was one.
+	// When no other blob has the same bytes it calls last, under the same
+	// exclusion as Insert's place.
+	Delete(ctx context.Context, id [16]byte, last func(sum []byte)) (bool, error)
+	// WithSHA256 answers the blobs with these bytes, oldest first.
+	WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error)
+}
+
 // Options configure Blobs.
 type Options struct {
-	Pool *pgxpool.Pool
+	Storage Storage
 	// Dir holds the files. It is made when missing.
 	Dir string
 	// MaxSize is the largest blob (default DefaultMaxSize).
@@ -78,8 +90,8 @@ type Blobs struct{ o Options }
 
 // Open makes Blobs over a directory.
 func Open(o Options) (*Blobs, error) {
-	if o.Pool == nil || o.Dir == "" {
-		return nil, errors.New("blobs: a pool and a directory are required")
+	if o.Storage == nil || o.Dir == "" {
+		return nil, errors.New("blobs: the storage and a directory are required")
 	}
 	if o.MaxSize == 0 {
 		o.MaxSize = DefaultMaxSize
@@ -135,19 +147,10 @@ func (b *Blobs) Put(ctx context.Context, p Put, r io.Reader) (Blob, error) {
 		return Blob{}, err
 	}
 	out := Blob{ID: ids.New(), Name: p.Name, ContentType: p.ContentType, Size: uint64(n), SHA256: sum, CreatedBy: p.By}
-	// Under the hash's lock, so a delete of another blob with the same
-	// bytes never removes the file this one needs.
-	err = dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `INSERT INTO magpie.blobs (id, sha256, size, content_type, name, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`, out.ID, sum, n, out.ContentType, out.Name, out.CreatedBy).Scan(&out.CreatedAt); err != nil {
-			return err
-		}
-		// The same bytes, so replacing a file that is there changes nothing.
-		return os.Rename(tmp.Name(), dst)
-	})
+	// A delete of another blob with the same bytes never removes the file
+	// this one needs; the same bytes, so replacing a file that is there
+	// changes nothing.
+	err = b.o.Storage.Insert(ctx, &out, func() error { return os.Rename(tmp.Name(), dst) })
 	return out, err
 }
 
@@ -165,15 +168,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 
 // Get returns what a blob is.
 func (b *Blobs) Get(ctx context.Context, id [16]byte) (Blob, error) {
-	out := Blob{ID: id}
-	var size int64
-	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, created_at FROM magpie.blobs WHERE id = $1", id).
-		Scan(&out.SHA256, &size, &out.ContentType, &out.Name, &out.CreatedBy, &out.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("%w: no blob %s", api.ErrNotFound, ids.Hex(id))
-	}
-	out.Size = uint64(size)
-	return out, err
+	return b.o.Storage.Get(ctx, id)
 }
 
 // Open returns a reader of length bytes of a blob from offset; a length
@@ -199,33 +194,7 @@ func (b *Blobs) Open(blob Blob, offset, length uint64) (io.ReadCloser, uint64, e
 // Delete removes a blob, and its file once no other blob has the same
 // bytes. It answers whether there was one.
 func (b *Blobs) Delete(ctx context.Context, id [16]byte) (bool, error) {
-	found := false
-	err := dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		var sum []byte
-		if err := tx.QueryRow(ctx, "SELECT sha256 FROM magpie.blobs WHERE id = $1", id).Scan(&sum); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			return err
-		}
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, "DELETE FROM magpie.blobs WHERE id = $1", id)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		found = true
-		var others bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.blobs WHERE sha256 = $1)", sum).Scan(&others); err != nil {
-			return err
-		}
-		if !others {
-			_ = os.Remove(b.file(sum))
-		}
-		return nil
-	})
-	return found, err
+	return b.o.Storage.Delete(ctx, id, func(sum []byte) { _ = os.Remove(b.file(sum)) })
 }
 
 // Sweep removes partial files a crash left behind, older than an hour.
@@ -257,9 +226,5 @@ func (b *Blobs) Run(ctx context.Context) error {
 
 // WithSHA256 returns the blobs whose bytes have this SHA-256, oldest first.
 func (b *Blobs) WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error) {
-	rows, err := dbtx.On(ctx, b.o.Pool).Query(ctx, "SELECT id FROM magpie.blobs WHERE sha256 = $1 ORDER BY created_at, id", sum)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+	return b.o.Storage.WithSHA256(ctx, sum)
 }

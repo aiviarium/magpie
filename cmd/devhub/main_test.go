@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 )
 
 // The dev host starts on a fresh database, prints the line a client's

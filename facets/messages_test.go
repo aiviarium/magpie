@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	pgblobs "github.com/aiviarium/magpie/pg/blobs"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"io"
 	"slices"
 	"strings"
@@ -32,10 +34,10 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/messages"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
-	"github.com/aiviarium/magpie/store"
 )
 
 func TestMessagesImplementsInterface(t *testing.T) {
@@ -102,7 +104,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set, err := settings.New(settings.Options{Pool: st.Pool(), Key: key, Builtin: []settings.Declaration{messages.Setting}})
+	set, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: st.Pool()}, Key: key, Builtin: []settings.Declaration{messages.Setting}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bl, err := blobs.Open(blobs.Options{Pool: st.Pool(), Dir: t.TempDir(), MaxSize: 1 << 20})
+	bl, err := blobs.Open(blobs.Options{Storage: pgblobs.Storage{Pool: st.Pool()}, Dir: t.TempDir(), MaxSize: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

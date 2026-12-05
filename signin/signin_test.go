@@ -24,10 +24,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
-	"github.com/aiviarium/magpie/store"
+	"github.com/aiviarium/magpie/pg/store"
 )
 
 const issuerID = "login.example.test"

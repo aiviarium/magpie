@@ -8,7 +8,7 @@ import (
 	"github.com/aiviarium/sparrow/go/status"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // LiveEvent is one event of a live query: exactly one field is set.

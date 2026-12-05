@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"slices"
 	"testing"
 	"time"
@@ -26,10 +27,10 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/issues"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
+	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
-	"github.com/aiviarium/magpie/store"
 )
 
 func TestIssuesImplementsInterface(t *testing.T) {
@@ -93,7 +94,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set, err := settings.New(settings.Options{Pool: st.Pool(), Key: key, Builtin: []settings.Declaration{issues.Setting}})
+	set, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: st.Pool()}, Key: key, Builtin: []settings.Declaration{issues.Setting}})
 	if err != nil {
 		t.Fatal(err)
 	}

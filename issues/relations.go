@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/internal/ids"
 )
 

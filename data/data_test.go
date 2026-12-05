@@ -11,9 +11,9 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/filter"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
-	"github.com/aiviarium/magpie/store"
+	"github.com/aiviarium/magpie/pg/store"
 )
 
 const tasksManifest = `{

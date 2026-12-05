@@ -16,7 +16,7 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/entities"
-	"github.com/aiviarium/magpie/internal/dbtx"
+	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/internal/ids"
 )
 

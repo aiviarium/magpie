@@ -19,9 +19,9 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/events"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/signal"
 	"github.com/aiviarium/magpie/jobs"
+	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/seal"
 )
 

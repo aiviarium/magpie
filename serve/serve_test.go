@@ -22,7 +22,7 @@ import (
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/internal/hubtest"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/serve"
 	"github.com/aiviarium/magpie/slicectl"

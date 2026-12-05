@@ -12,7 +12,7 @@ import (
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/api/apitest"
 	"github.com/aiviarium/magpie/documents"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 )
 
 func TestTables(t *testing.T) {

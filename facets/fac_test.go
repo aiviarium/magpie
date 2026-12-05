@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	pgblobs "github.com/aiviarium/magpie/pg/blobs"
+	pgsettings "github.com/aiviarium/magpie/pg/settings"
 	"io"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
-	"github.com/aiviarium/magpie/pgtest"
+	"github.com/aiviarium/magpie/pg/pgtest"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/settings"
 )
@@ -65,12 +67,12 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	}
 	t.Cleanup(pool.Close)
 	key, _ := seal.ParseKey(seal.Generate())
-	st, err := settings.New(settings.Options{Pool: pool, Key: key})
+	st, err := settings.New(settings.Options{Storage: pgsettings.Storage{Pool: pool}, Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	bl, err := blobs.Open(blobs.Options{Pool: pool, Dir: dir, MaxSize: 1 << 20})
+	bl, err := blobs.Open(blobs.Options{Storage: pgblobs.Storage{Pool: pool}, Dir: dir, MaxSize: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

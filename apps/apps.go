@@ -16,18 +16,32 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/data"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/settings"
 )
 
+// Record is what is kept of an app beside its collections and settings.
+type Record struct {
+	Namespace, Version, DeclaredBy string
+	DeclaredAt                     time.Time
+}
+
+// Storage keeps the apps' records.
+type Storage interface {
+	// Put records an app, or replaces its record, declared now.
+	Put(ctx context.Context, r Record) error
+	// Get answers an app's record; api.ErrNotFound when there is none.
+	Get(ctx context.Context, namespace string) (Record, error)
+	// List answers every record, by namespace.
+	List(ctx context.Context) ([]Record, error)
+	// Delete removes an app's record and answers whether there was one.
+	Delete(ctx context.Context, namespace string) (bool, error)
+}
+
 // Options configure New.
 type Options struct {
-	Pool     *pgxpool.Pool
+	Storage  Storage
 	Data     *data.Data
 	Settings *settings.Settings
 }
@@ -37,8 +51,8 @@ type Apps struct{ o Options }
 
 // New makes Apps.
 func New(o Options) (*Apps, error) {
-	if o.Pool == nil || o.Data == nil || o.Settings == nil {
-		return nil, errors.New("apps: a pool, the data and the settings are required")
+	if o.Storage == nil || o.Data == nil || o.Settings == nil {
+		return nil, errors.New("apps: the storage, the data and the settings are required")
 	}
 	return &Apps{o: o}, nil
 }
@@ -133,9 +147,7 @@ func (a *Apps) Declare(ctx context.Context, d Declaration) (App, error) {
 	if err := a.o.Settings.Declare(ctx, d.Namespace, decls); err != nil {
 		return App{}, err
 	}
-	if _, err := dbtx.On(ctx, a.o.Pool).Exec(ctx, `INSERT INTO magpie.apps (namespace, version, declared_by) VALUES ($1, $2, $3)
-		ON CONFLICT (namespace) DO UPDATE SET version = EXCLUDED.version, declared_by = EXCLUDED.declared_by, declared_at = now()`,
-		d.Namespace, d.Version, d.By); err != nil {
+	if err := a.o.Storage.Put(ctx, Record{Namespace: d.Namespace, Version: d.Version, DeclaredBy: d.By}); err != nil {
 		return App{}, err
 	}
 	return a.Get(ctx, d.Namespace)
@@ -155,32 +167,23 @@ func (a *Apps) check(ns string) error {
 // Get answers one app; ErrNotFound when it never declared itself or was
 // removed.
 func (a *Apps) Get(ctx context.Context, ns string) (App, error) {
-	var out App
-	err := dbtx.On(ctx, a.o.Pool).QueryRow(ctx, "SELECT namespace, version, declared_by, declared_at FROM magpie.apps WHERE namespace = $1", ns).
-		Scan(&out.Namespace, &out.Version, &out.DeclaredBy, &out.DeclaredAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return App{}, fmt.Errorf("%w: no app %s", api.ErrNotFound, ns)
-	}
+	r, err := a.o.Storage.Get(ctx, ns)
 	if err != nil {
 		return App{}, err
 	}
+	out := r.app()
 	return out, a.fill(ctx, &out)
 }
 
 // List answers every app, by namespace.
 func (a *Apps) List(ctx context.Context) ([]App, error) {
-	rows, err := dbtx.On(ctx, a.o.Pool).Query(ctx, "SELECT namespace, version, declared_by, declared_at FROM magpie.apps ORDER BY namespace")
+	rs, err := a.o.Storage.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (App, error) {
-		var x App
-		return x, r.Scan(&x.Namespace, &x.Version, &x.DeclaredBy, &x.DeclaredAt)
-	})
-	if err != nil {
-		return nil, err
-	}
+	out := make([]App, len(rs))
 	for i := range out {
+		out[i] = rs[i].app()
 		if err := a.fill(ctx, &out[i]); err != nil {
 			return nil, err
 		}
@@ -229,7 +232,7 @@ func (a *Apps) Remove(ctx context.Context, ns string, purge bool) (bool, error) 
 	if err := a.check(ns); err != nil {
 		return false, err
 	}
-	tag, err := dbtx.On(ctx, a.o.Pool).Exec(ctx, "DELETE FROM magpie.apps WHERE namespace = $1", ns)
+	had, err := a.o.Storage.Delete(ctx, ns)
 	if err != nil {
 		return false, err
 	}
@@ -239,5 +242,9 @@ func (a *Apps) Remove(ctx context.Context, ns string, purge bool) (bool, error) 
 	if err := a.o.Settings.Forget(ctx, ns, purge); err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	return had, nil
+}
+
+func (r Record) app() App {
+	return App{Namespace: r.Namespace, Version: r.Version, DeclaredBy: r.DeclaredBy, DeclaredAt: r.DeclaredAt}
 }

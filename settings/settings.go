@@ -33,11 +33,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/dyn"
 	"github.com/aiviarium/magpie/seal"
 )
@@ -275,10 +271,42 @@ type Resolved struct {
 	Layers []Layer
 }
 
+// Stored is a value as it is kept: plain as dyn's encoding, or sealed.
+type Stored struct {
+	Value, Sealed []byte
+	Locked        bool
+}
+
+// Storage keeps the declarations apps make and the values set at each
+// layer. A layer is named by its scope and subject (At.Subject).
+type Storage interface {
+	// SetDeclarations replaces an app's declarations with decls, each a
+	// Declaration as JSON by key.
+	SetDeclarations(ctx context.Context, app string, decls map[string][]byte) error
+	// ForgetDeclarations removes an app's declarations; with purge, its
+	// values too.
+	ForgetDeclarations(ctx context.Context, app string, purge bool) error
+	// Declarations answers a namespace's declarations as JSON, by key.
+	Declarations(ctx context.Context, namespace string) ([][]byte, error)
+	// DeclarationCounts answers how many declarations each namespace has.
+	DeclarationCounts(ctx context.Context) (map[string]int, error)
+	// PutValue sets the value of a key at a layer.
+	PutValue(ctx context.Context, namespace, key string, scope Scope, subject string, v Stored, by string) error
+	// DeleteValue takes it away and answers whether there was one.
+	DeleteValue(ctx context.Context, namespace, key string, scope Scope, subject string) (bool, error)
+	// Values answers the values of a namespace's key (of every key when
+	// key is nil) at the layers given, by key and then by
+	// "<scope>|<subject>".
+	Values(ctx context.Context, namespace string, key *string, layers []At) (map[string]map[string]Stored, error)
+	// Ancestors answers a space and the spaces it sits in, the outermost
+	// first; none for a space it does not hold.
+	Ancestors(ctx context.Context, space [16]byte) ([][16]byte, error)
+}
+
 // Options configure Settings.
 type Options struct {
-	Pool *pgxpool.Pool
-	Key  *seal.Key
+	Storage Storage
+	Key     *seal.Key
 	// Builtin are Magpie's own declarations, of namespace magpie.
 	Builtin []Declaration
 	// Deployment and Fixed are the server config's values by key, such as
@@ -303,8 +331,8 @@ type Settings struct {
 
 // New makes Settings.
 func New(o Options) (*Settings, error) {
-	if o.Pool == nil || o.Key == nil {
-		return nil, errors.New("settings: a pool and a sealing key are required")
+	if o.Storage == nil || o.Key == nil {
+		return nil, errors.New("settings: the storage and a sealing key are required")
 	}
 	s := &Settings{o: o, log: o.Log, builtin: map[string]map[string]Declaration{}, config: map[Scope]map[string][]byte{}}
 	if s.log == nil {
@@ -386,22 +414,16 @@ func (s *Settings) Declare(ctx context.Context, app string, ds []Declaration) er
 	if err := CheckDeclarations(app, ds); err != nil {
 		return err
 	}
-	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
+	decls := make(map[string][]byte, len(ds))
+	for _, d := range ds {
+		d.Namespace = app
+		b, err := json.Marshal(d)
+		if err != nil {
 			return err
 		}
-		for _, d := range ds {
-			d.Namespace = app
-			b, err := json.Marshal(d)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", app, d.Key, b); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+		decls[d.Key] = b
+	}
+	return s.o.Storage.SetDeclarations(ctx, app, decls)
 }
 
 // CheckDeclarations checks what an app would declare, as Declare does
@@ -428,14 +450,7 @@ func CheckDeclarations(app string, ds []Declaration) error {
 // Forget removes an app's declarations, as when it is uninstalled. With
 // purge, its values go too.
 func (s *Settings) Forget(ctx context.Context, app string, purge bool) error {
-	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
-		return err
-	}
-	if purge {
-		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_values WHERE namespace = $1", app)
-		return err
-	}
-	return nil
+	return s.o.Storage.ForgetDeclarations(ctx, app, purge)
 }
 
 // Declarations returns a namespace's declarations by key; ErrNotFound when
@@ -448,11 +463,7 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 	for _, d := range b {
 		out = append(out, d)
 	}
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM magpie.setting_decls WHERE namespace = $1", namespace)
-	if err != nil {
-		return nil, err
-	}
-	raws, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	raws, err := s.o.Storage.Declarations(ctx, namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -508,11 +519,7 @@ func ParseDeclarations(b []byte) ([]Declaration, error) {
 // Declared returns what an app declared through Declare, by key, without
 // the built-in declarations: none when it declared nothing.
 func (s *Settings) Declared(ctx context.Context, app string) ([]Declaration, error) {
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM magpie.setting_decls WHERE namespace = $1 ORDER BY key", app)
-	if err != nil {
-		return nil, err
-	}
-	raws, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	raws, err := s.o.Storage.Declarations(ctx, app)
 	if err != nil {
 		return nil, err
 	}
@@ -610,12 +617,7 @@ func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.
 	} else if plain, err = dyn.Marshal(v); err != nil {
 		return err
 	}
-	_, err = dbtx.On(ctx, s.o.Pool).Exec(ctx, `INSERT INTO magpie.setting_values (namespace, key, scope, subject, value, sealed, locked, updated_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (namespace, key, scope, subject)
-		DO UPDATE SET value = EXCLUDED.value, sealed = EXCLUDED.sealed, locked = EXCLUDED.locked, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-		namespace, key, string(at.Scope), at.Subject(), plain, sealed, locked, by)
-	return err
+	return s.o.Storage.PutValue(ctx, namespace, key, at.Scope, at.Subject(), Stored{Value: plain, Sealed: sealed, Locked: locked}, by)
 }
 
 // Reset takes the value at one layer away, so the next one shows through.
@@ -627,9 +629,7 @@ func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (boo
 	if err := at.check(); err != nil {
 		return false, err
 	}
-	tag, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, `DELETE FROM magpie.setting_values WHERE namespace = $1 AND key = $2 AND scope = $3 AND subject = $4`,
-		namespace, key, string(at.Scope), at.Subject())
-	return tag.RowsAffected() > 0, err
+	return s.o.Storage.DeleteValue(ctx, namespace, key, at.Scope, at.Subject())
 }
 
 // Chain is the layers a target resolves through, from the weakest:
@@ -660,15 +660,7 @@ func (s *Settings) Chain(ctx context.Context, t Target) ([]At, error) {
 // ancestors are a space and the spaces it sits in, the outermost first.
 // A space the table does not hold is a chain of its own.
 func (s *Settings) ancestors(ctx context.Context, id [16]byte) ([][16]byte, error) {
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
-			SELECT id, parent, 0 FROM magpie.spaces WHERE id = $1
-			UNION ALL
-			SELECT s.id, s.parent, up.depth + 1 FROM magpie.spaces s JOIN up ON s.id = up.parent WHERE up.depth < 32
-		) SELECT id FROM up ORDER BY depth DESC`, id)
-	if err != nil {
-		return nil, err
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+	out, err := s.o.Storage.Ancestors(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -678,45 +670,16 @@ func (s *Settings) ancestors(ctx context.Context, id [16]byte) ([][16]byte, erro
 	return out, nil
 }
 
-type stored struct {
-	value  []byte
-	sealed []byte
-	locked bool
-}
-
 // values reads the values set on a chain's layers, by key and layer.
-func (s *Settings) values(ctx context.Context, namespace string, key *string, chain []At) (map[string]map[string]stored, error) {
-	scopes, subjects := make([]string, len(chain)), make([]string, len(chain))
-	for i, a := range chain {
-		scopes[i], subjects[i] = string(a.Scope), a.Subject()
-	}
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, `SELECT v.key, v.scope, v.subject, v.value, v.sealed, v.locked
-		FROM magpie.setting_values v JOIN unnest($3::text[], $4::text[]) AS c(scope, subject) ON v.scope = c.scope AND v.subject = c.subject
-		WHERE v.namespace = $1 AND ($2::text IS NULL OR v.key = $2)`, namespace, key, scopes, subjects)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]map[string]stored{}
-	for rows.Next() {
-		var k, sc, subj string
-		var r stored
-		if err := rows.Scan(&k, &sc, &subj, &r.value, &r.sealed, &r.locked); err != nil {
-			return nil, err
-		}
-		if out[k] == nil {
-			out[k] = map[string]stored{}
-		}
-		out[k][sc+"|"+subj] = r
-	}
-	return out, rows.Err()
+func (s *Settings) values(ctx context.Context, namespace string, key *string, chain []At) (map[string]map[string]Stored, error) {
+	return s.o.Storage.Values(ctx, namespace, key, chain)
 }
 
 // resolve walks the chain from the weakest layer: each value set covers
 // the ones before it, and a locked one ends the walk.
-func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Resolved, stored, error) {
+func (s *Settings) resolve(d Declaration, chain []At, set map[string]Stored) (Resolved, Stored, error) {
 	out := Resolved{Declaration: d}
-	var winner stored
+	var winner Stored
 	if d.Default != nil {
 		out.From = ScopeDefault
 		if !d.Secret() {
@@ -735,9 +698,9 @@ func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Re
 				continue
 			}
 		}
-		l := Layer{At: at, Set: ok, Locked: ok && r.locked}
+		l := Layer{At: at, Set: ok, Locked: ok && r.Locked}
 		if ok && !d.Secret() {
-			v, err := dyn.Unmarshal(r.value)
+			v, err := dyn.Unmarshal(r.Value)
 			if err != nil {
 				return out, winner, fmt.Errorf("settings: the value of %s: %w", d.Key, err)
 			}
@@ -748,7 +711,7 @@ func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Re
 			continue
 		}
 		out.From, out.FromAt, out.Value, winner = at.Scope, at, l.Value, r
-		if r.locked {
+		if r.Locked {
 			stopped, out.Locked = true, true
 		}
 	}
@@ -761,10 +724,10 @@ func (s *Settings) resolve(d Declaration, chain []At, set map[string]stored) (Re
 // configValue is the server config's value of a setting at one of its
 // layers, if it has one that fits the declaration. A fixed value is
 // locked.
-func (s *Settings) configValue(d Declaration, sc Scope) (stored, bool) {
+func (s *Settings) configValue(d Declaration, sc Scope) (Stored, bool) {
 	raw, ok := s.config[sc][d.Key]
 	if !ok {
-		return stored{}, false
+		return Stored{}, false
 	}
 	v, err := dyn.Unmarshal(raw)
 	if err == nil {
@@ -774,9 +737,9 @@ func (s *Settings) configValue(d Declaration, sc Scope) (stored, bool) {
 		if _, seen := s.warned.LoadOrStore(string(sc)+"|"+d.Key, true); !seen {
 			s.log.Warn("a value in the server's config does not fit its setting, and is left out", "scope", sc, "key", d.Key, "err", err)
 		}
-		return stored{}, false
+		return Stored{}, false
 	}
-	return stored{value: raw, locked: sc == ScopeFixed}, true
+	return Stored{Value: raw, Locked: sc == ScopeFixed}, true
 }
 
 // Get resolves one setting for a target.
@@ -836,21 +799,12 @@ func (s *Settings) Namespaces(ctx context.Context) ([]Namespace, error) {
 		counts[ns] += len(b)
 	}
 	s.mu.Unlock()
-	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT namespace, count(*) FROM magpie.setting_decls GROUP BY namespace")
+	stored, err := s.o.Storage.DeclarationCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var ns string
-		var n int
-		if err := rows.Scan(&ns, &n); err != nil {
-			return nil, err
-		}
+	for ns, n := range stored {
 		counts[ns] += n
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	out := make([]Namespace, 0, len(counts))
 	for ns, n := range counts {
@@ -891,19 +845,19 @@ func (s *Settings) SecretValue(ctx context.Context, namespace, key string, t Tar
 		return "", false, nil
 	}
 	if r.FromAt.Scope.fromConfig() {
-		v, err := dyn.Unmarshal(w.value)
+		v, err := dyn.Unmarshal(w.Value)
 		if str, isStr := v.(string); err == nil && isStr {
 			return str, true, nil
 		}
 		return "", false, nil
 	}
-	if r.FromAt.Scope == ScopeDefault && w.sealed == nil {
+	if r.FromAt.Scope == ScopeDefault && w.Sealed == nil {
 		if str, isStr := d.Default.(string); isStr {
 			return str, true, nil
 		}
 		return "", false, nil
 	}
-	b, err := s.o.Key.Open(w.sealed, sealContext(namespace, key, r.FromAt))
+	b, err := s.o.Key.Open(w.Sealed, sealContext(namespace, key, r.FromAt))
 	if err != nil {
 		return "", false, fmt.Errorf("settings: opening %s: %w", key, err)
 	}

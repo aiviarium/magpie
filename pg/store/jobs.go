@@ -11,11 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/magpie/api"
-	"github.com/aiviarium/magpie/internal/dbtx"
 	"github.com/aiviarium/magpie/internal/dyn"
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/internal/signal"
 	"github.com/aiviarium/magpie/jobs"
+	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // queue is the jobs.Queue on Postgres. Claims take the oldest ready job
