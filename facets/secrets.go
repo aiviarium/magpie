@@ -13,11 +13,9 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-// magpie.secrets: a namespace's global secrets are its owner's (the
-// plugin, or node:<namespace>) and an administrator's; a person's own are
-// theirs alone, an administrator's included. A plugin's host half reaches
-// its own namespace only, and a person's own secrets there only while it
-// serves that person.
+// magpie.secrets: a namespace's global secrets are its owner's
+// (node:<namespace>) and an administrator's; a person's own are theirs
+// alone, an administrator's included.
 type secretsFacet struct{ base }
 
 func buildSecrets(d Deps) (*node.Facet, error) {
@@ -49,9 +47,6 @@ func (f *secretsFacet) key(c caller, v any) (api.SecretKey, error) {
 	}
 	if k.Namespace == api.MagpieNamespace {
 		return k, ownSecrets()
-	}
-	if err := c.pluginNamespace(k.Namespace); err != nil {
-		return k, err
 	}
 	switch f.t.EnumName(in["scope"]) {
 	case "global":
@@ -85,9 +80,6 @@ func (f *secretsFacet) list(ctx context.Context, call *session.ServerCall, c cal
 	q := api.SecretQuery{Namespace: sval.String(in, "namespace")}
 	if q.Namespace == api.MagpieNamespace {
 		return nil, ownSecrets()
-	}
-	if c.Plugin != "" {
-		q.Namespace = c.Plugin
 	}
 	scope := f.t.EnumName(in["scope"])
 	own := c.ownPrincipal()
@@ -133,12 +125,7 @@ func (f *secretsFacet) get(ctx context.Context, call *session.ServerCall, c call
 	return v, nil
 }
 
-func (c caller) by() string {
-	if c.Plugin != "" && c.Principal == "" {
-		return "plugin:" + c.Plugin
-	}
-	return c.Principal
-}
+func (c caller) by() string { return c.Principal }
 
 func (f *secretsFacet) set(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "SetSecret")

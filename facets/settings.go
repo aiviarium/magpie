@@ -19,15 +19,13 @@ import (
 // magpie.settings: settings resolve for the caller through the layers
 // of the place they read at (settings.Chain). Writes:
 //
-//   - default: the namespace's owner (the plugin, or node:<namespace>) or
+//   - default: the namespace's owner (node:<namespace>) or
 //     an administrator;
 //   - global: an administrator;
 //   - host: an administrator, or those who manage the host;
 //   - space: those who manage the space;
 //   - user: the caller, for themselves;
 //   - member: the caller, for themselves in a space they may view.
-//
-// A plugin's host half reads and writes its own namespace only.
 type settingsFacet struct{ base }
 
 func buildSettings(d Deps) (*node.Facet, error) {
@@ -51,17 +49,9 @@ func (c caller) ownsNamespace(ns string) bool {
 	return n == "" || n == ns
 }
 
-// pluginNamespace refuses a plugin's host half another plugin's namespace.
-func (c caller) pluginNamespace(ns string) error {
-	if c.Plugin != "" && ns != c.Plugin {
-		return session.Errorf(status.PermissionDenied, "the plugin %s reaches its own namespace, not %s", c.Plugin, ns)
-	}
-	return nil
-}
-
 // own is the principal whose own values the caller has, or "".
 func (c caller) ownPrincipal() string {
-	if strings.HasPrefix(c.Principal, "user:") || (strings.HasPrefix(c.Principal, "node:") && c.Plugin == "") {
+	if strings.HasPrefix(c.Principal, "user:") || strings.HasPrefix(c.Principal, "node:") {
 		return c.Principal
 	}
 	return ""
@@ -95,9 +85,6 @@ func (f *settingsFacet) target(ctx context.Context, c caller, in map[string]any)
 // may reports whether the caller may write at a layer: the rules of at
 // without the errors.
 func (f *settingsFacet) may(ctx context.Context, c caller, ns string, a settings.At) bool {
-	if c.pluginNamespace(ns) != nil {
-		return false
-	}
 	switch a.Scope {
 	case settings.ScopeDefault:
 		return c.ownsNamespace(ns)
@@ -199,9 +186,6 @@ func (f *settingsFacet) get(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	ns := sval.String(in, "namespace")
-	if err := c.pluginNamespace(ns); err != nil {
-		return nil, err
-	}
 	t, err := f.target(ctx, c, in)
 	if err != nil {
 		return nil, err
@@ -219,9 +203,6 @@ func (f *settingsFacet) list(ctx context.Context, call *session.ServerCall, c ca
 		return nil, err
 	}
 	ns := sval.String(in, "namespace")
-	if err := c.pluginNamespace(ns); err != nil {
-		return nil, err
-	}
 	t, err := f.target(ctx, c, in)
 	if err != nil {
 		return nil, err
@@ -245,9 +226,6 @@ func (f *settingsFacet) namespaces(ctx context.Context, _ *session.ServerCall, c
 	}
 	out := []any{}
 	for _, n := range ns {
-		if c.pluginNamespace(n.Namespace) != nil {
-			continue
-		}
 		out = append(out, f.mustStruct("SettingNamespace", map[string]any{"namespace": n.Namespace, "count": int64(n.Count)}))
 	}
 	return out, nil
@@ -256,9 +234,6 @@ func (f *settingsFacet) namespaces(ctx context.Context, _ *session.ServerCall, c
 // at reads where a write goes and checks the caller may write there.
 func (f *settingsFacet) at(ctx context.Context, c caller, ns string, in map[string]any) (settings.At, error) {
 	at := settings.At{Scope: settings.Scope(f.t.EnumName(in["scope"]))}
-	if err := c.pluginNamespace(ns); err != nil {
-		return at, err
-	}
 	space := func(l api.Level) error {
 		id, ok := uuidIn(in["space"])
 		if !ok {
@@ -335,9 +310,6 @@ func (f *settingsFacet) changed(ctx context.Context, c caller, ns, key string, a
 		p["host"] = at.Host
 	}
 	src := c.Principal
-	if c.Plugin != "" {
-		src = "plugin:" + c.Plugin
-	}
 	f.d.Platform.Events().Publish(ctx, api.Event{Name: ChangedEvent, At: time.Now().UTC(), Source: src, Payload: p, Audience: aud})
 }
 
@@ -356,9 +328,6 @@ func (f *settingsFacet) set(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	by := c.Principal
-	if c.Plugin != "" {
-		by = "plugin:" + c.Plugin
-	}
 	locked, _ := in["locked"].(bool)
 	err = f.d.Settings.Set(ctx, ns, key, at, v, locked, by)
 	f.auditAt(ctx, c, "settings.set", ns, key, at, err)

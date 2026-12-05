@@ -145,24 +145,18 @@ type usersFacet struct{ base }
 func buildUsers(d Deps) (*node.Facet, error) {
 	f := &usersFacet{newBase(d, interfaces.Users, "magpie.users")}
 	return f.bind(interfaces.Users, "magpie.users", map[string]handler{
-		"Users.me":                f.me,
-		"Users.list":              f.list,
-		"Users.get":               f.get,
-		"Users.search":            f.search,
-		"Users.setDisabled":       f.setDisabled,
-		"Users.updateMe":          f.updateMe,
-		"Groups.groups":           f.groups,
-		"Groups.createGroup":      f.createGroup,
-		"Groups.deleteGroup":      f.deleteGroup,
-		"Groups.addMember":        f.addMember,
-		"Groups.removeMember":     f.removeMember,
-		"Groups.members":          f.members,
-		"Directory.directory":     f.directory,
-		"Directory.accounts":      f.accounts,
-		"Directory.invite":        f.invite,
-		"Directory.setActive":     f.setActive,
-		"Directory.remove":        f.remove,
-		"Directory.resetPassword": f.resetPassword,
+		"Users.me":            f.me,
+		"Users.list":          f.list,
+		"Users.get":           f.get,
+		"Users.search":        f.search,
+		"Users.setDisabled":   f.setDisabled,
+		"Users.updateMe":      f.updateMe,
+		"Groups.groups":       f.groups,
+		"Groups.createGroup":  f.createGroup,
+		"Groups.deleteGroup":  f.deleteGroup,
+		"Groups.addMember":    f.addMember,
+		"Groups.removeMember": f.removeMember,
+		"Groups.members":      f.members,
 	})
 }
 
@@ -435,6 +429,9 @@ func (f *usersFacet) updateMe(ctx context.Context, call *session.ServerCall, c c
 		return nil, err
 	}
 	var ch api.ProfileChange
+	if s, ok := in["name"].(string); ok {
+		ch.Name = &s
+	}
 	if s, ok := in["handle"].(string); ok {
 		ch.Handle = &s
 	}

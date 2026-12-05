@@ -11,29 +11,30 @@ import (
 
 // Attacks on the data layer from a security review.
 
-// A plugin reads another plugin's rows through include, its caller
-// being an administrator.
-func TestAttackIncludeAcrossPlugins(t *testing.T) {
+// An app's node, which holds every row of its own namespace, reads
+// another app's rows through include.
+func TestAttackIncludeAcrossApps(t *testing.T) {
 	e := setup(t)
 	ctx := e.ctx
 	if err := e.d.Install(ctx, "spy", manifestOf(`[{"name": "links", "fields": [{"name": "to", "type": "ref", "to": "task"}]}]`)); err != nil {
 		t.Fatal(err)
 	}
 	secret := e.insert(t, e.ann, api.Values{"title": "secret"})
-	spyForRoot := api.Actor{Plugin: "spy", Principal: "user:root"}
+	spy := api.Actor{Principal: "node:spy"}
 	links := Ref{"spy", "links"}
-	if _, err := e.d.Insert(ctx, spyForRoot, Insert{Collection: links, Space: &e.space, Values: api.Values{"to": "task://" + SpaceURI(secret.ID)[len("space://"):]}}, ""); err != nil {
+	if _, err := e.d.Insert(ctx, spy, Insert{Collection: links, Space: &e.space, Values: api.Values{"to": "task://" + SpaceURI(secret.ID)[len("space://"):]}}, ""); err != nil {
 		t.Fatal(err)
 	}
-	p, err := e.d.Find(ctx, spyForRoot, Query{Collection: links, Include: []string{"to"}})
+	p, err := e.d.Find(ctx, spy, Query{Collection: links, Include: []string{"to"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(p.Rows) != 1 || len(p.Included) != 0 {
-		t.Fatalf("the spy plugin included %+v", p.Included)
+		t.Fatalf("the spy app included %+v", p.Included)
 	}
-	_, err = e.d.Find(ctx, spyForRoot, Query{Collection: e.tasksRef})
-	is(t, err, api.ErrDenied, "a direct read of another plugin's rows")
+	if p, err := e.d.Find(ctx, spy, Query{Collection: e.tasksRef}); err != nil || len(p.Rows) != 0 {
+		t.Fatalf("a direct read of another app's rows: %+v %v", p.Rows, err)
+	}
 	// The administrator, calling themself, includes them.
 	p, err = e.d.Find(ctx, e.root, Query{Collection: links, Include: []string{"to"}})
 	if err != nil || len(p.Included) != 1 {
@@ -94,11 +95,9 @@ func TestAttackLiveChecksLikeFind(t *testing.T) {
 	defer cancel()
 	err := e.d.Live(ctx, e.ann, Query{Collection: Ref{"tasks", "secrets"}, After: "100"}, func(LiveEvent) error { return nil })
 	is(t, err, api.ErrDenied, "live on an administrators' collection")
-	err = e.d.Live(ctx, api.Actor{Plugin: "other"}, Query{Collection: e.tasksRef, After: "1"}, func(LiveEvent) error { return nil })
-	is(t, err, api.ErrDenied, "live on another plugin's collection")
 	// The feed is only the namespace's own.
-	err = e.d.Changes(ctx, api.Actor{Plugin: "other"}, []Ref{e.tasksRef}, nil, func(FeedEvent) error { return nil })
-	is(t, err, api.ErrDenied, "another plugin's feed")
+	err = e.d.Changes(ctx, api.Actor{Principal: "node:other"}, []Ref{e.tasksRef}, nil, func(FeedEvent) error { return nil })
+	is(t, err, api.ErrDenied, "another app's feed")
 }
 
 // Values that try to escape their column.

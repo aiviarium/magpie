@@ -33,12 +33,12 @@ const boardManifest = `{
       {"name": "state", "type": "enum", "values": ["open", "done"], "default": "open"}]}]}`
 
 const (
-	board   = "plugin:board"
-	boardMo = "plugin:board@user:mo@login.example.test"
+	board   = "node:board"
+	boardMo = mo
 )
 
 // newDataEnv serves magpie.data and magpie.spaces over a store, with
-// the board plugin installed. ada is the administrator, mo a person.
+// the board app installed. ada is the administrator, mo a person.
 func newDataEnv(t *testing.T) (*env, *data.Data) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -161,7 +161,7 @@ func TestDataFacet(t *testing.T) {
 		t.Fatalf("mo's spaces %v", l)
 	}
 	kinds := e.must(mo, "magpie.spaces", "Spaces.kinds", nil).([]any)
-	// The plugin's board, then Magpie's own project and team.
+	// The board app's board, then Magpie's own project and team.
 	if len(kinds) != 3 || e.fields("magpie.spaces", "SpaceKind", kinds[0])["kind"] != "board" ||
 		e.fields("magpie.spaces", "SpaceKind", kinds[1])["kind"] != "project" {
 		t.Fatalf("kinds %v", kinds)
@@ -183,7 +183,7 @@ func TestDataFacet(t *testing.T) {
 		t.Fatalf("the administrator renames: %v", err)
 	}
 
-	// Rows, as the plugin serving mo.
+	// Rows, as mo.
 	insert := func(title string) map[string]any {
 		t.Helper()
 		return e.fields("magpie.data", "Row", e.must(boardMo, "magpie.data", "Rows.insert", dt.MustStruct("Insert", map[string]any{
@@ -209,8 +209,11 @@ func TestDataFacet(t *testing.T) {
 		"where": dt.MustUnion("Where", "field", dt.MustStruct("FieldCondition", map[string]any{"field": "nosuch",
 			"condition": dt.MustStruct("Condition", map[string]any{"eq": text(dt, "x")})}))}))
 	wantCode(t, "an unknown field", err, status.InvalidArgument)
-	_, err = e.call("plugin:other@user:mo@login.example.test", "magpie.data", "Rows.find", full("Query", map[string]any{"collection": coll}))
-	wantCode(t, "another plugin", err, status.PermissionDenied)
+	// Another app's node reaches what its grants give: here no rows.
+	other := e.fields("magpie.data", "RowPage", e.must("node:other", "magpie.data", "Rows.find", full("Query", map[string]any{"collection": coll})))
+	if rows := other["rows"].([]any); len(rows) != 0 {
+		t.Fatalf("another app's node finds %v", rows)
+	}
 
 	op := dt.MustStruct("FieldOp", map[string]any{"field": "points", "op": dt.Enum("FieldOpKind.increment"), "value": dt.MustUnion("Value", "int", int64(3))})
 	u := e.fields("magpie.data", "Row", e.must(mo, "magpie.data", "Rows.update", full("Update", map[string]any{
@@ -283,7 +286,7 @@ func TestDataFacet(t *testing.T) {
 	if name != "change" || dt.EnumName(e.fields("magpie.data", "RowChange", v)["op"]) != "added" {
 		t.Fatalf("live change %s %v", name, v)
 	}
-	// The feed: the plugin's own, from the start.
+	// The feed: the app's own, from the start.
 	fc := e.open(board, "magpie.data", "Live.changes", dt.MustStruct("FeedRequest", map[string]any{"collections": []any{coll}, "after": uint64(0)}))
 	first, err := fc.Recv(e.ctx)
 	if err != nil {

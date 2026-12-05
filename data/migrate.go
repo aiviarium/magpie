@@ -21,7 +21,7 @@ type Step struct {
 
 // Alter makes one step on an app's collections, in a transaction of
 // its own.
-func (d *Data) Alter(ctx context.Context, plugin string, s Step) error {
+func (d *Data) Alter(ctx context.Context, app string, s Step) error {
 	switch s.Op {
 	case "renameField", "dropField", "renameCollection", "dropCollection", "purgeTrash":
 	default:
@@ -31,17 +31,17 @@ func (d *Data) Alter(ctx context.Context, plugin string, s Step) error {
 		s.From = s.Collection
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockApp(ctx, tx, plugin); err != nil {
+		if err := lockApp(ctx, tx, app); err != nil {
 			return err
 		}
-		defs, err := loadStored(ctx, tx, plugin)
+		defs, err := loadStored(ctx, tx, app)
 		if err != nil {
 			return err
 		}
-		if defs, err = applyStep(ctx, tx, plugin, defs, s); err != nil {
+		if defs, err = applyStep(ctx, tx, app, defs, s); err != nil {
 			return fmt.Errorf("%s: %w", s.Op, err)
 		}
-		return saveStored(ctx, tx, plugin, defs)
+		return saveStored(ctx, tx, app, defs)
 	})
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func findDef(defs []CollectionDef, name string) int {
 	return -1
 }
 
-func applyStep(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionDef, s Step) ([]CollectionDef, error) {
+func applyStep(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef, s Step) ([]CollectionDef, error) {
 	coll := s.Collection
 	if s.Op == "renameCollection" {
 		coll = s.From
@@ -67,7 +67,7 @@ func applyStep(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionD
 	if i < 0 {
 		return nil, fmt.Errorf("there is no collection %s: %w", coll, api.ErrInvalid)
 	}
-	c := newCollection(plugin, defs[i])
+	c := newCollection(app, defs[i])
 	def := &defs[i]
 	fieldAt := func(name string) (int, error) {
 		for j := range def.Fields {
@@ -115,10 +115,10 @@ func applyStep(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionD
 				return nil, err
 			}
 		}
-		if _, err := tx.Exec(ctx, "UPDATE magpie.history SET collection = $3 WHERE plugin = $1 AND collection = $2", plugin, s.From, s.To); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.history SET collection = $3 WHERE app = $1 AND collection = $2", app, s.From, s.To); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE magpie.sequences SET collection = $3 WHERE plugin = $1 AND collection = $2", plugin, s.From, s.To); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.sequences SET collection = $3 WHERE app = $1 AND collection = $2", app, s.From, s.To); err != nil {
 			return nil, err
 		}
 		def.Name = s.To
@@ -131,9 +131,9 @@ func applyStep(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionD
 				return nil, err
 			}
 		}
-		for _, q := range []string{"DELETE FROM magpie.history WHERE plugin = $1 AND collection = $2",
-			"DELETE FROM magpie.sequences WHERE plugin = $1 AND collection = $2"} {
-			if _, err := tx.Exec(ctx, q, plugin, coll); err != nil {
+		for _, q := range []string{"DELETE FROM magpie.history WHERE app = $1 AND collection = $2",
+			"DELETE FROM magpie.sequences WHERE app = $1 AND collection = $2"} {
+			if _, err := tx.Exec(ctx, q, app, coll); err != nil {
 				return nil, err
 			}
 		}

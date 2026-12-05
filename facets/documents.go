@@ -26,8 +26,8 @@ import (
 // magpie.documents: a document is attached to an entity and inherits its
 // grants. View reads and syncs it read-only, use edits it, renames it and
 // saves or restores versions, manage deletes it. Making one needs use on
-// the entity, except for a plugin attaching it to an entity of its own
-// scheme. Go keeps the records and decides; the extension host's replica
+// the entity, except for an app's node attaching it to an entity of its
+// own scheme. Go keeps the records and decides; the extension host's replica
 // does what needs Yjs.
 type documentsFacet struct{ base }
 
@@ -96,14 +96,15 @@ func (f *documentsFacet) open(ctx context.Context, c caller, v any, l api.Level)
 
 func (c caller) who() documents.Who { return documents.Who{Principal: c.by()} }
 
-// ownScheme reports whether an entity is of the calling plugin's own
-// scheme: <plugin> or <plugin>.<more>.
+// ownScheme reports whether an entity is of the calling node's own
+// scheme: <app> or <app>.<more>.
 func (c caller) ownScheme(uri string) bool {
-	if c.Plugin == "" {
+	app, ok := strings.CutPrefix(c.Principal, "node:")
+	if !ok || app == "" {
 		return false
 	}
 	scheme, _, ok := strings.Cut(uri, "://")
-	return ok && (scheme == c.Plugin || strings.HasPrefix(scheme, c.Plugin+"."))
+	return ok && (scheme == app || strings.HasPrefix(scheme, app+"."))
 }
 
 func (f *documentsFacet) create(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -120,7 +121,7 @@ func (f *documentsFacet) create(ctx context.Context, call *session.ServerCall, c
 			return nil, err
 		}
 	}
-	n := documents.NewDocument{Parent: parent, Title: sval.String(in, "title"), Plugin: c.Plugin, CreatedBy: c.by()}
+	n := documents.NewDocument{Parent: parent, Title: sval.String(in, "title"), CreatedBy: c.by()}
 	if s, ok := uuidIn(in["space"]); ok {
 		n.Space = &s
 	}

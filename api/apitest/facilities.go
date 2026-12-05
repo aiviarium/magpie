@@ -278,7 +278,7 @@ func waiting(t *testing.T, f api.Facilities) {
 	must(t, err)
 	_, err = j.FailQueued(c, "", api.Failure{Code: 9, Message: "x"})
 	is(t, err, api.ErrInvalid, "an empty prefix")
-	n, err := j.FailQueued(c, "t.waiting.", api.Failure{Code: 9, Message: "the plugin was uninstalled", Reason: "plugin.uninstalled"})
+	n, err := j.FailQueued(c, "t.waiting.", api.Failure{Code: 9, Message: "the app was removed", Reason: "apps.removed"})
 	must(t, err)
 	if n != 2 {
 		t.Fatalf("failed %d jobs, want 2", n)
@@ -286,7 +286,7 @@ func waiting(t *testing.T, f api.Facilities) {
 	for _, id := range [][16]byte{a.ID, b.ID} {
 		x, err := j.Get(c, id)
 		must(t, err)
-		if x.State != api.JobFailed || x.Failure == nil || x.Failure.Reason != "plugin.uninstalled" || x.FinishedAt == nil {
+		if x.State != api.JobFailed || x.Failure == nil || x.Failure.Reason != "apps.removed" || x.FinishedAt == nil {
 			t.Fatalf("a failed waiting job: %+v", x)
 		}
 	}
@@ -672,9 +672,9 @@ func secrets(t *testing.T, f api.Facilities) {
 	ada := api.SecretKey{Namespace: "notes", Name: "token", Owner: "user:ada"}
 	_, err := s.Get(c, g)
 	is(t, err, api.ErrNotFound, "a missing secret")
-	must(t, s.Set(c, g, []byte("global-1"), "plugin:notes"))
+	must(t, s.Set(c, g, []byte("global-1"), "node:notes"))
 	must(t, s.Set(c, ada, []byte("ada-1"), "user:ada"))
-	must(t, s.Set(c, g, []byte("global-2"), "plugin:notes"))
+	must(t, s.Set(c, g, []byte("global-2"), "node:notes"))
 	must(t, s.Set(c, api.SecretKey{Namespace: "magpie", Name: "token"}, []byte("other"), "node:magpie"))
 	for k, want := range map[api.SecretKey]string{g: "global-2", ada: "ada-1"} {
 		if v, err := s.Get(c, k); err != nil || string(v) != want {
@@ -683,7 +683,7 @@ func secrets(t *testing.T, f api.Facilities) {
 	}
 	list, err := s.List(c, api.SecretQuery{Namespace: "notes", Owners: []string{"", "user:bo"}})
 	must(t, err)
-	if len(list) != 1 || !list[0].Key.Global() || list[0].UpdatedBy != "plugin:notes" || list[0].UpdatedAt.IsZero() {
+	if len(list) != 1 || !list[0].Key.Global() || list[0].UpdatedBy != "node:notes" || list[0].UpdatedAt.IsZero() {
 		t.Fatalf("list: %+v", list)
 	}
 	if all, _ := s.List(c, api.SecretQuery{}); len(all) != 3 || all[0].Key.Namespace != "magpie" || all[1].Key != g || all[2].Key != ada {
@@ -763,26 +763,20 @@ func access(t *testing.T, f api.Facilities) {
 	if gs, _ := a.Grants(c, "host://h2"); gs.Owner != "user:bob" {
 		t.Fatalf("owner: %+v", gs)
 	}
-	// A plugin is granted like a person, but isn't everyone signed in.
-	for _, bad := range []string{"plugin:", "plugin:Lint", "plugin:magpie"} {
+	// A node is granted like a person; plugin principals are no more.
+	for _, bad := range []string{"plugin:lint", "node:"} {
 		_, err = a.Grant(c, api.ResourceGrant{Resource: "host://h1", Principal: bad, Level: api.LevelUse})
 		is(t, err, api.ErrInvalid, bad)
 	}
-	if level("plugin:lint", "host://h1") != api.LevelNone {
-		t.Fatal("a plugin holds the grant of everyone signed in")
-	}
-	_, err = a.Grant(c, api.ResourceGrant{Resource: "space://s", Principal: "plugin:lint", Level: api.LevelUse, CreatedBy: "user:root"})
+	_, err = a.Grant(c, api.ResourceGrant{Resource: "space://s", Principal: "node:lint", Level: api.LevelUse, CreatedBy: "user:root"})
 	must(t, err)
-	if level("plugin:lint", "host://h1") != api.LevelUse {
-		t.Fatal("a plugin's grant on a space doesn't reach what is in it")
+	if level("node:lint", "host://h1") != api.LevelUse {
+		t.Fatal("a node's grant on a space doesn't reach what is in it")
 	}
-	if gs, _ := a.Grants(c, "space://s"); len(gs.Grants) != 2 || gs.Grants[1].Principal != "plugin:lint" {
+	if gs, _ := a.Grants(c, "space://s"); len(gs.Grants) != 2 || gs.Grants[1].Principal != "node:lint" {
 		t.Fatalf("the space's grants: %+v", gs)
 	}
-	must(t, a.Revoke(c, "space://s", "plugin:lint"))
-	if level("plugin:lint", "host://h1") != api.LevelNone {
-		t.Fatal("a revoked plugin keeps its level")
-	}
+	must(t, a.Revoke(c, "space://s", "node:lint"))
 	must(t, a.Revoke(c, "host://h1", "*"))
 	is(t, a.Revoke(c, "host://h1", "*"), api.ErrNotFound, "revoking twice")
 	// Deleting a group takes its grants away.

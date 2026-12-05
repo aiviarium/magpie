@@ -3,7 +3,6 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"testing"
@@ -60,13 +59,13 @@ func TestSourcesImplementsInterface(t *testing.T) {
 	t.Fatal("no magpie.sources")
 }
 
-// mq is a merge queue plugin's server half, serving no one. It is a test's
+// mq is a merge queue app's node. It is a test's
 // alone, made of statuses, actions and events.
-const mq = "plugin:mq"
+const mq = "node:mq"
 
 // sourceEnv serves magpie.sources on a store, with the repository depot/game
 // registered as a facet of a provider, depot.vcs, that the sources never call. ada is the
-// administrator; mo holds use on the project. mq, a plugin acting alone,
+// administrator; mo holds use on the project. mq, an app's node,
 // holds nothing until ada grants it.
 type sourceEnv struct {
 	*env
@@ -76,7 +75,6 @@ type sourceEnv struct {
 	revs    int
 	so      *sval.Types
 	project [16]byte
-	hosts   *[]sources.Host
 }
 
 func newSourceEnv(t *testing.T) *sourceEnv {
@@ -99,9 +97,7 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var hosts []sources.Host
-	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second,
-		Hosts: func(context.Context) ([]sources.Host, error) { return hosts, nil }})
+	src, err := sources.New(sources.Options{Pool: st.Pool(), Platform: st, Entities: ents, Signals: st, Poll: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +124,7 @@ func newSourceEnv(t *testing.T) *sourceEnv {
 	}
 	e.seen()
 	e.must(kit, "magpie.users", "Users.me", nil)
-	se := &sourceEnv{env: e, st: st, src: src, ents: ents, so: e.ty("magpie.sources"), hosts: &hosts}
+	se := &sourceEnv{env: e, st: st, src: src, ents: ents, so: e.ty("magpie.sources")}
 	project, err := d.CreateSpace(ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Game", Kind: "project", Key: "GAME"})
 	if err != nil {
 		t.Fatal(err)
@@ -237,16 +233,16 @@ func TestSources(t *testing.T) {
 	_, err = e.call(kit, "magpie.sources", "Changes.change", cid)
 	wantCode(t, "kit reading the change request", err, status.NotFound)
 
-	// A plugin acting alone holds only what it was granted.
+	// An app's node holds only what it was granted.
 	onChange := e.target(rid, "change", map[string]any{"change": cid})
 	queued := so.MustStruct("PostStatus", map[string]any{"target": onChange, "name": "queue", "state": so.Enum("StatusState.pending"),
 		"summary": "Waiting"})
 	_, err = e.call(mq, "magpie.sources", "Repositories.repository", rid)
-	wantCode(t, "an ungranted plugin reading the repository", err, status.NotFound)
+	wantCode(t, "an ungranted app reading the repository", err, status.NotFound)
 	_, err = e.call(mq, "magpie.sources", "Statuses.postStatus", queued)
-	wantCode(t, "an ungranted plugin posting a status", err, status.NotFound)
+	wantCode(t, "an ungranted app posting a status", err, status.NotFound)
 	if list(mq) != 0 {
-		t.Fatal("an ungranted plugin lists the repository")
+		t.Fatal("an ungranted app lists the repository")
 	}
 	at := e.ty("magpie.access")
 	grant := func(l string) (any, error) {
@@ -254,13 +250,13 @@ func TestSources(t *testing.T) {
 			"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level." + l)}))
 	}
 	_, err = grant("use")
-	wantCode(t, "mo granting the plugin without manage", err, status.PermissionDenied)
+	wantCode(t, "mo granting the app without manage", err, status.PermissionDenied)
 	if _, err := e.call(ada, "magpie.access", "Access.grant", at.MustStruct("GrantRequest", map[string]any{
 		"resource": sources.SpaceURI(e.project), "principal": mq, "level": at.Enum("Level.use")})); err != nil {
 		t.Fatal(err)
 	}
 	if list(mq) != 1 {
-		t.Fatal("a granted plugin doesn't list the repository")
+		t.Fatal("a granted app doesn't list the repository")
 	}
 
 	// The merge queue offers an action on open change requests.
@@ -317,7 +313,7 @@ func TestSources(t *testing.T) {
 	e.must(mq, "magpie.sources", "Timeline.appendEvent", so.MustStruct("AppendEvent", map[string]any{"target": onChange,
 		"kind": "queue.entered", "summary": "Entered the merge queue at position 1"}))
 	until("queue.entered")
-	// A plugin moves a change request along, but doesn't rewrite it.
+	// An app moves a change request along, but doesn't rewrite it.
 	_, err = e.call(mq, "magpie.sources", "Changes.updateChange", so.MustStruct("UpdateChange", map[string]any{"id": cid, "title": "Mine now"}))
 	wantCode(t, "the queue retitling the change request", err, status.PermissionDenied)
 	merged := e.revision()
@@ -369,7 +365,7 @@ func TestSources(t *testing.T) {
 	_ = watch.Cancel(status.Cancelled)
 	_, err = e.call(mq, "magpie.sources", "Timeline.appendEvent", so.MustStruct("AppendEvent", map[string]any{"target": onChange,
 		"kind": "magpie.change.merged", "summary": "Pretending"}))
-	wantCode(t, "a plugin's event of Magpie's kind", err, status.InvalidArgument)
+	wantCode(t, "an app's event of Magpie's kind", err, status.InvalidArgument)
 
 	// A mirror: the same external change request is updated, not made twice.
 	mirror := func(title string) map[string]any {
@@ -419,7 +415,7 @@ func TestSpaceSources(t *testing.T) {
 	e := newSourceEnv(t)
 	so := e.so
 	sp := value.UUID(e.project)
-	// jo views the project and may not use its host.
+	// jo views the project.
 	const jo = "user:jo"
 	e.must(jo, "magpie.users", "Users.me", nil)
 	if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{Resource: sources.SpaceURI(e.project), Principal: jo, Level: api.LevelView,
@@ -462,7 +458,7 @@ func TestSpaceSources(t *testing.T) {
 	// hidden holds that a source shows nothing of what it is.
 	hidden := func(what string, x map[string]any) {
 		t.Helper()
-		for _, k := range []string{"title", "repository", "host", "node", "path", "uri"} {
+		for _, k := range []string{"title", "repository", "facet", "path", "uri"} {
 			if x[k] != nil {
 				t.Fatalf("%s shows its %s: %v", what, k, x)
 			}
@@ -484,57 +480,28 @@ func TestSpaceSources(t *testing.T) {
 	_, err = e.call(kit, "magpie.sources", "Spaces.sources", sp)
 	wantCode(t, "kit reading a project they can't see", err, status.NotFound)
 
-	// A folder needs use on its host, as the host's file methods do.
-	host := sources.Host{ID: [16]byte{7}, Name: "studio"}
-	*e.hosts = append(*e.hosts, host)
-	folder := map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "/srv/clients/harbour"}
-	_, err = add(mo, folder)
-	wantCode(t, "a folder on a host mo can't see", err, status.NotFound)
-	grantHost := func(l api.Level) {
-		if _, err := e.st.Access().Grant(e.ctx, api.ResourceGrant{Resource: "host://" + hex.EncodeToString(host.ID[:]), Principal: mo,
-			Level: l, CreatedBy: ada}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// A host is a provider to register repositories with where the person may use it.
-	providers := func(as string) []map[string]any {
-		var out []map[string]any
-		for _, p := range e.must(as, "magpie.sources", "Repositories.providers", nil).([]any) {
-			out = append(out, e.fields("magpie.sources", "Provider", p))
-		}
-		return out
-	}
-	if got := providers(mo); len(got) != 0 {
-		t.Fatalf("the providers mo may use before any grant: %v", got)
-	}
-	grantHost(api.LevelView)
-	_, err = add(mo, folder)
-	wantCode(t, "a folder on a host mo only views", err, status.PermissionDenied)
-	if got := providers(mo); len(got) != 0 {
-		t.Fatalf("the providers mo may use with view on the host: %v", got)
-	}
-	grantHost(api.LevelUse)
-	if got := providers(mo); len(got) != 1 || got[0]["id"] != "host."+hex.EncodeToString(host.ID[:])+".vcs" || got[0]["label"] != "studio" ||
-		got[0]["locator"] != "Folder" {
-		t.Fatalf("the providers mo may use: %v", got)
-	}
+	// A folder is at a facet Magpie never calls: whoever views the space
+	// sees it, and the hub checks access when a client calls the facet.
+	folder := map[string]any{"kind": kind("folder"), "facet": "studio.files", "path": "/srv/clients/harbour"}
 	f, err := add(mo, folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f["label"] != nil || f["node"] != "host."+hex.EncodeToString(host.ID[:]) || f["title"] != "studio:/srv/clients/harbour" {
+	if f["label"] != nil || f["facet"] != "studio.files" || f["path"] != "/srv/clients/harbour" || f["title"] != "/srv/clients/harbour" {
 		t.Fatalf("the folder: %v", f)
 	}
-	_, err = add(mo, map[string]any{"kind": kind("folder"), "host": value.UUID(host.ID), "path": "srv/../etc"})
+	_, err = add(mo, folder)
+	wantCode(t, "the same folder twice", err, status.AlreadyExists)
+	_, err = add(mo, map[string]any{"kind": kind("folder"), "facet": "studio.files", "path": "srv/../etc"})
 	wantCode(t, "a relative path", err, status.InvalidArgument)
 	_, err = add(mo, map[string]any{"kind": kind("folder"), "path": "/srv"})
-	wantCode(t, "a folder with no host", err, status.InvalidArgument)
-	// jo sees there is a folder, and not which.
+	wantCode(t, "a folder with no facet", err, status.InvalidArgument)
+	_, err = add(mo, map[string]any{"kind": kind("folder"), "facet": "Not A Facet", "path": "/srv"})
+	wantCode(t, "a folder at no facet's name", err, status.InvalidArgument)
 	got := list(jo)
-	if len(got) != 2 || got[0]["title"] != "Game" {
+	if len(got) != 2 || got[0]["title"] != "Game" || got[1]["visible"] != true || got[1]["facet"] != "studio.files" {
 		t.Fatalf("what jo sees: %v", got)
 	}
-	hidden("the folder to jo", got[1])
 
 	// Documents are entities the caller may view.
 	if _, err := e.ents.Register(e.ctx, "notes", entities.Record{URI: "notes://design", Title: "Design notes", Space: &e.project}); err != nil {
@@ -570,17 +537,15 @@ func TestSpaceSources(t *testing.T) {
 	if got := names(mo); !slices.Equal(got, []string{"Art", "Game", "Design", "?"}) {
 		t.Fatalf("the order after moving: %v", got)
 	}
-	if got := list(jo); got[0]["label"] != "Art" {
+	if got := list(jo); got[0]["label"] != "Art" || got[0]["visible"] != true {
 		t.Fatalf("the folder's label to jo: %v", got[0])
-	} else {
-		hidden("the labelled folder to jo", got[0])
 	}
 	e.must(mo, "magpie.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "position": uint64(99)}))
 	if got := names(mo); !slices.Equal(got, []string{"Game", "Design", "?", "Art"}) {
 		t.Fatalf("the order after moving to the end: %v", got)
 	}
 	e.must(mo, "magpie.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "label": ""}))
-	if got := names(mo); got[3] != "studio:/srv/clients/harbour" {
+	if got := names(mo); got[3] != "/srv/clients/harbour" {
 		t.Fatalf("the folder after taking its label away: %v", got)
 	}
 	_, err = e.call(jo, "magpie.sources", "Spaces.updateSource", so.MustStruct("UpdateSource", map[string]any{"id": f["id"], "label": "Mine"}))

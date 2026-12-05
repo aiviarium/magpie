@@ -699,12 +699,8 @@ func checkPrincipal(p string) error {
 		return nil
 	}
 	kind, id, ok := strings.Cut(p, ":")
-	if ok && kind == "plugin" {
-		// A plugin acting on its own holds what it is granted, like a person.
-		return names.PluginID(id)
-	}
 	if !ok || id == "" || kind != "user" && kind != "group" && kind != "node" {
-		return fmt.Errorf("%q is not a principal such as user:<sub>, group:<name>, node:<id>, plugin:<id>, peer:<hub>/user:<sub> or *: %w", p, api.ErrInvalid)
+		return fmt.Errorf("%q is not a principal such as user:<sub>, group:<name>, node:<id>, peer:<hub>/user:<sub> or *: %w", p, api.ErrInvalid)
 	}
 	return nil
 }
@@ -1147,6 +1143,15 @@ func handleFrom(login string) string {
 }
 
 func (x users) SetProfile(ctx context.Context, id [16]byte, ch api.ProfileChange) (api.User, error) {
+	if ch.Name != nil {
+		n, err := api.CheckName(*ch.Name)
+		if err != nil {
+			return api.User{}, err
+		}
+		if _, err := dbtx.On(ctx, x.s.pool).Exec(ctx, "UPDATE magpie.users SET name = $2 WHERE id = $1", id, n); err != nil {
+			return api.User{}, err
+		}
+	}
 	if ch.Handle != nil {
 		h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(*ch.Handle, "@")))
 		var arg *string

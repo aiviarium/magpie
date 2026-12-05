@@ -16,15 +16,12 @@ import (
 
 // The Spaces service of magpie.sources: what a space works from. View on
 // the space reads the list and use changes it. Each source keeps its own
-// access: a repository's, a host's for a folder (use, as the file methods
-// need), an entity's for a document. Of a source the caller can't reach,
-// the list shows only its kind and the label a member gave it: no title,
-// path or reference, which would tell what the source is.
-
-// hostNode is a host's node at the hub, as the host names it.
-func hostNode(id [16]byte) string { return "host." + ids.Hex(id) }
-
-func hostURI(id [16]byte) string { return "host://" + ids.Hex(id) }
+// access: a repository's, an entity's for a document. A folder is at a
+// facet Magpie never calls: the hub checks the caller's access when the
+// client calls it, so whoever views the space sees the folder. Of a
+// source the caller can't reach, the list shows only its kind and the
+// label a member gave it: no title, path or reference, which would tell
+// what the source is.
 
 // space checks the caller's level on a space: one they may not view is
 // not found.
@@ -78,13 +75,7 @@ func (f *sourcesFacet) views(ctx context.Context, c caller, list []sources.Sourc
 				out[i] = sourceView{title: r.Name, visible: true}
 			}
 		case sources.KindFolder:
-			l, err := f.level(ctx, c, hostURI(*x.Host))
-			if err != nil || l < api.LevelUse {
-				continue
-			}
-			if name, err := f.d.Sources.HostName(ctx, *x.Host); err == nil {
-				out[i] = sourceView{title: name + ":" + x.Path, visible: true}
-			}
+			out[i] = sourceView{title: x.Path, visible: true}
 		case sources.KindDocument:
 			if t, ok := titles[x.URI]; ok {
 				out[i] = sourceView{title: t, visible: true}
@@ -108,7 +99,7 @@ func (f *sourcesFacet) sourceOut(x sources.Source, v sourceView) value.Struct {
 		m["repository"] = value.UUID(*x.Repository)
 		m["uri"] = sources.RepositoryURI(*x.Repository)
 	case sources.KindFolder:
-		m["host"], m["node"], m["path"] = value.UUID(*x.Host), hostNode(*x.Host), x.Path
+		m["facet"], m["path"] = x.Facet, x.Path
 	case sources.KindDocument:
 		m["uri"] = x.URI
 	}
@@ -139,30 +130,7 @@ func (f *sourcesFacet) addSource(ctx context.Context, call *session.ServerCall, 
 		}
 		n.Repository = &r.ID
 	case sources.KindFolder:
-		h, ok := uuidIn(in["host"])
-		if !ok {
-			return nil, invalid("a folder names its host")
-		}
-		_, err := f.d.Sources.HostName(ctx, h)
-		if errors.Is(err, api.ErrNotFound) {
-			return nil, f.t.NotFound("host", ids.Hex(h))
-		}
-		if err != nil {
-			return nil, err
-		}
-		// A folder is read and written through the host's file methods,
-		// which need use on the host.
-		l, err := f.level(ctx, c, hostURI(h))
-		if err != nil {
-			return nil, err
-		}
-		if l < api.LevelView {
-			return nil, f.t.NotFound("host", ids.Hex(h))
-		}
-		if l < api.LevelUse {
-			return nil, f.denied(hostURI(h), api.LevelUse)
-		}
-		n.Host, n.Path = &h, sval.String(in, "path")
+		n.Facet, n.Path = sval.String(in, "facet"), sval.String(in, "path")
 	case sources.KindDocument:
 		uri := sval.String(in, "uri")
 		if f.d.Entities == nil {

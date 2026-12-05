@@ -6,7 +6,7 @@ What Magpie keeps about code, whichever provider holds it: repositories register
 
 - Version: 1.0.0
 - Implemented by: magpie.sources on node magpie
-- Hash: `01a0d9253dcbbd20aa5f2d484967f2d4b2bd971e37d1438cdb798edf39444dcbe5`
+- Hash: `01a9dc71d70d7fb8f3338d27d1827877be30eba57a7dd7c0b17a43649ed37f0924`
 - Vectors: [vectors/magpie.sources@1.json](../vectors/magpie.sources@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -22,7 +22,6 @@ Registered repositories.
 | 2 | `repositories` | [RepositoryQuery](#repositoryquery) | list<[Repository](#repository)> | use | invalid_argument | The repositories the caller may view, by name. (idempotent) |
 | 3 | `updateRepository` | [UpdateRepository](#updaterepository) | [Repository](#repository) | use | invalid_argument, not_found, permission_denied | Changes a repository. Needs manage on it. |
 | 4 | `removeRepository` | [RepositoryId](#repositoryid) | unit | use | permission_denied | Forgets a repository, with its change requests, statuses and timeline. The provider keeps the repository. Needs manage on it. (idempotent) |
-| 5 | `providers` | unit | list<[Provider](#provider)> | use |  | The providers the caller may register a repository with: each host whose version control the caller may use, by name. (idempotent) |
 
 ## Service 1: Changes
 
@@ -73,7 +72,7 @@ What happened, as Magpie and apps record it.
 
 ## Service 5: Spaces
 
-What spaces such as projects work from: repositories, folders on hosts and documents. View on the space reads the list; use changes it.
+What spaces such as projects work from: repositories, folders at facets and documents. View on the space reads the list; use changes it.
 
 | ID | Method | Input | Output | Level | Errors | |
 |---|---|---|---|---|---|---|
@@ -101,12 +100,6 @@ Encoded as string.
 alias 66. An opaque position in a list or a stream. Pass it back as it is.
 
 Encoded as bytes.
-
-### HostId
-
-alias 68. A host's id, a UUIDv7. Its 32 hex digits name the host's node, host.<hex>.
-
-Encoded as uuid.
 
 ### SpaceId
 
@@ -618,7 +611,7 @@ enum 165. What a space's source is.
 | Sigil | Value | |
 |---|---|---|
 | 156 | `repository` | A registered repository: the space's code. |
-| 157 | `folder` | A folder on a host, read and written through the host's file methods. |
+| 157 | `folder` | A folder at a facet that serves files, which clients call; Magpie never does. |
 | 158 | `document` | An entity, such as a document or a page an app keeps. |
 
 ### Source
@@ -632,14 +625,13 @@ struct 166. Something a space, such as a project, works from: code, files or doc
 | 2 | `kind` | [SourceKind](#sourcekind) | What it is. |
 | 3 | `label` | string, optional | The name a member gave it in the space, which everyone who views the space sees. |
 | 4 | `repository` | [RepositoryId](#repositoryid), optional | A repository's id, when visible. |
-| 5 | `host` | [HostId](#hostid), optional | A folder's host, when visible. |
-| 6 | `node` | string, optional | A folder's host's node, host.<hex>, whose Files methods serve it, when visible. |
-| 7 | `path` | string, optional | A folder's absolute path on its host, when visible. |
-| 8 | `uri` | [Uri](#uri), optional | A document's entity URI, or a repository's, when visible. |
-| 9 | `title` | string, optional | The source's own name, when visible. |
-| 10 | `visible` | bool | Whether the caller may reach the source itself, not only the space: view on a repository or an entity, use on a folder's host. A source that isn't visible shows only its kind and label. |
-| 11 | `createdAt` | timestamp | When it was added. |
-| 12 | `createdBy` | [Principal](#principal) | Who added it. |
+| 5 | `facet` | string, optional | A folder's facet, whose file methods serve it, when visible. |
+| 6 | `path` | string, optional | A folder's absolute path at its facet, when visible. |
+| 7 | `uri` | [Uri](#uri), optional | A document's entity URI, or a repository's, when visible. |
+| 8 | `title` | string, optional | The source's own name, when visible. |
+| 9 | `visible` | bool | Whether the caller may reach the source itself, not only the space: view on a repository or an entity. A folder is visible to whoever views the space; the hub checks access to its facet. A source that isn't visible shows only its kind and label. |
+| 10 | `createdAt` | timestamp | When it was added. |
+| 11 | `createdBy` | [Principal](#principal) | Who added it. |
 
 ### AddSource
 
@@ -651,8 +643,8 @@ struct 167. A source to add to a space. A repository registered in a space is ad
 | 1 | `kind` | [SourceKind](#sourcekind) | What it is. |
 | 2 | `label` | string, optional | Its name in the space, for everyone who views it. Absent: none, and callers who may see the source see its own name. |
 | 3 | `repository` | [RepositoryId](#repositoryid), optional | A repository, which the caller may view. |
-| 4 | `host` | [HostId](#hostid), optional | A folder's host, which the caller may use. |
-| 5 | `path` | string, optional | A folder's absolute path on its host. |
+| 4 | `facet` | string, optional | A folder's facet, a facet name that the client chose by its interface. |
+| 5 | `path` | string, optional | A folder's absolute path at its facet. |
 | 6 | `uri` | [Uri](#uri), optional | A document's entity URI, which the caller may view. |
 
 ### UpdateSource
@@ -664,15 +656,4 @@ struct 168. Changes to a space's source.
 | 0 | `id` | [SourceId](#sourceid) | The source. |
 | 1 | `label` | string, optional | A new label. Empty: none. |
 | 2 | `position` | uint, optional | A new place in the space's list, from 0. |
-
-### Provider
-
-struct 169. A version control provider a repository can be registered with.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `id` | string | Its version-control facet, which RegisterRepository takes as provider. |
-| 1 | `label` | string | What people call it, such as a host's name. |
-| 2 | `help` | string, optional | What it holds, and where. |
-| 3 | `locator` | string | What its locators are, as a label for the field that takes one, such as Folder. |
 

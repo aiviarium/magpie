@@ -22,8 +22,7 @@ import (
 // magpie.blobs: whoever put a blob reads and deletes it, and so do
 // administrators, who don't read the files of direct and group
 // conversations they aren't in. Whoever may read a message reads the
-// files attached to it. A plugin's host half reaches the blobs it put, for
-// whomever it served.
+// files attached to it.
 type blobsFacet struct{ base }
 
 func buildBlobs(d Deps) (*node.Facet, error) {
@@ -63,8 +62,6 @@ func (c caller) mayReadBlob(b blobs.Blob) bool {
 	switch {
 	case c.admin:
 		return true
-	case c.Plugin != "":
-		return b.Plugin == c.Plugin
 	}
 	return c.Principal != "" && b.CreatedBy == c.Principal
 }
@@ -115,7 +112,7 @@ func (b base) privatelyAttached(ctx context.Context, blob [16]byte) bool {
 // isAvatar reports whether a blob is someone's picture, which the server's
 // people may see.
 func (b base) isAvatar(ctx context.Context, c caller, id [16]byte) bool {
-	if c.Plugin != "" || !strings.HasPrefix(c.Principal, "user:") {
+	if !strings.HasPrefix(c.Principal, "user:") {
 		return false
 	}
 	ok, err := b.d.Platform.Users().IsAvatar(ctx, id)
@@ -131,7 +128,7 @@ func (f *blobsFacet) put(ctx context.Context, call *session.ServerCall, c caller
 	if !ok {
 		return nil, invalid("a blob's data is a byte stream")
 	}
-	p := blobs.Put{Name: sval.String(in, "name"), ContentType: sval.String(in, "contentType"), By: c.by(), Plugin: c.Plugin}
+	p := blobs.Put{Name: sval.String(in, "name"), ContentType: sval.String(in, "contentType"), By: c.by()}
 	if s, ok := in["size"].(uint64); ok {
 		p.Size = &s
 	}

@@ -18,22 +18,24 @@ import (
 func SpaceURI(id [16]byte) string { return "space://" + hex.EncodeToString(id[:]) }
 
 // AppURI is an app's resource, the container of its global rows.
-func AppURI(plugin string) string { return "app://" + plugin }
+func AppURI(app string) string { return "app://" + app }
 
 // RowURI is the resource of a row of a global collection.
-func RowURI(plugin, collection string, id [16]byte) string {
-	return "row://" + plugin + "/" + collection + "/" + hex.EncodeToString(id[:])
+func RowURI(app, collection string, id [16]byte) string {
+	return "row://" + app + "/" + collection + "/" + hex.EncodeToString(id[:])
 }
 
 // who is an actor as the data layer sees it, for one collection.
 type who struct {
 	api.Actor
 	// all: every row of the collection at every level (Magpie, the local
-	// socket, an administrator, a plugin serving no one on its own).
+	// socket, an administrator, the app's own node on its namespace).
 	all bool
 	// admin: a member of admins, or Magpie itself.
 	admin bool
-	// principal is whose levels count: the person, or plugin:<id>.
+	// own: the app's own node, node:<namespace>.
+	own bool
+	// principal is whose levels count.
 	principal string
 	// person is the person's principal, or "".
 	person string
@@ -42,15 +44,7 @@ type who struct {
 }
 
 // by is the principal a write records.
-func (w who) by() string {
-	if w.Plugin != "" {
-		if w.person != "" {
-			return w.person
-		}
-		return "plugin:" + w.Plugin
-	}
-	return w.Principal
-}
+func (w who) by() string { return w.Principal }
 
 // resolve finds who an actor is for a collection of namespace ns.
 func (d *Data) resolve(ctx context.Context, a api.Actor, ns string) (who, error) {
@@ -59,34 +53,30 @@ func (d *Data) resolve(ctx context.Context, a api.Actor, ns string) (who, error)
 		w.all, w.admin, w.principal = true, true, a.Principal
 		return w, nil
 	}
-	if a.Plugin != "" {
-		w.principal = "plugin:" + a.Plugin
-		if strings.HasPrefix(a.Principal, "user:") {
-			w.principal, w.person = a.Principal, a.Principal
-		} else if a.Plugin == ns {
-			w.all = true
+	switch {
+	case strings.HasPrefix(a.Principal, "user:"):
+		w.principal, w.person = a.Principal, a.Principal
+	case strings.HasPrefix(a.Principal, "node:"):
+		w.principal = a.Principal
+		if ns != "" && a.Principal == "node:"+ns {
+			// An app's own node holds every row of its namespace.
+			w.own, w.all = true, true
+			return w, nil
 		}
-	} else {
-		switch {
-		case strings.HasPrefix(a.Principal, "user:"):
-			w.principal, w.person = a.Principal, a.Principal
-		case strings.HasPrefix(a.Principal, "node:"):
+	default:
+		// A guest from another hub reaches what grants to its
+		// principal give, and is never an administrator.
+		if _, _, ok := api.GuestOf(a.Principal); ok {
 			w.principal = a.Principal
-		default:
-			// A guest from another hub reaches what grants to its
-			// principal give, and is never an administrator.
-			if _, _, ok := api.GuestOf(a.Principal); ok {
-				w.principal = a.Principal
-				return w, nil
-			}
-			return w, fmt.Errorf("the call names no principal: %w", api.ErrDenied)
+			return w, nil
 		}
-		admin, err := api.IsAdmin(ctx, d.o.Platform.Users(), a)
-		if err != nil {
-			return w, err
-		}
-		w.admin, w.all = admin, admin
+		return w, fmt.Errorf("the call names no principal: %w", api.ErrDenied)
 	}
+	admin, err := api.IsAdmin(ctx, d.o.Platform.Users(), a)
+	if err != nil {
+		return w, err
+	}
+	w.admin, w.all = admin, admin
 	if w.person != "" {
 		u, err := d.o.Platform.Users().GetByPrincipal(ctx, w.person)
 		switch {
@@ -135,12 +125,8 @@ func (d *Data) levelOn(ctx context.Context, w who, resource string) (api.Level, 
 
 // checkCollection refuses a caller a collection is not for.
 func (d *Data) checkCollection(c *Collection, w who) error {
-	ownSelf := w.Plugin == c.App && w.person == ""
-	if c.Def.access().Admin && !w.admin && !ownSelf {
+	if c.Def.access().Admin && !w.admin && (!w.own || w.Principal != "node:"+c.App) {
 		return fmt.Errorf("the collection %s.%s is for administrators: %w", c.App, c.Def.Name, api.ErrDenied)
-	}
-	if w.Plugin != "" && w.Plugin != c.App {
-		return fmt.Errorf("the plugin %s uses its own collections, not those of %s: %w", w.Plugin, c.App, api.ErrDenied)
 	}
 	return nil
 }
