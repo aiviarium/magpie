@@ -875,9 +875,16 @@ func TestMessagesInbox(t *testing.T) {
 	if err := e.st.Access().Revoke(e.ctx, messages.SpaceURI(e.project), mo); err != nil {
 		t.Fatal(err)
 	}
+	// The inbox may send the archived channel's state once more before
+	// it notices the revoke: a repeat of what mo already saw is fine.
 	removed := map[any]bool{}
-	for range 2 {
+	for len(removed) < 2 {
 		k, ev := recv(moInbox)
+		if k == "changed" {
+			if c := e.conv(ev); c["id"] == general["id"] && c["archived"] == true {
+				continue
+			}
+		}
 		if k != "removed" {
 			t.Fatalf("mo after revoke = %s %v, want removed", k, ev)
 		}
