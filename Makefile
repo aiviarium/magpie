@@ -17,9 +17,9 @@ PG_URL   ?= postgres://magpie:magpie-test@127.0.0.1:$(PG_PORT)/postgres?sslmode=
 
 # The packages whose tests need no Postgres; the rest run in test-pg.
 UNIT = ./api ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
-	./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
+	./cli ./release ./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
 
-.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down
+.PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dist sh-check
 
 help:
 	@echo "go-check       build, vet, lint, gofmt, the generated files and the unit tests (CI's check and test jobs)"
@@ -27,6 +27,8 @@ help:
 	@echo "test-pg        every test, on Postgres (make pg-up first)"
 	@echo "gen            write the files generated from interfaces/: vectors, docs and packages/api"
 	@echo "pg-up, pg-down a local Postgres for the tests ($(PG_NAME) on 127.0.0.1:$(PG_PORT))"
+	@echo "dist           the release's files in $(DIST): magpie for each system, install.sh, release.json, SHA256SUMS"
+	@echo "sh-check       sh -n and shellcheck (when installed) on install.sh"
 
 go-check: build vet fmt-check lint gen-check test
 
@@ -66,3 +68,25 @@ pg-up:
 
 pg-down:
 	docker rm -f $(PG_NAME) >/dev/null 2>&1 || true
+
+# The release: magpie for every system, from one Linux machine (no C), and
+# the files install.sh and the upgrader read beside them.
+DIST    ?= dist
+VERSION ?= $(shell git describe --tags --match 'v*' 2>/dev/null | sed 's/^v//')
+COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null)
+RELEASE_TARGETS = linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+LDFLAGS = -s -w -X main.version=$(or $(VERSION),0.0.0-dev+$(shell git rev-parse --short HEAD)) -X main.commit=$(COMMIT)
+HOST_TARGET = $(shell $(GO) env GOHOSTOS)-$(shell $(GO) env GOHOSTARCH)$(if $(filter windows,$(shell $(GO) env GOHOSTOS)),.exe)
+
+dist:
+	@mkdir -p $(DIST)
+	@for t in $(RELEASE_TARGETS); do os=$${t%/*}; arch=$${t#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+	  echo "magpie-$$os-$$arch$$ext"; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/magpie-$$os-$$arch$$ext ./cmd/magpie || exit 1; done
+	cp install.sh $(DIST)/
+	$(DIST)/magpie-$(HOST_TARGET) version --json > $(DIST)/release.json
+	cd $(DIST) && sha256sum magpie-* install.sh release.json > SHA256SUMS
+
+sh-check:
+	sh -n install.sh
+	@if command -v shellcheck >/dev/null; then shellcheck install.sh; fi

@@ -47,6 +47,7 @@ jobs:
               - 'interfaces/**'
               - 'packages/api/**'
               - 'Makefile'
+              - 'install.sh'
               - '.golangci.yml'
               - '.github/workflows/ci.yml'
 
@@ -64,7 +65,7 @@ jobs:
       # Built with the module's Go, at the Makefile's LINT_VERSION.
       - name: golangci-lint
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
-      - run: make build vet fmt-check lint gen-check
+      - run: make build vet fmt-check lint gen-check sh-check
 
   # The tests that need no Postgres.
   test:

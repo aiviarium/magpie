@@ -1,0 +1,110 @@
+name: Release
+# The magpie binary for every system, from one Linux runner: Go
+# cross-compiles it with no C. A tag vX.Y.Z publishes the files as release
+# X.Y.Z, where install.sh fetches them, with the release manifest
+# release.json and SHA256SUMS over every file. Run by hand
+# (gh workflow run release.yml --ref BRANCH) it is a rehearsal: the files
+# are uploaded as a workflow artifact and nothing is published.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'install.sh'
+      - 'Makefile'
+      - 'release/**'
+      - 'cli/**'
+      - 'cmd/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # A tag vX.Y.Z builds version X.Y.Z; any other build is a development one.
+      - name: The version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+            if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::$GITHUB_REF_NAME is not a version tag such as v1.2.0 or v1.2.0-rc.1"
+              exit 1
+            fi
+            echo "VERSION=$version" >> "$GITHUB_ENV"
+          fi
+      - run: make dist
+      # install.sh against these files, and the program and its manifest
+      # say the tag's version.
+      - name: Install from the files
+        run: |
+          MAGPIE_DOWNLOAD_URL="file://$PWD/dist" MAGPIE_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/magpie" --version
+          "$RUNNER_TEMP/bin/magpie" help >/dev/null
+          "$RUNNER_TEMP/bin/magpie" version --json | cmp - dist/release.json
+          if [ -n "${VERSION:-}" ]; then
+            test "$("$RUNNER_TEMP/bin/magpie" --version)" = "magpie $VERSION"
+            test "$(jq -r .version dist/release.json)" = "$VERSION"
+            test "$(jq -r .commit dist/release.json)" = "$GITHUB_SHA"
+          fi
+          cat dist/release.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magpie-dist
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: magpie-dist
+          path: dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      # The notes start with what the release provides and requires, from
+      # its manifest; GitHub's list of pull requests follows.
+      - name: Notes header
+        run: |
+          m=dist/release.json
+          {
+            echo "Magpie $(jq -r .version $m)"
+            echo
+            echo "Provides: $(jq -r '.provides | to_entries | map("\(.key) \(.value)") | join(", ")' $m)"
+            echo "Requires: $(jq -r '.requires | to_entries | map("\(.key) \(.value)") | join(", ")' $m)"
+            echo "Install: \`curl -fsSL https://raw.githubusercontent.com/aiviarium/magpie/main/install.sh | MAGPIE_VERSION=$GITHUB_REF_NAME sh\`."
+            echo "Check downloads against SHA256SUMS, or with \`gh attestation verify FILE --repo $GITHUB_REPOSITORY\`."
+          } > notes-header.md
+          cat notes-header.md
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag such as v0.2.0-rc.1 is a pre-release, which install.sh's
+          # "latest" passes over.
+          prerelease=
+          case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease ;; esac
+          # A release made on GitHub's page exists already, and only lacks the files.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes --notes-file notes-header.md $prerelease
+          gh release upload "$GITHUB_REF_NAME" --clobber dist/*
