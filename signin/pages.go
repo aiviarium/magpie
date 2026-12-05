@@ -52,7 +52,7 @@ type page struct {
 	Message string
 	// The sign-in form.
 	RequestID, Next, Login string
-	Passwords              bool
+	Passwords, Passkeys    bool
 	// The invite form.
 	Token, Kind, Name string
 	// The device form.
@@ -63,17 +63,25 @@ type page struct {
 // the headers, the rate limits and, for pages, the CSRF check.
 func (i *Issuer) Handler() http.Handler {
 	p := i.pages
-	signIn := newLimiter(10, i.now).wrap(i.addr, http.HandlerFunc(p.signIn))
+	signIn := newLimiter(10, i.now)
 	redeem := newLimiter(10, i.now)
+	limited := func(l *limiter, h http.HandlerFunc) http.Handler { return p.post(l.wrap(i.addr, h)) }
 	token := newLimiter(60, i.now)
 	static, _ := fs.Sub(webFiles, "web/static")
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /login", p.signInForm)
-	mux.Handle("POST /login", p.post(signIn))
+	mux.Handle("POST /login", limited(signIn, p.signIn))
+	if i.webauthn != nil {
+		mux.Handle("POST /passkey/login/begin", limited(signIn, p.passkeyLoginBegin))
+		mux.Handle("POST /passkey/login/finish", limited(signIn, p.passkeyLoginFinish))
+		mux.Handle("POST /passkey/register/begin", limited(redeem, p.passkeyRegisterBegin))
+		mux.Handle("POST /passkey/register/finish", limited(redeem, p.passkeyRegisterFinish))
+	}
 	mux.HandleFunc("GET /invite", p.inviteOpening)
-	mux.Handle("POST /invite/open", p.post(redeem.wrap(i.addr, http.HandlerFunc(p.inviteForm))))
-	mux.Handle("POST /invite", p.post(redeem.wrap(i.addr, http.HandlerFunc(p.redeem))))
+	mux.Handle("POST /invite/open", limited(redeem, p.inviteForm))
+	mux.Handle("POST /invite", limited(redeem, p.redeem))
+	mux.HandleFunc("GET /done", p.done)
 	mux.HandleFunc("GET /device", p.deviceForm)
 	mux.Handle("POST /device", p.post(http.HandlerFunc(p.device)))
 	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) {
@@ -122,14 +130,18 @@ func (p *pages) formToken(pre string) string {
 }
 
 // post accepts a change only from the issuer's own origin, with a form
-// token that matches its pre-session cookie.
+// token that matches its pre-session cookie: a form's csrf field, or the
+// X-CSRF-Token header of the passkey script's JSON requests.
 func (p *pages) post(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site := r.Header.Get("Sec-Fetch-Site")
 		sameOrigin := site == "same-origin" || site == "none" || site == "" && r.Header.Get("Origin") == p.i.o.Issuer
 		c, err := r.Cookie(csrfCookie)
-		if !sameOrigin || err != nil || r.ParseForm() != nil ||
-			!hmac.Equal([]byte(r.PostForm.Get("csrf")), []byte(p.formToken(c.Value))) {
+		token := r.Header.Get("X-CSRF-Token")
+		if err == nil && token == "" && r.ParseForm() == nil {
+			token = r.PostForm.Get("csrf")
+		}
+		if !sameOrigin || err != nil || token == "" || !hmac.Equal([]byte(token), []byte(p.formToken(c.Value))) {
 			p.render(w, r, http.StatusForbidden, "message", page{Title: "Refused",
 				Error: "This form came from somewhere else or has expired. Go back, reload the page and try again."})
 			return
@@ -142,6 +154,7 @@ func (p *pages) render(w http.ResponseWriter, r *http.Request, code int, name st
 	if pg.CSRF == "" {
 		pg.CSRF = p.csrf(w, r)
 	}
+	pg.Passkeys = p.i.webauthn != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	if err := p.tmpl.ExecuteTemplate(w, name+".html", pg); err != nil {
@@ -203,12 +216,21 @@ func (p *pages) endSession(w http.ResponseWriter, r *http.Request) {
 // finish completes an authorization request for an account and sends the
 // browser to op's callback, which redirects to the client.
 func (p *pages) finish(w http.ResponseWriter, r *http.Request, req *authRequest, a Account, amr []string) {
-	if err := p.i.store.CompleteAuthRequest(r.Context(), req.ID, a.ID, p.i.now(), amr); err != nil {
+	loc, err := p.complete(r.Context(), req, a, amr)
+	if err != nil {
 		p.unavailable(w, r, err)
 		return
 	}
-	ctx := op.ContextWithIssuer(r.Context(), p.i.o.Issuer)
-	http.Redirect(w, r, op.AuthCallbackURL(p.i.provider)(ctx, req.GetID()), http.StatusSeeOther)
+	http.Redirect(w, r, loc, http.StatusSeeOther)
+}
+
+// complete records who signed in for an authorization request and
+// returns op's callback, which redirects to the client.
+func (p *pages) complete(ctx context.Context, req *authRequest, a Account, amr []string) (string, error) {
+	if err := p.i.store.CompleteAuthRequest(ctx, req.ID, a.ID, p.i.now(), amr); err != nil {
+		return "", err
+	}
+	return op.AuthCallbackURL(p.i.provider)(op.ContextWithIssuer(ctx, p.i.o.Issuer), req.GetID()), nil
 }
 
 func (p *pages) request(ctx context.Context, id string) (*authRequest, error) {
@@ -320,8 +342,11 @@ func (p *pages) inviteForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func inviteTitle(k InviteKind) string {
-	if k == KindReset {
-		return "Set a new password"
+	switch k {
+	case KindReset:
+		return "Set up sign-in again"
+	case KindCredential:
+		return "Add a way to sign in"
 	}
 	return "Make your account"
 }
@@ -347,7 +372,7 @@ func (p *pages) redeem(w http.ResponseWriter, r *http.Request) {
 		p.render(w, r, http.StatusBadRequest, "invite", pg)
 	}
 	red := Redemption{Name: pg.Name, Login: strings.ToLower(pg.Name)}
-	if kind == KindReset {
+	if kind != KindInvite {
 		red.Name, red.Login = a.Name, a.Login
 	} else if n := utf8.RuneCountInString(pg.Name); n == 0 || n > 100 {
 		again("Give a name of up to 100 characters.")

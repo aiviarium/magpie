@@ -37,3 +37,9 @@ button.secondary { background: transparent; color: var(--text); border: 1px soli
 .actions button { flex: 1; }
 .note { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
 .error { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--error-bg); color: var(--error); }
+.passkey { display: flex; flex-direction: column; }
+.passkey .error { margin: 12px 0 0; }
+.passkey button { margin-top: 16px; }
+[hidden] { display: none !important; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 24px 0 4px; color: var(--muted); font-size: 14px; }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }

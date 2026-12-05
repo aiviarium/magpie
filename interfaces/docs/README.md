@@ -25,3 +25,4 @@ The reference of every interface, generated from the definitions. See [../README
 | [magpie.notify@1](magpie.notify@1.md) | 1.0.0 | magpie.notify on node magpie | Notifications in a person's inbox, answers, preferences, and a stream of new ones. |
 | [magpie.audit@1](magpie.audit@1.md) | 1.0.0 | magpie.audit on node magpie | The record of what was done, by whom, to what. |
 | [magpie.users@1](magpie.users@1.md) | 1.0.0 | magpie.users on node magpie | The people who sign in, and the groups grants can name. |
+| [magpie.accounts@1](magpie.accounts@1.md) | 1.0.0 | magpie.accounts on node magpie, while Magpie's own sign-in is on | The accounts of Magpie's own sign-in: invites, roles, deactivation, resets and the caller's own passkeys and password. |

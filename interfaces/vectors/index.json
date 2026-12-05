@@ -226,5 +226,17 @@
     "services": 2,
     "methods": 13,
     "sigils": 0
+  },
+  {
+    "interface": "magpie.accounts@1",
+    "version": "1.0.0",
+    "hash": "01424caa3d8d18db6901ba351740dcb1b98ce5a4c8973dd790c6f7fb55e63112e3",
+    "implementers": "magpie.accounts on node magpie, while Magpie's own sign-in is on",
+    "vectors": "vectors/magpie.accounts@1.json",
+    "docs": "docs/magpie.accounts@1.md",
+    "types": 13,
+    "services": 2,
+    "methods": 11,
+    "sigils": 4
   }
 ]

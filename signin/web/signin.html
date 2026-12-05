@@ -1,15 +1,21 @@
 {{template "head" .}}
+{{if .Passkeys}}
+<div class="passkey" id="passkey-signin" data-csrf="{{.CSRF}}" data-id="{{.RequestID}}" data-next="{{.Next}}">
+<p class="error" role="alert" hidden></p>
+<button type="button">Sign in with a passkey</button>
+<noscript><p class="note">Passkeys need JavaScript.</p></noscript>
+</div>
+{{end}}
 {{if .Passwords}}
+{{if .Passkeys}}<p class="divider"><span>or with your password</span></p>{{end}}
 <form method="post" action="/login">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{else}}<input type="hidden" name="id" value="{{.RequestID}}">{{end}}
 <label for="login">Name or e-mail address</label>
-<input id="login" name="login" value="{{.Login}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+<input id="login" name="login" value="{{.Login}}" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
-<button type="submit">Sign in</button>
+<button type="submit" class="secondary">Sign in</button>
 </form>
-{{else}}
-<p>This server signs in with passkeys.</p>
 {{end}}
 {{template "foot" .}}

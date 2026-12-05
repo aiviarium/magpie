@@ -119,7 +119,13 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	s := &Server{o: o, log: log, store: st, parts: p}
-	hubFacets, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Log: log}))
+	var signInWork map[string]func(context.Context) error
+	if c.SignIn.Enabled {
+		if signInWork, err = s.startSignIn(ctx, key); err != nil {
+			return err
+		}
+	}
+	hubFacets, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Accounts: s.issuer, Log: log}))
 	if err != nil {
 		return err
 	}
@@ -167,14 +173,8 @@ func Run(ctx context.Context, o Options) error {
 	for _, f := range p.Background() {
 		start("parts", f)
 	}
-	if c.SignIn.Enabled {
-		bg, err := s.startSignIn(ctx, key)
-		if err != nil {
-			return err
-		}
-		for name, f := range bg {
-			start(name, f)
-		}
+	for name, f := range signInWork {
+		start(name, f)
 	}
 	if err := replica.CheckBun(c.Documents.Bun); err != nil {
 		s.documents = err.Error()

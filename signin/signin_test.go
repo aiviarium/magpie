@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -46,9 +47,13 @@ func (c *clock) Add(d time.Duration) {
 }
 
 type env struct {
-	t     *testing.T
-	ctx   context.Context
-	srv   *httptest.Server
+	t   *testing.T
+	ctx context.Context
+	srv *httptest.Server
+	// base is the issuer's URL, at a DNS name for passkeys; http
+	// dials it at the test server.
+	base  string
+	http  *http.Client
 	iss   *signin.Issuer
 	clock *clock
 	st    *store.Store
@@ -76,7 +81,16 @@ func newEnv(t *testing.T) *env {
 	h := http.NotFoundHandler()
 	e.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(e.srv.Close)
-	e.iss, err = signin.New(ctx, signin.Options{Pool: pool, Key: key, Audit: st.Audit(), Issuer: e.srv.URL, IssuerID: issuerID,
+	e.base = "https://example.com:" + e.srv.URL[strings.LastIndex(e.srv.URL, ":")+1:]
+	tr := e.srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasPrefix(addr, "example.com:") {
+			addr = e.srv.Listener.Addr().String()
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	e.http = &http.Client{Transport: tr}
+	e.iss, err = signin.New(ctx, signin.Options{Pool: pool, Key: key, Audit: st.Audit(), Issuer: e.base, IssuerID: issuerID,
 		Passwords: true, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, Now: e.clock.Now})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +111,7 @@ var addrs = 0
 
 func (e *env) browser() *browser {
 	jar, _ := cookiejar.New(nil)
-	c := *e.srv.Client()
+	c := *e.http
 	c.Jar = jar
 	addrs++
 	return &browser{e: e, c: &c, addr: fmt.Sprintf("10.0.%d.%d", addrs/250, addrs%250+1)}
@@ -126,7 +140,7 @@ func (b *browser) url(path string) string {
 	if strings.HasPrefix(path, "http") {
 		return path
 	}
-	return b.e.srv.URL + path
+	return b.e.base + path
 }
 
 // post sends a form with the CSRF token of a page the browser got.
@@ -174,7 +188,7 @@ func (e *env) account(role signin.Role, name, password string) signin.Account {
 
 func (e *env) oidc(b *browser) (*client.OIDC, chan error) {
 	errs := make(chan error, 1)
-	return &client.OIDC{Issuer: e.srv.URL, ClientID: signin.ClientID, HTTP: e.srv.Client(), Out: io.Discard,
+	return &client.OIDC{Issuer: e.base, ClientID: signin.ClientID, HTTP: e.http, Out: io.Discard,
 		OpenBrowser: func(u string) error {
 			go func() {
 				res, body := b.get(u)
@@ -190,8 +204,8 @@ func (e *env) oidc(b *browser) (*client.OIDC, chan error) {
 
 func (e *env) hubAuth() *web.OIDCAuthenticator {
 	e.t.Helper()
-	a, err := web.NewOIDCAuthenticator(web.OIDCOptions{Issuer: e.srv.URL, ClientID: signin.ClientID, IssuerID: issuerID,
-		HTTPClient: e.srv.Client(), Now: e.clock.Now})
+	a, err := web.NewOIDCAuthenticator(web.OIDCOptions{Issuer: e.base, ClientID: signin.ClientID, IssuerID: issuerID,
+		HTTPClient: e.http, Now: e.clock.Now})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -260,7 +274,7 @@ func TestCodeFlowAndRefresh(t *testing.T) {
 	// A browser without a session signs in with the password.
 	b2 := e.browser()
 	done := make(chan struct{})
-	c2 := &client.OIDC{Issuer: e.srv.URL, ClientID: signin.ClientID, HTTP: e.srv.Client(), Out: io.Discard, OpenBrowser: func(u string) error {
+	c2 := &client.OIDC{Issuer: e.base, ClientID: signin.ClientID, HTTP: e.http, Out: io.Discard, OpenBrowser: func(u string) error {
 		go func() {
 			defer close(done)
 			_, page := b2.get(u)
@@ -389,7 +403,7 @@ func TestCSRF(t *testing.T) {
 	_, page := b.get("/device")
 	form := func() url.Values { return url.Values{"next": {"/device"}, "login": {"x"}, "password": {"y"}} }
 	send := func(f url.Values, hdr map[string]string) int {
-		req, _ := http.NewRequestWithContext(e.ctx, "POST", e.srv.URL+"/login", strings.NewReader(f.Encode()))
+		req, _ := http.NewRequestWithContext(e.ctx, "POST", e.base+"/login", strings.NewReader(f.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		for k, v := range hdr {
 			req.Header.Set(k, v)
@@ -409,11 +423,11 @@ func TestCSRF(t *testing.T) {
 	if c := send(withToken, map[string]string{"Origin": "https://evil.example.test"}); c != 403 {
 		t.Errorf("another origin: %d", c)
 	}
-	if c := send(withToken, map[string]string{"Origin": e.srv.URL}); c != 401 {
+	if c := send(withToken, map[string]string{"Origin": e.base}); c != 401 {
 		t.Errorf("the issuer's own origin: %d", c)
 	}
 	other := e.browser()
-	req, _ := http.NewRequestWithContext(e.ctx, "POST", e.srv.URL+"/login", strings.NewReader(withToken.Encode()))
+	req, _ := http.NewRequestWithContext(e.ctx, "POST", e.base+"/login", strings.NewReader(withToken.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	if res, _ := other.do(req); res.StatusCode != 403 {
@@ -471,7 +485,7 @@ func cookie(res *http.Response, name string) *http.Cookie {
 func TestInvites(t *testing.T) {
 	e := newEnv(t)
 	in := e.invite(signin.Member)
-	if in.Account.Active || !strings.HasPrefix(in.Link, e.srv.URL+"/invite#") || !in.Expires.Equal(e.clock.Now().Add(signin.InviteLifetime)) {
+	if in.Account.Active || !strings.HasPrefix(in.Link, e.base+"/invite#") || !in.Expires.Equal(e.clock.Now().Add(signin.InviteLifetime)) {
 		t.Fatalf("the invite: %+v", in)
 	}
 	if res, body := e.browser().redeem(in.Link, "Di Example", "short"); res.StatusCode != 400 || !strings.Contains(body, "at least 12 characters") {
@@ -517,7 +531,7 @@ func TestDeviceFlow(t *testing.T) {
 	e := newEnv(t)
 	e.account(signin.Member, "Flo Example", "the device secret")
 	post := func(path string, f url.Values) map[string]any {
-		res, err := e.srv.Client().PostForm(e.srv.URL+path, f)
+		res, err := e.http.PostForm(e.base+path, f)
 		if err != nil {
 			t.Fatal(err)
 		}

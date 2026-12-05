@@ -3841,6 +3841,143 @@ export namespace users {
   }
 }
 
+// ---- magpie.accounts@1
+
+/** The accounts of Magpie's own sign-in: invites, roles, deactivation, resets and the caller's own passkeys and password. */
+export namespace accounts {
+  /** What an account may do: its groups at the hub. */
+  export type Role = "admin" | "member"
+
+  /** A person Magpie's sign-in signs in. Its id is their user record's. */
+  export interface Account {
+    /** Their id. */
+    id: UserId
+    /** Their name. */
+    name: string
+    /** Their email address. */
+    email?: string
+    /** Their role. */
+    role: Role
+    /** Whether they may sign in: false until their invite is used, and after deactivation. */
+    active: boolean
+    /** Until when password sign-in is paused after failed attempts. */
+    locked?: Date
+    /** When they were invited. */
+    createdAt: Date
+    /** When they last signed in. */
+    lastSignIn?: Date
+  }
+
+  /** A way to sign in. */
+  export type CredentialKind = "passkey" | "password"
+
+  /** A way the caller signs in. */
+  export interface Credential {
+    /** Its id: a passkey's credential id in base64url, or password. */
+    id: string
+    /** What it is. */
+    kind: CredentialKind
+    /** Its name. */
+    name: string
+    /** When it was added. */
+    createdAt: Date
+    /** When it last signed in. */
+    lastUsed?: Date
+  }
+
+  /** A link made for an account. */
+  export interface Invited {
+    /** The account. */
+    account: Account
+    /** The link, which works once. Its secret is in the fragment. */
+    link: string
+    /** When it expires. */
+    expiresAt: Date
+  }
+
+  /** Which accounts. */
+  export interface AccountQuery {
+    /** Words in their name, login or email address. */
+    text?: string
+    /** Also those who may not sign in. */
+    includeInactive: boolean
+    /** At most this many items. The callee may give fewer, and caps it. */
+    limit?: number
+    /** Go on after this position, from next of the previous page. */
+    after?: Cursor
+  }
+
+  /** A page of accounts. */
+  export interface AccountPage {
+    /** The accounts. */
+    accounts: Account[]
+    /** Where the next page starts. Absent on the last page. */
+    next?: Cursor
+  }
+
+  /** An invite to make. */
+  export interface AccountInvite {
+    /** The person's name, which they may change when they use the link. */
+    name?: string
+    /** Their email address. */
+    email?: string
+    /** Their role. */
+    role: Role
+    /** How long the link lasts: 7 days without, at most 30 days. */
+    hours?: number
+  }
+
+  /** Changing an account's role. */
+  export interface SetRole {
+    /** The account. */
+    id: UserId
+    /** Its new role. */
+    role: Role
+  }
+
+  /** Letting an account sign in, or not. */
+  export interface SetActive {
+    /** The account. */
+    id: UserId
+    /** Whether it may. */
+    active: boolean
+  }
+
+  /** A link that adds a way to sign in. */
+  export interface CredentialLink {
+    /** The link, which works once. Its secret is in the fragment. */
+    link: string
+    /** When it expires: 10 minutes after it is made. */
+    expiresAt: Date
+  }
+
+  /** Every method, by Service.method. */
+  export interface Methods {
+    /** The accounts, oldest first. */
+    "Accounts.list": { input: AccountQuery; output: AccountPage; kind: "unary" }
+    /** One account. */
+    "Accounts.get": { input: UserId; output: Account; kind: "unary" }
+    /** Makes an account, inactive until the link it answers is used. */
+    "Accounts.invite": { input: AccountInvite; output: Invited; kind: "unary" }
+    /** Ends an account's sessions and refresh tokens and answers a link, lasting 24 hours, that replaces its ways to sign in. */
+    "Accounts.resetSignIn": { input: UserId; output: Invited; kind: "unary" }
+    /** Changes an account's role. The last active administrator stays one. */
+    "Accounts.setRole": { input: SetRole; output: Account; kind: "unary" }
+    /** Lets an account sign in, or stops it and ends its sessions and refresh tokens. The last active administrator stays active, and an account without a way to sign in cannot be activated. */
+    "Accounts.setActive": { input: SetActive; output: Account; kind: "unary" }
+    /** Ends a pause of password sign-in after failed attempts. */
+    "Accounts.unlock": { input: UserId; output: Account; kind: "unary" }
+    /** Removes an account with its ways to sign in and its sessions. Its user record stays, disabled, so history keeps its name. The last active administrator stays. */
+    "Accounts.remove": { input: UserId; output: null; kind: "unary" }
+    /** The caller's ways to sign in. */
+    "Me.credentials": { input: null; output: Credential[]; kind: "unary" }
+    /** Removes one of the caller's ways to sign in. The last one stays. */
+    "Me.removeCredential": { input: string; output: null; kind: "unary" }
+    /** A link that adds a passkey or password to the caller's account. WebAuthn binds a passkey to the issuer's origin, so the client opens the link there. */
+    "Me.addCredentialLink": { input: null; output: CredentialLink; kind: "unary" }
+  }
+}
+
 /** The methods of every interface here, by interface name. */
 export interface Interfaces {
   "magpie.access": access.Methods
@@ -3862,6 +3999,7 @@ export interface Interfaces {
   "magpie.notify": notify.Methods
   "magpie.audit": audit.Methods
   "magpie.users": users.Methods
+  "magpie.accounts": accounts.Methods
 }
 
 /** What describes an interface at run time. */
@@ -4194,6 +4332,24 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Groups.addMember": { kind: "unary", level: "manage", idempotent: true },
       "Groups.removeMember": { kind: "unary", level: "manage", idempotent: true },
       "Groups.members": { kind: "unary", level: "use", idempotent: true },
+    },
+  },
+  "magpie.accounts": {
+    name: "magpie.accounts",
+    version: "1.0.0",
+    hash: "01424caa3d8d18db6901ba351740dcb1b98ce5a4c8973dd790c6f7fb55e63112e3",
+    methods: {
+      "Accounts.list": { kind: "unary", level: "manage", idempotent: true },
+      "Accounts.get": { kind: "unary", level: "manage", idempotent: true },
+      "Accounts.invite": { kind: "unary", level: "manage", idempotent: false },
+      "Accounts.resetSignIn": { kind: "unary", level: "manage", idempotent: false },
+      "Accounts.setRole": { kind: "unary", level: "manage", idempotent: true },
+      "Accounts.setActive": { kind: "unary", level: "manage", idempotent: true },
+      "Accounts.unlock": { kind: "unary", level: "manage", idempotent: true },
+      "Accounts.remove": { kind: "unary", level: "manage", idempotent: true },
+      "Me.credentials": { kind: "unary", level: "use", idempotent: true },
+      "Me.removeCredential": { kind: "unary", level: "use", idempotent: true },
+      "Me.addCredentialLink": { kind: "unary", level: "use", idempotent: false },
     },
   },
 }
