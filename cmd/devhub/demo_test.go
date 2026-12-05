@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/sources"
 	"github.com/aiviarium/rookery/platform/store"
+	"github.com/aiviarium/rookery/rookery/rk"
 )
 
 func TestDemoWithoutPostgresIsQuiet(t *testing.T) {
@@ -23,13 +23,13 @@ func TestDemoWithoutPostgresIsQuiet(t *testing.T) {
 
 func TestDemoAnswer(t *testing.T) {
 	for _, c := range []struct {
-		input  api.Values
+		input  rk.Values
 		passed bool
 		want   string
 	}{
-		{api.Values{}, true, "The demo check passed"},
-		{api.Values{"outcome": "pass", "note": "all green"}, true, "The demo check passed: all green"},
-		{api.Values{"outcome": "fail", "note": "a red light"}, false, "The demo check failed: a red light"},
+		{rk.Values{}, true, "The demo check passed"},
+		{rk.Values{"outcome": "pass", "note": "all green"}, true, "The demo check passed: all green"},
+		{rk.Values{"outcome": "fail", "note": "a red light"}, false, "The demo check failed: a red light"},
 	} {
 		passed, got := demoAnswer(sources.Invocation{Input: c.input})
 		if passed != c.passed || got != c.want {
@@ -88,7 +88,7 @@ func TestDemoAnswersRuns(t *testing.T) {
 		{"pass", sources.RunSucceeded, "The demo check passed: all green"},
 		{"fail", sources.RunFailed, "The demo check failed: all green"},
 	} {
-		run, err := src.Invoke(ctx, demoNamespace, demoAction, target, api.Values{"outcome": c.outcome, "note": "all green"}, ownerPrincipal)
+		run, err := src.Invoke(ctx, demoNamespace, demoAction, target, rk.Values{"outcome": c.outcome, "note": "all green"}, ownerPrincipal)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestDemoAnswersRuns(t *testing.T) {
 	}
 
 	// The form is held to: a choice that isn't one is refused.
-	if _, err := src.Invoke(ctx, demoNamespace, demoAction, target, api.Values{"outcome": "maybe"}, ownerPrincipal); err == nil {
+	if _, err := src.Invoke(ctx, demoNamespace, demoAction, target, rk.Values{"outcome": "maybe"}, ownerPrincipal); err == nil {
 		t.Fatal("a run with an outcome the form lacks was accepted")
 	}
 }

@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/runtime"
+	"github.com/aiviarium/rookery/rookery/rk"
 )
 
 // Webdev's people are the two it prints tokens for. They are not stored
@@ -38,7 +38,7 @@ func seedIssues(ctx context.Context, parts *runtime.Parts) error {
 }
 
 func seedProject(ctx context.Context, d *data.Data, is *issues.Issues) error {
-	owner := api.Actor{Principal: ownerPrincipal}
+	owner := rk.Actor{Principal: ownerPrincipal}
 	space, err := d.CreateSpace(ctx, owner, data.NewSpace{Name: seedProjectName, Kind: "project", Key: seedProjectKey,
 		Description: "A sample project, to try the console's issues and board."})
 	if err != nil {

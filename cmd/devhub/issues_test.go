@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
 	"github.com/aiviarium/rookery/platform/store"
+	"github.com/aiviarium/rookery/rookery/rk"
 )
 
 func TestSeedIssuesWithoutPostgresIsQuiet(t *testing.T) {
@@ -95,7 +95,7 @@ func TestSeedProject(t *testing.T) {
 		t.Errorf("%d related ends, want 2", relations)
 	}
 	// The owner sees the project, so the console lists it.
-	if got, err := d.Spaces(ctx, api.Actor{Principal: ownerPrincipal}); err != nil || !slices.ContainsFunc(got, func(s data.Space) bool { return s.Key == seedProjectKey }) {
+	if got, err := d.Spaces(ctx, rk.Actor{Principal: ownerPrincipal}); err != nil || !slices.ContainsFunc(got, func(s data.Space) bool { return s.Key == seedProjectKey }) {
 		t.Errorf("the owner's spaces = %v, %v; want %s", got, err, seedProjectKey)
 	}
 }
