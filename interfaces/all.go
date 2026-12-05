@@ -11,7 +11,7 @@ var (
 		"An engine adapter on the nest's own engine: describe, check, destroy, power, status, list, logs, exec and first contact through the engine. Each kind it makes is a method the facet adds, createMachine, whose input struct holds the kind's arguments as a struct of the facet's own. Work that takes time streams its progress; Rookery runs it inside its own jobs.",
 		provisionerDef)
 	// Feature is an applied plugin feature on a host.
-	Feature = define("rookery.feature", "1.0.0", "host.<id>.f.<plugin>.<feature>, published by rookeryd for each feature its last apply applied",
+	Feature = define("rookery.feature", "1.0.0", "host.<id>.f2.<plugin>.<feature>, published by rookeryd for each feature its last apply applied",
 		"An applied plugin feature: its state (the config it was applied with, its units, the plugin's version, the apply). The facet's other methods are the feature's actions, from the plugin's definition: each takes a struct and streams lines, or bytes for a terminal.",
 		featureDef)
 	// Hosts is the hosts Rookery keeps.
