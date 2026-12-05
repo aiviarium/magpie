@@ -8,7 +8,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 docs="$here/../documents"
 # heron is our own tool: pinned so that every checkout writes the same bytes.
-version=a28a839c56c409b032ab088a70cb93e89ffb092a
+version=86b2c793d3418f6c9cb31b443b63868c4549320f
 heron="${HERON:-}"
 if [ -z "$heron" ]; then
   heron="$here/.heron/bin/heron"
