@@ -128,7 +128,7 @@ func (m *Messages) reactions(ctx context.Context, list []Message) error {
 		list[n].Reactions = []Reaction{}
 	}
 	rows, err := m.q(ctx).Query(ctx, `SELECT message, emoji, array_agg(principal ORDER BY created_at, principal)
-		FROM rookery.message_reactions WHERE message = ANY ($1) GROUP BY message, emoji ORDER BY min(created_at), emoji`, idl)
+		FROM magpie.message_reactions WHERE message = ANY ($1) GROUP BY message, emoji ORDER BY min(created_at), emoji`, idl)
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func (m *Messages) reactions(ctx context.Context, list []Message) error {
 
 // GetMessage is a message.
 func (m *Messages) GetMessage(ctx context.Context, id [16]byte) (Message, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM rookery.messages m WHERE m.id = $1", id)
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = $1", id)
 	if err != nil {
 		return Message{}, err
 	}
@@ -162,7 +162,7 @@ func (m *Messages) GetMessage(ctx context.Context, id [16]byte) (Message, error)
 }
 
 func (m *Messages) messagesByID(ctx context.Context, idl [][16]byte) (map[[16]byte]Message, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM rookery.messages m WHERE m.id = ANY ($1)", idl)
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = ANY ($1)", idl)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 			var conv [16]byte
 			var parent *[16]byte
 			var deleted bool
-			err := tx.QueryRow(ctx, "SELECT conversation, thread, deleted FROM rookery.messages WHERE id = $1", *p.Thread).Scan(&conv, &parent, &deleted)
+			err := tx.QueryRow(ctx, "SELECT conversation, thread, deleted FROM magpie.messages WHERE id = $1", *p.Thread).Scan(&conv, &parent, &deleted)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv != c.ID) {
 				return fmt.Errorf("the conversation has no such message to answer: %w", api.ErrNotFound)
 			}
@@ -264,7 +264,7 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 			root = p.Thread
 			if parent != nil {
 				root = parent
-				if err := tx.QueryRow(ctx, "SELECT deleted FROM rookery.messages WHERE id = $1", *root).Scan(&deleted); err != nil {
+				if err := tx.QueryRow(ctx, "SELECT deleted FROM magpie.messages WHERE id = $1", *root).Scan(&deleted); err != nil {
 					return err
 				}
 			}
@@ -277,11 +277,11 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 			return err
 		}
 		seq := c.LastSeq + 1
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.messages (id, conversation, seq, thread, author, body, attachments, mentions, version)
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.messages (id, conversation, seq, thread, author, body, attachments, mentions, version)
 			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)`, id, c.ID, seq, root, p.By, body, att, mentions, v); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.conversations SET last_seq = $2, last_at = now() WHERE id = $1", c.ID, seq); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET last_seq = $2, last_at = now() WHERE id = $1", c.ID, seq); err != nil {
 			return err
 		}
 		if root == nil {
@@ -290,7 +290,7 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 		if v, err = m.record(ctx, tx, c.ID, "message", root, p.By); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE rookery.messages SET replies = replies + 1, last_reply_at = now(), version = $2 WHERE id = $1", *root, v)
+		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET replies = replies + 1, last_reply_at = now(), version = $2 WHERE id = $1", *root, v)
 		return err
 	})
 	if err != nil {
@@ -309,7 +309,7 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 // message. Locks are always taken in that order.
 func lockMessage(ctx context.Context, tx pgx.Tx, id [16]byte) (Conversation, Message, error) {
 	var conv [16]byte
-	err := tx.QueryRow(ctx, "SELECT conversation FROM rookery.messages WHERE id = $1", id).Scan(&conv)
+	err := tx.QueryRow(ctx, "SELECT conversation FROM magpie.messages WHERE id = $1", id).Scan(&conv)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Conversation{}, Message{}, fmt.Errorf("no such message: %w", api.ErrNotFound)
 	}
@@ -320,7 +320,7 @@ func lockMessage(ctx context.Context, tx pgx.Tx, id [16]byte) (Conversation, Mes
 	if err != nil {
 		return c, Message{}, err
 	}
-	x, err := scanMessage(tx.QueryRow(ctx, "SELECT "+msgColumns+" FROM rookery.messages m WHERE m.id = $1", id))
+	x, err := scanMessage(tx.QueryRow(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = $1", id))
 	return c, x, err
 }
 
@@ -346,7 +346,7 @@ func (m *Messages) Edit(ctx context.Context, id [16]byte, body, by string) (Mess
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE rookery.messages SET body = $2, mentions = $3, edited_at = now(), version = $4 WHERE id = $1",
+		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET body = $2, mentions = $3, edited_at = now(), version = $4 WHERE id = $1",
 			id, body, Mentions(body), v)
 		return err
 	})
@@ -382,11 +382,11 @@ func (m *Messages) DeleteMessage(ctx context.Context, id [16]byte, by string) er
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE rookery.messages SET body = '', attachments = '[]', mentions = '{}', deleted = true, version = $2
+		if _, err := tx.Exec(ctx, `UPDATE magpie.messages SET body = '', attachments = '[]', mentions = '{}', deleted = true, version = $2
 			WHERE id = $1`, id, v); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.message_reactions WHERE message = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.message_reactions WHERE message = $1", id); err != nil {
 			return err
 		}
 		if x.Thread == nil {
@@ -395,7 +395,7 @@ func (m *Messages) DeleteMessage(ctx context.Context, id [16]byte, by string) er
 		if v, err = m.record(ctx, tx, c.ID, "message", x.Thread, by); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE rookery.messages SET replies = greatest(replies - 1, 0), version = $2 WHERE id = $1", *x.Thread, v)
+		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET replies = greatest(replies - 1, 0), version = $2 WHERE id = $1", *x.Thread, v)
 		return err
 	})
 	if errors.Is(err, api.ErrNotFound) {
@@ -439,16 +439,16 @@ func (m *Messages) React(ctx context.Context, id [16]byte, emoji, by string, add
 			}
 			var have, same int
 			if err := tx.QueryRow(ctx, `SELECT count(DISTINCT emoji), count(*) FILTER (WHERE emoji = $2)
-				FROM rookery.message_reactions WHERE message = $1`, id, emoji).Scan(&have, &same); err != nil {
+				FROM magpie.message_reactions WHERE message = $1`, id, emoji).Scan(&have, &same); err != nil {
 				return err
 			}
 			if same == 0 && have >= MaxReactions {
 				return fmt.Errorf("a message has at most %d different reactions: %w", MaxReactions, api.ErrInvalid)
 			}
-			tag, err = tx.Exec(ctx, "INSERT INTO rookery.message_reactions (message, emoji, principal) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+			tag, err = tx.Exec(ctx, "INSERT INTO magpie.message_reactions (message, emoji, principal) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
 				id, emoji, by)
 		} else {
-			tag, err = tx.Exec(ctx, "DELETE FROM rookery.message_reactions WHERE message = $1 AND emoji = $2 AND principal = $3", id, emoji, by)
+			tag, err = tx.Exec(ctx, "DELETE FROM magpie.message_reactions WHERE message = $1 AND emoji = $2 AND principal = $3", id, emoji, by)
 		}
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
@@ -457,7 +457,7 @@ func (m *Messages) React(ctx context.Context, id [16]byte, emoji, by string, add
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE rookery.messages SET version = $2 WHERE id = $1", id, v)
+		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET version = $2 WHERE id = $1", id, v)
 		return err
 	})
 	if err != nil {
@@ -488,7 +488,7 @@ func (m *Messages) Page(ctx context.Context, q Query) ([]Message, bool, int64, e
 	}
 	limit = min(limit, MaxPage)
 	var version int64
-	if err := m.q(ctx).QueryRow(ctx, "SELECT version FROM rookery.conversations WHERE id = $1", q.Conversation).Scan(&version); err != nil {
+	if err := m.q(ctx).QueryRow(ctx, "SELECT version FROM magpie.conversations WHERE id = $1", q.Conversation).Scan(&version); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, 0, fmt.Errorf("no such conversation: %w", api.ErrNotFound)
 		}
@@ -496,7 +496,7 @@ func (m *Messages) Page(ctx context.Context, q Query) ([]Message, bool, int64, e
 	}
 	if q.Thread != nil {
 		var conv [16]byte
-		err := m.q(ctx).QueryRow(ctx, "SELECT conversation FROM rookery.messages WHERE id = $1 AND thread IS NULL", *q.Thread).Scan(&conv)
+		err := m.q(ctx).QueryRow(ctx, "SELECT conversation FROM magpie.messages WHERE id = $1 AND thread IS NULL", *q.Thread).Scan(&conv)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv != q.Conversation) {
 			return nil, false, 0, fmt.Errorf("the conversation has no such thread: %w", api.ErrNotFound)
 		}
@@ -508,7 +508,7 @@ func (m *Messages) Page(ctx context.Context, q Query) ([]Message, bool, int64, e
 	if q.After > 0 {
 		order = "ASC"
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+` FROM rookery.messages m
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+` FROM magpie.messages m
 		WHERE m.conversation = $1 AND (($2::uuid IS NULL AND m.thread IS NULL) OR m.thread = $2)
 		  AND ($3::bigint IS NULL OR m.seq < $3) AND ($4::bigint IS NULL OR m.seq > $4)
 		ORDER BY m.seq `+order+" LIMIT $5", q.Conversation, q.Thread, nullable(q.Before), nullable(q.After), limit+1)
@@ -543,8 +543,8 @@ func (m *Messages) Attached(ctx context.Context, blob [16]byte) ([]Conversation,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM rookery.conversations c
-		WHERE c.id IN (SELECT conversation FROM rookery.messages WHERE attachments @> $1::jsonb) LIMIT 20`, string(b))
+	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM magpie.conversations c
+		WHERE c.id IN (SELECT conversation FROM magpie.messages WHERE attachments @> $1::jsonb) LIMIT 20`, string(b))
 	if err != nil {
 		return nil, err
 	}

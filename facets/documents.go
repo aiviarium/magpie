@@ -23,7 +23,7 @@ import (
 	"github.com/aiviarium/magpie/internal/ids"
 )
 
-// rookery.documents: a document is attached to an entity and inherits its
+// magpie.documents: a document is attached to an entity and inherits its
 // grants. View reads and syncs it read-only, use edits it, renames it and
 // saves or restores versions, manage deletes it. Making one needs use on
 // the entity, except for a plugin attaching it to an entity of its own
@@ -35,8 +35,8 @@ func buildDocuments(d Deps) (*node.Facet, error) {
 	if d.Documents == nil {
 		return nil, nil
 	}
-	f := &documentsFacet{newBase(d, interfaces.Documents, "rookery.documents")}
-	return f.bind(interfaces.Documents, "rookery.documents", map[string]handler{
+	f := &documentsFacet{newBase(d, interfaces.Documents, "magpie.documents")}
+	return f.bind(interfaces.Documents, "magpie.documents", map[string]handler{
 		"Documents.create":      f.create,
 		"Documents.get":         f.get,
 		"Documents.list":        f.list,

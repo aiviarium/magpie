@@ -1,11 +1,11 @@
-// Package sources keeps what Rookery knows about code, whichever provider
-// holds it (rookery.sources): repositories registered as a rookery.vcs@1
-// facet and the provider's locator, and the general parts plugins build
+// Package sources keeps what Magpie knows about code, whichever provider
+// holds it (magpie.sources): repositories registered as a magpie.vcs@1
+// facet and the provider's locator, and the general parts apps build
 // on: change requests, statuses, actions with their runs, and a timeline.
 //
-// Rookery never calls a provider here: callers read and change a
+// Magpie never calls a provider here: callers read and change a
 // repository at its provider's facet. A workflow, such as a merge queue,
-// is a plugin that posts statuses, offers actions, answers their runs and
+// is an app that posts statuses, offers actions, answers their runs and
 // adds events; nothing here knows of one.
 //
 // The caller (the facet) checks the actor's level on a repository's
@@ -207,7 +207,7 @@ func (s *Sources) Register(ctx context.Context, n NewRepository) (Repository, er
 	}
 	if n.Space != nil {
 		var one int
-		err := s.q(ctx).QueryRow(ctx, "SELECT 1 FROM rookery.spaces WHERE id = $1", *n.Space).Scan(&one)
+		err := s.q(ctx).QueryRow(ctx, "SELECT 1 FROM magpie.spaces WHERE id = $1", *n.Space).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Repository{}, fmt.Errorf("no such space: %w", api.ErrNotFound)
 		}
@@ -226,7 +226,7 @@ func (s *Sources) Register(ctx context.Context, n NewRepository) (Repository, er
 	if err != nil {
 		return Repository{}, err
 	}
-	if _, err := s.q(ctx).Exec(ctx, `INSERT INTO rookery.repositories (id, name, space_id, provider, locator, description, created_by)
+	if _, err := s.q(ctx).Exec(ctx, `INSERT INTO magpie.repositories (id, name, space_id, provider, locator, description, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, name, n.Space, n.Provider, locator, desc, n.By); err != nil {
 		_ = acc.Forget(context.WithoutCancel(ctx), uri)
 		if isUnique(err) {
@@ -252,7 +252,7 @@ func (s *Sources) Register(ctx context.Context, n NewRepository) (Repository, er
 
 // Repository is a registered repository.
 func (s *Sources) Repository(ctx context.Context, id [16]byte) (Repository, error) {
-	return scanRepo(s.q(ctx).QueryRow(ctx, "SELECT "+repoColumns+" FROM rookery.repositories WHERE id = $1", id))
+	return scanRepo(s.q(ctx).QueryRow(ctx, "SELECT "+repoColumns+" FROM magpie.repositories WHERE id = $1", id))
 }
 
 // Repositories are the registered repositories, by name: those of spaces,
@@ -261,7 +261,7 @@ func (s *Sources) Repositories(ctx context.Context, spaces [][16]byte) ([]Reposi
 	if spaces == nil {
 		spaces = [][16]byte{}
 	}
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+repoColumns+` FROM rookery.repositories
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+repoColumns+` FROM magpie.repositories
 		WHERE cardinality($1::uuid[]) = 0 OR space_id = ANY ($1) ORDER BY lower(name), id LIMIT $2`, spaces, MaxRepoListing)
 	if err != nil {
 		return nil, err
@@ -304,7 +304,7 @@ func (s *Sources) UpdateRepository(ctx context.Context, id [16]byte, ch RepoChan
 			return r, err
 		}
 	}
-	if _, err := s.q(ctx).Exec(ctx, "UPDATE rookery.repositories SET name = $2, description = $3, locator = $4 WHERE id = $1",
+	if _, err := s.q(ctx).Exec(ctx, "UPDATE magpie.repositories SET name = $2, description = $3, locator = $4 WHERE id = $1",
 		id, r.Name, r.Description, r.Locator); err != nil {
 		if isUnique(err) {
 			return r, fmt.Errorf("%s already holds a registered repository at %q: %w", r.Provider, r.Locator, api.ErrExists)
@@ -317,7 +317,7 @@ func (s *Sources) UpdateRepository(ctx context.Context, id [16]byte, ch RepoChan
 
 // RemoveRepository forgets a repository with everything kept about it.
 func (s *Sources) RemoveRepository(ctx context.Context, id [16]byte) error {
-	rows, err := s.q(ctx).Query(ctx, "SELECT id FROM rookery.change_requests WHERE repository = $1", id)
+	rows, err := s.q(ctx).Query(ctx, "SELECT id FROM magpie.change_requests WHERE repository = $1", id)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func (s *Sources) RemoveRepository(ctx context.Context, id [16]byte) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.q(ctx).Exec(ctx, "DELETE FROM rookery.repositories WHERE id = $1", id)
+	tag, err := s.q(ctx).Exec(ctx, "DELETE FROM magpie.repositories WHERE id = $1", id)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}

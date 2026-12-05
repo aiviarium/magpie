@@ -1,4 +1,4 @@
-// Package entities is the index of things plugins and Rookery register so
+// Package entities is the index of things apps and Magpie register so
 // others can find, reference and search them: each by a URI of its
 // namespace's scheme (scheme://id), with a title, a place (a space, a
 // parent entity), references to other entities, and text to search.
@@ -133,7 +133,7 @@ func ParseURI(uri string) (scheme, id string, err error) {
 
 // SchemeOf reports whether a namespace may register a scheme: its own
 // name, or its name and a dot and more ("notes" or "notes.note"). The
-// namespace "" (an administrator, Rookery) may register any.
+// namespace "" (an administrator, Magpie) may register any.
 func SchemeOf(namespace, scheme string) bool {
 	return namespace == "" || scheme == namespace || strings.HasPrefix(scheme, namespace+".")
 }
@@ -190,7 +190,7 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 	text := truncate(r.SearchText, MaxSearchText)
 	ns := namespace
 	if ns == "" {
-		ns = "rookery"
+		ns = "magpie"
 	}
 	tx, err := dbtx.On(ctx, e.o.Pool).Begin(ctx)
 	if err != nil {
@@ -198,7 +198,7 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var have string
-	err = tx.QueryRow(ctx, "SELECT namespace FROM rookery.entities WHERE uri = $1 FOR UPDATE", r.URI).Scan(&have)
+	err = tx.QueryRow(ctx, "SELECT namespace FROM magpie.entities WHERE uri = $1 FOR UPDATE", r.URI).Scan(&have)
 	if err == nil && namespace != "" && have != ns {
 		return Entity{}, fmt.Errorf("%w: %s is %s's entity", api.ErrDenied, r.URI, have)
 	}
@@ -210,7 +210,7 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 		space = *r.Space
 	}
 	var updated time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO rookery.entities (scheme, id, namespace, title, subtitle, icon, space_id, parent, private, owner, search_text, search, updated_at)
+	err = tx.QueryRow(ctx, `INSERT INTO magpie.entities (scheme, id, namespace, title, subtitle, icon, space_id, parent, private, owner, search_text, search, updated_at)
 		VALUES ($1, $2, $3, $4, nullif($5, ''), nullif($6, ''), $7, nullif($8, ''), $9, nullif($10, ''), $11,
 		  setweight(to_tsvector('simple', $4), 'A') || setweight(to_tsvector('simple', $5), 'B') || setweight(to_tsvector('simple', $11), 'C'), now())
 		ON CONFLICT (scheme, id) DO UPDATE SET namespace = EXCLUDED.namespace, title = EXCLUDED.title, subtitle = EXCLUDED.subtitle,
@@ -248,11 +248,11 @@ func (e *Entities) Register(ctx context.Context, namespace string, r Record) (En
 
 // setRefs replaces the references of src in field.
 func setRefs(ctx context.Context, tx pgx.Tx, src, field string, targets []string) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM rookery.refs WHERE src = $1 AND field = $2 AND NOT (dst = ANY ($3))", src, field, targets); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM magpie.refs WHERE src = $1 AND field = $2 AND NOT (dst = ANY ($3))", src, field, targets); err != nil {
 		return err
 	}
 	for _, t := range targets {
-		if _, err := tx.Exec(ctx, "INSERT INTO rookery.refs (src, field, dst) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", src, field, t); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO magpie.refs (src, field, dst) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", src, field, t); err != nil {
 			return err
 		}
 	}
@@ -272,7 +272,7 @@ func (e *Entities) SetRefs(ctx context.Context, src, field string, targets []str
 func (e *Entities) Remove(ctx context.Context, namespace, uri string) (bool, error) {
 	ns := namespace
 	var have string
-	err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT namespace FROM rookery.entities WHERE uri = $1", uri).Scan(&have)
+	err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT namespace FROM magpie.entities WHERE uri = $1", uri).Scan(&have)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -283,10 +283,10 @@ func (e *Entities) Remove(ctx context.Context, namespace, uri string) (bool, err
 		return false, fmt.Errorf("%w: %s is %s's entity", api.ErrDenied, uri, have)
 	}
 	err = dbtx.Begin(ctx, e.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.entities WHERE uri = $1", uri); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.entities WHERE uri = $1", uri); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "DELETE FROM rookery.refs WHERE src = $1", uri)
+		_, err := tx.Exec(ctx, "DELETE FROM magpie.refs WHERE src = $1", uri)
 		return err
 	})
 	if err != nil {
@@ -312,7 +312,7 @@ func (e *Entities) Alias(ctx context.Context, namespace, uri, target string) err
 		return fmt.Errorf("%w: an alias names another entity", api.ErrInvalid)
 	}
 	var exists bool
-	if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE uri = $1)", target).Scan(&exists); err != nil {
+	if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.entities WHERE uri = $1)", target).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
@@ -320,9 +320,9 @@ func (e *Entities) Alias(ctx context.Context, namespace, uri, target string) err
 	}
 	ns := namespace
 	if ns == "" {
-		ns = "rookery"
+		ns = "magpie"
 	}
-	_, err = dbtx.On(ctx, e.o.Pool).Exec(ctx, `INSERT INTO rookery.entity_aliases (uri, target, namespace) VALUES ($1, $2, $3)
+	_, err = dbtx.On(ctx, e.o.Pool).Exec(ctx, `INSERT INTO magpie.entity_aliases (uri, target, namespace) VALUES ($1, $2, $3)
 		ON CONFLICT (uri) DO UPDATE SET target = EXCLUDED.target, namespace = EXCLUDED.namespace, created_at = now()`, uri, target, ns)
 	return err
 }
@@ -333,7 +333,7 @@ func (e *Entities) resolve(ctx context.Context, uris []string) (map[string]strin
 	for _, u := range uris {
 		out[u] = u
 	}
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT uri, target FROM rookery.entity_aliases WHERE uri = ANY ($1)", uris)
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT uri, target FROM magpie.entity_aliases WHERE uri = ANY ($1)", uris)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +359,7 @@ func scanEntity(row pgx.Row) (Entity, error) {
 }
 
 func (e *Entities) load(ctx context.Context, uris []string) (map[string]Entity, error) {
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE uri = ANY ($1)", uris)
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM magpie.entities WHERE uri = ANY ($1)", uris)
 	if err != nil {
 		return nil, err
 	}
@@ -534,7 +534,7 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 	batch := max(limit*4, 50)
 	for len(res.Hits) < limit {
 		rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+", "+score+" AS score, "+
-			"left(coalesce(nullif(search_text, ''), coalesce(subtitle, '')), 200) FROM rookery.entities WHERE "+schemeWhere+
+			"left(coalesce(nullif(search_text, ''), coalesce(subtitle, '')), 200) FROM magpie.entities WHERE "+schemeWhere+
 			" ORDER BY "+order+" OFFSET "+strconv.Itoa(pos)+" LIMIT "+strconv.Itoa(batch), args...)
 		if err != nil {
 			return Result{}, err
@@ -592,12 +592,12 @@ func (e *Entities) Search(ctx context.Context, v Viewer, q Search) (Result, erro
 		// Is there a visible one after? Only say so when there is a
 		// candidate; a last empty page is acceptable.
 		var more bool
-		if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rookery.entities WHERE "+schemeWhere+" ORDER BY 1 OFFSET "+res.Next+")", args...).Scan(&more); err == nil && !more {
+		if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.entities WHERE "+schemeWhere+" ORDER BY 1 OFFSET "+res.Next+")", args...).Scan(&more); err == nil && !more {
 			res.Next = ""
 		}
 	}
 	// Counts by scheme over what the viewer may view.
-	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM rookery.entities WHERE "+base+" ORDER BY "+strings.ReplaceAll(order, "score DESC, ", "")+
+	rows, err := dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT "+entityCols+" FROM magpie.entities WHERE "+base+" ORDER BY "+strings.ReplaceAll(order, "score DESC, ", "")+
 		" LIMIT "+strconv.Itoa(countScan), args[:countArgs(args, len(q.Schemes) > 0)]...)
 	if err != nil {
 		return Result{}, err
@@ -669,7 +669,7 @@ func (e *Entities) Text(ctx context.Context, v Viewer, uris []string, maxChars i
 		}
 		if !found {
 			var st string
-			if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT search_text FROM rookery.entities WHERE uri = $1", x.URI).Scan(&st); err != nil {
+			if err := dbtx.On(ctx, e.o.Pool).QueryRow(ctx, "SELECT search_text FROM magpie.entities WHERE uri = $1", x.URI).Scan(&st); err != nil {
 				return nil, nil, err
 			}
 			parts := []string{x.Title}
@@ -709,10 +709,10 @@ func (e *Entities) References(ctx context.Context, v Viewer, uri string, to bool
 	}
 	var rows pgx.Rows
 	if to {
-		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, `SELECT src, field, dst FROM rookery.refs
-			WHERE dst = $1 OR dst IN (SELECT uri FROM rookery.entity_aliases WHERE target = $1) ORDER BY created_at, src`, self.URI)
+		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, `SELECT src, field, dst FROM magpie.refs
+			WHERE dst = $1 OR dst IN (SELECT uri FROM magpie.entity_aliases WHERE target = $1) ORDER BY created_at, src`, self.URI)
 	} else {
-		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT src, field, dst FROM rookery.refs WHERE src = $1 ORDER BY created_at, dst", self.URI)
+		rows, err = dbtx.On(ctx, e.o.Pool).Query(ctx, "SELECT src, field, dst FROM magpie.refs WHERE src = $1 ORDER BY created_at, dst", self.URI)
 	}
 	if err != nil {
 		return nil, err

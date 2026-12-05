@@ -69,12 +69,12 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 	}
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var before *string
-		err := tx.QueryRow(ctx, `SELECT state FROM rookery.source_statuses WHERE repository = $1 AND target_key = $2 AND namespace = $3 AND name = $4`,
+		err := tx.QueryRow(ctx, `SELECT state FROM magpie.source_statuses WHERE repository = $1 AND target_key = $2 AND namespace = $3 AND name = $4`,
 			t.Repository, t.key(), st.Namespace, st.Name).Scan(&before)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO rookery.source_statuses (repository, target_key, kind, ref, change, namespace, name, state,
+		if err := tx.QueryRow(ctx, `INSERT INTO magpie.source_statuses (repository, target_key, kind, ref, change, namespace, name, state,
 			summary, details_url, log, data, by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
 			ON CONFLICT (repository, target_key, namespace, name) DO UPDATE SET state = EXCLUDED.state, summary = EXCLUDED.summary,
 			  details_url = EXCLUDED.details_url, log = EXCLUDED.log, data = EXCLUDED.data, by = EXCLUDED.by, at = now()
@@ -86,7 +86,7 @@ func (s *Sources) PostStatus(ctx context.Context, st Status) (Status, error) {
 		if before != nil && *before == st.State {
 			return nil
 		}
-		_, err = s.record(ctx, tx, Event{Target: t, Kind: "rookery.status", Namespace: st.Namespace, Actor: st.By,
+		_, err = s.record(ctx, tx, Event{Target: t, Kind: "magpie.status", Namespace: st.Namespace, Actor: st.By,
 			Summary: st.Namespace + "/" + st.Name + ": " + st.State + ", " + st.Summary, Link: st.DetailsURL,
 			Data: api.Values{"name": st.Name, "state": st.State}})
 		return err
@@ -100,7 +100,7 @@ func (s *Sources) Statuses(ctx context.Context, t Target) ([]Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).Query(ctx, `SELECT namespace, name, state, summary, details_url, log, data, by, at FROM rookery.source_statuses
+	rows, err := s.q(ctx).Query(ctx, `SELECT namespace, name, state, summary, details_url, log, data, by, at FROM magpie.source_statuses
 		WHERE repository = $1 AND target_key = $2 ORDER BY namespace, name`, t.Repository, t.key())
 	if err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func (s *Sources) DeclareAction(ctx context.Context, a Action) (Action, error) {
 	if repos == nil {
 		repos = [][16]byte{}
 	}
-	_, err = s.q(ctx).Exec(ctx, `INSERT INTO rookery.source_actions (namespace, id, label, help, applies_to, repositories, categories,
+	_, err = s.q(ctx).Exec(ctx, `INSERT INTO magpie.source_actions (namespace, id, label, help, applies_to, repositories, categories,
 		abilities, form, confirm, grp) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
 		ON CONFLICT (namespace, id) DO UPDATE SET label = EXCLUDED.label, help = EXCLUDED.help, applies_to = EXCLUDED.applies_to,
 		  repositories = EXCLUDED.repositories, categories = EXCLUDED.categories, abilities = EXCLUDED.abilities, form = EXCLUDED.form,
@@ -245,7 +245,7 @@ func nonNil(ss []string) []string {
 
 // RemoveAction takes a namespace's action away.
 func (s *Sources) RemoveAction(ctx context.Context, namespace, id string) error {
-	_, err := s.q(ctx).Exec(ctx, "DELETE FROM rookery.source_actions WHERE namespace = $1 AND id = $2", namespace, id)
+	_, err := s.q(ctx).Exec(ctx, "DELETE FROM magpie.source_actions WHERE namespace = $1 AND id = $2", namespace, id)
 	return err
 }
 
@@ -295,7 +295,7 @@ func (s *Sources) categoryOf(ctx context.Context, t Target) (string, error) {
 		return "", nil
 	}
 	var c string
-	err := s.q(ctx).QueryRow(ctx, "SELECT category FROM rookery.change_requests WHERE id = $1", *t.Change).Scan(&c)
+	err := s.q(ctx).QueryRow(ctx, "SELECT category FROM magpie.change_requests WHERE id = $1", *t.Change).Scan(&c)
 	return c, err
 }
 
@@ -309,7 +309,7 @@ func (s *Sources) Actions(ctx context.Context, t Target) ([]Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+actionColumns+" FROM rookery.source_actions WHERE $1 = ANY (applies_to) ORDER BY namespace, label, id", t.Kind)
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+actionColumns+" FROM magpie.source_actions WHERE $1 = ANY (applies_to) ORDER BY namespace, label, id", t.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (s *Sources) Invoke(ctx context.Context, namespace, action string, t Target
 	if err != nil {
 		return Invocation{}, err
 	}
-	a, err := scanAction(s.q(ctx).QueryRow(ctx, "SELECT "+actionColumns+" FROM rookery.source_actions WHERE namespace = $1 AND id = $2",
+	a, err := scanAction(s.q(ctx).QueryRow(ctx, "SELECT "+actionColumns+" FROM magpie.source_actions WHERE namespace = $1 AND id = $2",
 		namespace, action))
 	if err != nil {
 		return Invocation{}, err
@@ -418,16 +418,16 @@ func (s *Sources) Invoke(ctx context.Context, namespace, action string, t Target
 	}
 	id := ids.New()
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO rookery.source_invocations (id, namespace, action, repository, kind, ref, change, input, by)
+		if _, err := tx.Exec(ctx, `INSERT INTO magpie.source_invocations (id, namespace, action, repository, kind, ref, change, input, by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`, id, namespace, action, t.Repository, t.Kind, nullable(t.Ref), t.Change,
 			string(input), by); err != nil {
 			return err
 		}
-		if _, err := s.record(ctx, tx, Event{Target: t, Kind: "rookery.action.invoked", Namespace: namespace, Actor: by,
+		if _, err := s.record(ctx, tx, Event{Target: t, Kind: "magpie.action.invoked", Namespace: namespace, Actor: by,
 			Summary: a.Label, Data: api.Values{"invocation": ids.Hex(id), "action": action}}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "SELECT pg_notify('rookery_signals', $1)", SignalInvocations)
+		_, err := tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalInvocations)
 		return err
 	})
 	if err != nil {
@@ -464,7 +464,7 @@ func scanInvocation(row pgx.Row) (Invocation, error) {
 
 // Invocation is a run of an action.
 func (s *Sources) Invocation(ctx context.Context, id [16]byte) (Invocation, error) {
-	return scanInvocation(s.q(ctx).QueryRow(ctx, "SELECT "+invocationColumns+" FROM rookery.source_invocations WHERE id = $1", id))
+	return scanInvocation(s.q(ctx).QueryRow(ctx, "SELECT "+invocationColumns+" FROM magpie.source_invocations WHERE id = $1", id))
 }
 
 // Invocations sends a namespace's pending runs, then each new one, until
@@ -475,7 +475,7 @@ func (s *Sources) Invocations(ctx context.Context, namespace string, send func(I
 	wake := s.wake(ctx, SignalInvocations)
 	sent := map[[16]byte]bool{}
 	for {
-		rows, err := s.q(ctx).Query(ctx, "SELECT "+invocationColumns+` FROM rookery.source_invocations
+		rows, err := s.q(ctx).Query(ctx, "SELECT "+invocationColumns+` FROM magpie.source_invocations
 			WHERE namespace = $1 AND state = 'pending' ORDER BY at, id LIMIT 500`, namespace)
 		if err != nil {
 			return err
@@ -530,7 +530,7 @@ func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, su
 		state = RunSucceeded
 	}
 	err = dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		v, err := scanInvocation(tx.QueryRow(ctx, "SELECT "+invocationColumns+" FROM rookery.source_invocations WHERE id = $1 FOR UPDATE", id))
+		v, err := scanInvocation(tx.QueryRow(ctx, "SELECT "+invocationColumns+" FROM magpie.source_invocations WHERE id = $1 FOR UPDATE", id))
 		if err != nil {
 			return err
 		}
@@ -542,7 +542,7 @@ func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, su
 		case v.State != RunPending:
 			return fmt.Errorf("the run was already answered: %w", api.ErrPrecondition)
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.source_invocations SET state = $2, message = $3, resolved_at = now() WHERE id = $1",
+		if _, err := tx.Exec(ctx, "UPDATE magpie.source_invocations SET state = $2, message = $3, resolved_at = now() WHERE id = $1",
 			id, state, nullable(message)); err != nil {
 			return err
 		}
@@ -550,7 +550,7 @@ func (s *Sources) Resolve(ctx context.Context, namespace string, id [16]byte, su
 		if message != "" {
 			summary += ": " + message
 		}
-		_, err = s.record(ctx, tx, Event{Target: v.Target, Kind: "rookery.action.resolved", Namespace: namespace, Actor: by,
+		_, err = s.record(ctx, tx, Event{Target: v.Target, Kind: "magpie.action.resolved", Namespace: namespace, Actor: by,
 			Summary: summary, Data: api.Values{"invocation": ids.Hex(id), "action": v.Action, "state": state}})
 		return err
 	})

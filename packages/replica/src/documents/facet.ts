@@ -1,4 +1,4 @@
-// rookery.ext.documents: what Go's rookery.documents asks of the documents' replica on the pipe session
+// magpie.ext.documents: what Go's magpie.documents asks of the documents' replica on the pipe session
 // (platform/documents/replica.go). Go checks who may do what before it calls; this facet trusts it.
 import {
   type CallContext,
@@ -24,7 +24,7 @@ import {
   type Who,
 } from "./replica"
 
-export const FACET = "rookery.ext.documents"
+export const FACET = "magpie.ext.documents"
 
 export function documentsFacet(id: number): Facet {
   const b = new FacetBuilder(FACET, "1.0.0").id(id)

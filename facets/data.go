@@ -17,18 +17,18 @@ import (
 	"github.com/aiviarium/magpie/internal/codes"
 )
 
-// rookery.data: the collections plugins declare (platform/data), read and
+// magpie.data: the collections apps declare (package data), read and
 // written as the call's actor. Rows of a space follow the caller's level
 // on space://<hex>, rows of a person are that person's, global rows follow
-// the grants on plugin://<id> and on each row. A plugin reaches its own
-// collections only; Rookery's own are not written here.
+// the grants on app://<id> and on each row. A plugin reaches its own
+// collections only; Magpie's own are not written here.
 type dataFacet struct{ base }
 
 func buildData(d Deps) (*node.Facet, error) {
 	if d.Data == nil {
 		return nil, nil
 	}
-	f := &dataFacet{newBase(d, interfaces.Data, "rookery.data")}
+	f := &dataFacet{newBase(d, interfaces.Data, "magpie.data")}
 	hs := map[string]handler{
 		"Rows.find":        f.find,
 		"Rows.count":       f.count,
@@ -46,7 +46,7 @@ func buildData(d Deps) (*node.Facet, error) {
 		"Live.live":        f.live,
 		"Live.changes":     f.changes,
 	}
-	return f.bind(interfaces.Data, "rookery.data", hs)
+	return f.bind(interfaces.Data, "magpie.data", hs)
 }
 
 // ---- values in
@@ -714,7 +714,7 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 	out := []any{}
 	for _, x := range cs {
 		info := x.Info()
-		ownSelf := c.Plugin == x.Plugin && c.Principal == ""
+		ownSelf := c.Plugin == x.App && c.Principal == ""
 		if info.AdminOnly && !c.admin && !ownSelf {
 			continue
 		}
@@ -728,7 +728,7 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 			kind = "log"
 		}
 		out = append(out, f.mustStruct("CollectionInfo", map[string]any{
-			"collection": f.refOut(data.Ref{Namespace: x.Plugin, Name: x.Def.Name}),
+			"collection": f.refOut(data.Ref{Namespace: x.App, Name: x.Def.Name}),
 			"kind":       f.t.Enum("CollectionKind." + kind), "scope": f.t.Enum("CollectionScope." + string(info.Scope)),
 			"fields": fields, "trash": info.Trash, "searchFields": toAnyStrings(info.SearchFields)}))
 	}

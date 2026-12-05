@@ -11,7 +11,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-const users = "rookery.users"
+const users = "magpie.users"
 
 func TestNamesComeFromTheProvider(t *testing.T) {
 	idp := apitest.NewFakeIdentity(api.Account{Subject: "ada", Name: "Ada Lovelace", Login: "ada@example.com", Email: "ada@example.com", State: api.AccountActive})
@@ -44,7 +44,7 @@ func TestDirectory(t *testing.T) {
 	_, err := e.call(mo, users, "Directory.accounts", ut.MustStruct("AccountQuery", nil))
 	wantCode(t, "a person listing accounts", err, status.PermissionDenied)
 
-	// Accounts, paged, with Rookery's record of those who signed in.
+	// Accounts, paged, with Magpie's record of those who signed in.
 	var accounts []map[string]any
 	for after := any(nil); ; {
 		page := e.fields(users, "AccountPage", e.must(ada, users, "Directory.accounts", ut.MustStruct("AccountQuery", map[string]any{"limit": uint64(2), "after": after})))
@@ -59,7 +59,7 @@ func TestDirectory(t *testing.T) {
 		t.Fatalf("accounts: %v", accounts)
 	}
 
-	// An invite with a group: the link comes back, and Rookery's record
+	// An invite with a group: the link comes back, and Magpie's record
 	// is there before they sign in.
 	g := e.fields(users, "Group", e.must(ada, users, "Groups.createGroup", ut.MustStruct("CreateGroup", map[string]any{"name": "ops"})))
 	inv := e.fields(users, "Invited", e.must(ada, users, "Directory.invite", ut.MustStruct("Invite", map[string]any{
@@ -80,7 +80,7 @@ func TestDirectory(t *testing.T) {
 		t.Fatalf("mailed %d", idp.Mailed)
 	}
 
-	// Deactivating stops them in Rookery too; reactivating lets them in.
+	// Deactivating stops them in Magpie too; reactivating lets them in.
 	setActive := func(sub string, active bool) error {
 		_, err := e.call(ada, users, "Directory.setActive", ut.MustStruct("SetActive", map[string]any{"subject": sub, "active": active}))
 		return err
@@ -106,7 +106,7 @@ func TestDirectory(t *testing.T) {
 	_, err = e.call(ada, users, "Directory.resetPassword", ut.MustStruct("PasswordReset", map[string]any{"subject": "ci", "mail": false}))
 	wantCode(t, "a service account's password", err, status.FailedPrecondition)
 
-	// Removed at the provider; Rookery's record stays, disabled.
+	// Removed at the provider; Magpie's record stays, disabled.
 	e.must(ada, users, "Directory.remove", "mo")
 	if _, err := idp.Account(e.ctx, "mo"); err == nil {
 		t.Fatal("mo is still at the provider")

@@ -17,7 +17,7 @@ import (
 	"github.com/aiviarium/magpie/issues"
 )
 
-// rookery.issues: an issue's access is its space's. View reads issues,
+// magpie.issues: an issue's access is its space's. View reads issues,
 // comments, labels, cycles, shared views and activity, and watches; use
 // makes and changes issues, comments, relates and keeps personal views;
 // manage deletes issues, keeps labels, cycles and shared views, and
@@ -28,8 +28,8 @@ func buildIssues(d Deps) (*node.Facet, error) {
 	if d.Issues == nil {
 		return nil, nil
 	}
-	f := &issuesFacet{newBase(d, interfaces.Issues, "rookery.issues")}
-	return f.bind(interfaces.Issues, "rookery.issues", map[string]handler{
+	f := &issuesFacet{newBase(d, interfaces.Issues, "magpie.issues")}
+	return f.bind(interfaces.Issues, "magpie.issues", map[string]handler{
 		"Issues.create":          f.create,
 		"Issues.get":             f.get,
 		"Issues.update":          f.update,

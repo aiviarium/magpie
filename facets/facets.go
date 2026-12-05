@@ -1,11 +1,11 @@
-// Package facets serves the platform's facilities as Rookery's facets on
-// node rookery: rookery.jobs, rookery.topics, rookery.events,
-// rookery.notify, rookery.storage, rookery.audit, rookery.users and
-// rookery.access, each implementing its interface of the same name.
+// Package facets serves the platform's facilities as Magpie's facets on
+// node magpie: magpie.jobs, magpie.topics, magpie.events,
+// magpie.notify, magpie.storage, magpie.audit, magpie.users and
+// magpie.access, each implementing its interface of the same name.
 //
 // Who may do what:
 //
-//   - Rookery itself (node:rookery) and the local socket hold every level.
+//   - Magpie itself (node:magpie) and the local socket hold every level.
 //   - Members of the built-in group admins do too.
 //   - A person (user:<sub>) is recorded on each call (Users.Seen); one who
 //     is disabled is refused everything.
@@ -55,24 +55,24 @@ type Deps struct {
 
 	// The platform's parts beyond the facilities. A facet whose part is
 	// nil is not built, so a server or a test can publish a subset.
-	// Data serves rookery.data (Rows, Live) and rookery.spaces.
+	// Data serves magpie.data (Rows, Live) and magpie.spaces.
 	Data *data.Data
-	// Entities serves rookery.entities.
+	// Entities serves magpie.entities.
 	Entities *entities.Entities
-	// Settings and Blobs serve rookery.settings and rookery.blobs.
+	// Settings and Blobs serve magpie.settings and magpie.blobs.
 	Settings *settings.Settings
 	Blobs    *blobs.Blobs
-	// Documents serves rookery.documents.
+	// Documents serves magpie.documents.
 	Documents *documents.Documents
-	// Issues serves rookery.issues.
+	// Issues serves magpie.issues.
 	Issues *issues.Issues
-	// Messages serves rookery.messages.
+	// Messages serves magpie.messages.
 	Messages *messages.Messages
-	// Sources serves rookery.sources.
+	// Sources serves magpie.sources.
 	Sources *sources.Sources
 	// Identity manages the identity provider's accounts (Directory of
-	// rookery.users) and gives people's records their names; nil when the
-	// provider is one Rookery does not set up.
+	// magpie.users) and gives people's records their names; nil when the
+	// provider is one Magpie does not set up.
 	Identity api.IdentityProvider
 	// IssuerID is the identity provider's ID at the hub, which qualifies
 	// its people's principals: user:<subject>@<IssuerID>.
@@ -83,8 +83,8 @@ type Deps struct {
 }
 
 // Names of the facilities' facets Build always makes, in its order.
-var Names = []string{"rookery.access", "rookery.audit", "rookery.events", "rookery.jobs", "rookery.notify",
-	"rookery.secrets", "rookery.storage", "rookery.topics", "rookery.users"}
+var Names = []string{"magpie.access", "magpie.audit", "magpie.events", "magpie.jobs", "magpie.notify",
+	"magpie.secrets", "magpie.storage", "magpie.topics", "magpie.users"}
 
 // builders make every facet, by name. The facilities' are always made; a
 // part's builder returns nil, nil when its part is not in Deps.
@@ -92,24 +92,24 @@ var builders = []struct {
 	name  string
 	build func(Deps) (*node.Facet, error)
 }{
-	{"rookery.access", buildAccess},
-	{"rookery.audit", buildAudit},
-	{"rookery.blobs", buildBlobs},
-	{"rookery.data", buildData},
-	{"rookery.documents", buildDocuments},
-	{"rookery.entities", buildEntities},
-	{"rookery.events", buildEvents},
-	{"rookery.issues", buildIssues},
-	{"rookery.messages", buildMessages},
-	{"rookery.sources", buildSources},
-	{"rookery.jobs", buildJobs},
-	{"rookery.notify", buildNotify},
-	{"rookery.secrets", buildSecrets},
-	{"rookery.settings", buildSettings},
-	{"rookery.spaces", buildSpaces},
-	{"rookery.storage", buildStorage},
-	{"rookery.topics", buildTopics},
-	{"rookery.users", buildUsers},
+	{"magpie.access", buildAccess},
+	{"magpie.audit", buildAudit},
+	{"magpie.blobs", buildBlobs},
+	{"magpie.data", buildData},
+	{"magpie.documents", buildDocuments},
+	{"magpie.entities", buildEntities},
+	{"magpie.events", buildEvents},
+	{"magpie.issues", buildIssues},
+	{"magpie.messages", buildMessages},
+	{"magpie.sources", buildSources},
+	{"magpie.jobs", buildJobs},
+	{"magpie.notify", buildNotify},
+	{"magpie.secrets", buildSecrets},
+	{"magpie.settings", buildSettings},
+	{"magpie.spaces", buildSpaces},
+	{"magpie.storage", buildStorage},
+	{"magpie.topics", buildTopics},
+	{"magpie.users", buildUsers},
 }
 
 // Build makes the facets. It starts nothing.
@@ -164,42 +164,42 @@ type caller struct {
 // people, the spaces they were let into and the settings there. A guest
 // has no personal settings layers (caller.ownPrincipal).
 var guestMethods = map[string]bool{
-	"rookery.users/Users.search":           true,
-	"rookery.spaces/Spaces.list":           true,
-	"rookery.spaces/Spaces.get":            true,
-	"rookery.settings/Settings.get":        true,
-	"rookery.settings/Settings.list":       true,
-	"rookery.settings/Settings.namespaces": true,
+	"magpie.users/Users.search":           true,
+	"magpie.spaces/Spaces.list":           true,
+	"magpie.spaces/Spaces.get":            true,
+	"magpie.settings/Settings.get":        true,
+	"magpie.settings/Settings.list":       true,
+	"magpie.settings/Settings.namespaces": true,
 }
 
 // pluginNeeds is the permission of plugin.json a plugin's host half
 // needs to call a facet, or one of its services (facet/Service). A facet
 // that is not here is refused to plugins, except those of pluginFree.
 var pluginNeeds = map[string]string{
-	"rookery.data":      "data",
-	"rookery.spaces":    "data",
-	"rookery.entities":  "data",
-	"rookery.documents": "data",
-	"rookery.issues":    "data",
-	"rookery.messages":  "data",
-	"rookery.sources":   "data",
-	"rookery.storage":   "storage",
-	"rookery.blobs":     "storage",
-	"rookery.jobs":      "jobs",
-	"rookery.secrets":   "secrets:read",
-	"rookery.users":     "people:view",
-	"rookery.hosts":     "hosts:view",
+	"magpie.data":      "data",
+	"magpie.spaces":    "data",
+	"magpie.entities":  "data",
+	"magpie.documents": "data",
+	"magpie.issues":    "data",
+	"magpie.messages":  "data",
+	"magpie.sources":   "data",
+	"magpie.storage":   "storage",
+	"magpie.blobs":     "storage",
+	"magpie.jobs":      "jobs",
+	"magpie.secrets":   "secrets:read",
+	"magpie.users":     "people:view",
+	"magpie.hosts":     "hosts:view",
 }
 
 // pluginFreeMethods are methods (facet/Service.method) every plugin may
 // call on a facet that otherwise needs a permission.
-var pluginFreeMethods = map[string]bool{"rookery.users/Users.me": true}
+var pluginFreeMethods = map[string]bool{"magpie.users/Users.me": true}
 
 // pluginFree are the facets every plugin may call: what they hold is the
 // plugin's own (its settings, its topics and
 // events, its audit entries).
-var pluginFree = map[string]bool{"rookery.settings": true, "rookery.topics": true,
-	"rookery.events": true, "rookery.notify": true, "rookery.audit": true}
+var pluginFree = map[string]bool{"magpie.settings": true, "magpie.topics": true,
+	"magpie.events": true, "magpie.notify": true, "magpie.audit": true}
 
 // PluginMay checks that a plugin's manifest asks for the permission a
 // method (Service.method) of a facet needs, for facets served outside this
@@ -358,7 +358,7 @@ func (b base) denied(resource string, l api.Level) error {
 		map[string]any{"resource": resource, "need": b.levelOut(l)})
 }
 
-// audit records a call of Rookery's own at manage level.
+// audit records a call of Magpie's own at manage level.
 func (b base) audit(ctx context.Context, c caller, action, subject string, details api.Values, err error) {
 	e := api.AuditEntry{Actor: c.Principal, Action: action, Subject: subject, Details: details, Outcome: codes.Failure(err)}
 	if e.Details == nil {

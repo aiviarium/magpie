@@ -3,13 +3,13 @@
 -- entity's owner and parent (its parent entity, or its space) are set
 -- there, so grants are inherited along them.
 
--- Everything with a URI that plugins and Rookery register, so others can
+-- Everything with a URI that plugins and Magpie register, so others can
 -- find, reference and search it.
-CREATE TABLE rookery.entities (
+CREATE TABLE magpie.entities (
     scheme      text NOT NULL,
     id          text NOT NULL,
     uri         text GENERATED ALWAYS AS (scheme || '://' || id) STORED,
-    -- The namespace that registered it: a plugin, or rookery.
+    -- The namespace that registered it: a plugin, or magpie.
     namespace   text NOT NULL,
     title       text NOT NULL DEFAULT '',
     subtitle    text,
@@ -25,25 +25,25 @@ CREATE TABLE rookery.entities (
     PRIMARY KEY (scheme, id)
 );
 
-CREATE UNIQUE INDEX entities_uri ON rookery.entities (uri);
-CREATE INDEX entities_parent ON rookery.entities (parent);
-CREATE INDEX entities_space ON rookery.entities (space_id);
-CREATE INDEX entities_search ON rookery.entities USING gin (search);
-CREATE INDEX entities_updated ON rookery.entities (updated_at DESC);
+CREATE UNIQUE INDEX entities_uri ON magpie.entities (uri);
+CREATE INDEX entities_parent ON magpie.entities (parent);
+CREATE INDEX entities_space ON magpie.entities (space_id);
+CREATE INDEX entities_search ON magpie.entities USING gin (search);
+CREATE INDEX entities_updated ON magpie.entities (updated_at DESC);
 
 -- A URI that names another entity: resolving it gives the target.
-CREATE TABLE rookery.entity_aliases (
+CREATE TABLE magpie.entity_aliases (
     uri        text PRIMARY KEY,
     target     text NOT NULL,
     namespace  text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX entity_aliases_target ON rookery.entity_aliases (target);
+CREATE INDEX entity_aliases_target ON magpie.entity_aliases (target);
 
 -- References between entities. A reference to an entity that is not
 -- there is dangling; it stays, so it heals when the entity comes back.
-CREATE TABLE rookery.refs (
+CREATE TABLE magpie.refs (
     src        text NOT NULL,
     field      text NOT NULL DEFAULT '',
     dst        text NOT NULL,
@@ -51,12 +51,12 @@ CREATE TABLE rookery.refs (
     PRIMARY KEY (src, field, dst)
 );
 
-CREATE INDEX refs_dst ON rookery.refs (dst);
+CREATE INDEX refs_dst ON magpie.refs (dst);
 
 -- Raw SQL of plugins: one row per plugin that has it, with its role,
 -- whether its services may connect directly, and the role's password,
 -- sealed.
-CREATE TABLE rookery.plugin_sql (
+CREATE TABLE magpie.plugin_sql (
     plugin           text PRIMARY KEY,
     role_name        text NOT NULL,
     direct           boolean NOT NULL DEFAULT false,
@@ -67,7 +67,7 @@ CREATE TABLE rookery.plugin_sql (
 
 -- The SQL migrations (migrations/sql/<version>_<name>.sql) a plugin's raw
 -- schema has had.
-CREATE TABLE rookery.plugin_sql_migrations (
+CREATE TABLE magpie.plugin_sql_migrations (
     plugin     text NOT NULL,
     version    bigint NOT NULL,
     name       text NOT NULL,
@@ -78,8 +78,8 @@ CREATE TABLE rookery.plugin_sql_migrations (
 
 -- Schedules that enqueue jobs, by cron expression in a time zone or by
 -- interval. A schedule is its namespace's: a plugin's, or a person's
--- (user.<sub>), or rookery.
-CREATE TABLE rookery.schedules (
+-- (user.<sub>), or magpie.
+CREATE TABLE magpie.schedules (
     id            uuid PRIMARY KEY,
     namespace     text NOT NULL,
     name          text NOT NULL CHECK (name <> ''),
@@ -104,10 +104,10 @@ CREATE TABLE rookery.schedules (
     UNIQUE (namespace, name)
 );
 
-CREATE INDEX schedules_due ON rookery.schedules (next_run_at) WHERE enabled;
+CREATE INDEX schedules_due ON magpie.schedules (next_run_at) WHERE enabled;
 
 -- Webhooks plugins declare, served at /hooks/<plugin>/<name>.
-CREATE TABLE rookery.webhooks (
+CREATE TABLE magpie.webhooks (
     plugin     text NOT NULL,
     name       text NOT NULL,
     -- The kind of job a delivery starts, <plugin>.<job>.
@@ -124,7 +124,7 @@ CREATE TABLE rookery.webhooks (
 
 -- The last deliveries of each webhook, accepted or refused. Only the
 -- newest few per webhook are kept.
-CREATE TABLE rookery.webhook_deliveries (
+CREATE TABLE magpie.webhook_deliveries (
     id          uuid PRIMARY KEY,
     plugin      text NOT NULL,
     name        text NOT NULL,
@@ -136,6 +136,6 @@ CREATE TABLE rookery.webhook_deliveries (
     received_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX webhook_deliveries_hook ON rookery.webhook_deliveries (plugin, name, received_at DESC);
-CREATE UNIQUE INDEX webhook_deliveries_replay ON rookery.webhook_deliveries (plugin, name, replay_key)
+CREATE INDEX webhook_deliveries_hook ON magpie.webhook_deliveries (plugin, name, received_at DESC);
+CREATE UNIQUE INDEX webhook_deliveries_replay ON magpie.webhook_deliveries (plugin, name, replay_key)
     WHERE replay_key IS NOT NULL AND outcome = 'accepted';

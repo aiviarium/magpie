@@ -63,7 +63,7 @@ func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, c
 		after[c.Conversation] = c.After
 		if c.Now {
 			var v int64
-			err := m.q(ctx).QueryRow(ctx, "SELECT version FROM rookery.conversations WHERE id = $1", c.Conversation).Scan(&v)
+			err := m.q(ctx).QueryRow(ctx, "SELECT version FROM magpie.conversations WHERE id = $1", c.Conversation).Scan(&v)
 			if errors.Is(err, pgx.ErrNoRows) {
 				// Not there: the check drops it below as gone, and nothing is read for it before.
 				continue
@@ -131,7 +131,7 @@ func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer
 		convs, afters = append(convs, id), append(afters, a)
 	}
 	rows, err := m.q(ctx).Query(ctx, `SELECT c.conversation, c.seq, c.kind, c.message, c.principal
-		FROM rookery.message_changes c JOIN unnest($1::uuid[], $2::bigint[]) AS w (conv, after) ON c.conversation = w.conv AND c.seq > w.after
+		FROM magpie.message_changes c JOIN unnest($1::uuid[], $2::bigint[]) AS w (conv, after) ON c.conversation = w.conv AND c.seq > w.after
 		ORDER BY c.seq LIMIT $3`, convs, afters, watchBatch)
 	if err != nil {
 		return 0, err

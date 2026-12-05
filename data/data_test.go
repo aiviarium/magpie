@@ -316,7 +316,7 @@ func TestAccess(t *testing.T) {
 		t.Fatalf("ann's level on her global row: %v", lv)
 	}
 	// Once an administrator narrows the container, record grants count.
-	if err := e.st.Access().Revoke(ctx, PluginURI("tasks"), "*"); err != nil {
+	if err := e.st.Access().Revoke(ctx, AppURI("tasks"), "*"); err != nil {
 		t.Fatal(err)
 	}
 	if p := must[Page](t)(e.d.Find(ctx, e.bob, Query{Collection: docs})); len(p.Rows) != 0 {
@@ -351,9 +351,9 @@ func TestAccess(t *testing.T) {
 	_, err = e.d.Find(ctx, e.tasks, Query{Collection: sec})
 	is(t, err, api.ErrDenied, "the plugin for ann reads an administrators' collection")
 
-	// Rookery's own namespace is not written here.
-	_, err = e.d.Insert(ctx, e.root, Insert{Collection: Ref{Rookery, "anything"}, Values: api.Values{}}, "")
-	is(t, err, api.ErrDenied, "writing Rookery's collections")
+	// Magpie's own namespace is not written here.
+	_, err = e.d.Insert(ctx, e.root, Insert{Collection: Ref{Magpie, "anything"}, Values: api.Values{}}, "")
+	is(t, err, api.ErrDenied, "writing Magpie's collections")
 
 	// A disabled person reaches nothing.
 	u := must[api.User](t)(e.st.Users().GetByPrincipal(ctx, "user:bob"))
@@ -536,7 +536,7 @@ func TestConcurrentWrites(t *testing.T) {
 	}
 	// The feed's seqs are in commit order with no gaps.
 	var n, max int64
-	if err := e.st.Pool().QueryRow(ctx, "SELECT count(*), max(seq) FROM rookery.changes").Scan(&n, &max); err != nil || n != max {
+	if err := e.st.Pool().QueryRow(ctx, "SELECT count(*), max(seq) FROM magpie.changes").Scan(&n, &max); err != nil || n != max {
 		t.Fatalf("feed %d rows up to %d: %v", n, max, err)
 	}
 }
@@ -606,7 +606,7 @@ func TestLiveAndFeed(t *testing.T) {
 		}
 	}
 	// A position the feed no longer reaches is out of range.
-	if _, err := e.st.Pool().Exec(ctx, "UPDATE rookery.change_counter SET trimmed_through = 3"); err != nil {
+	if _, err := e.st.Pool().Exec(ctx, "UPDATE magpie.change_counter SET trimmed_through = 3"); err != nil {
 		t.Fatal(err)
 	}
 	err = e.d.Changes(ctx, e.alone, []Ref{e.tasksRef}, &zero, func(FeedEvent) error { return nil })
@@ -618,7 +618,7 @@ func TestLiveAndFeed(t *testing.T) {
 
 func TestKeyOf(t *testing.T) {
 	for name, want := range map[string]string{
-		"Rookery": "ROOK", "Rookery Web Console": "RWC", "A": "AX", "42": "S42", "": "SX",
+		"Magpie": "MAGP", "Magpie Web Console": "MWC", "A": "AX", "42": "S42", "": "SX",
 		"ox": "OX", "Über Planung": "BP", "one two three four five": "OTTF",
 	} {
 		if got := KeyOf(name); got != want {
@@ -693,7 +693,7 @@ func TestSpaces(t *testing.T) {
 		t.Fatalf("renamed %+v", u)
 	}
 	ks := must[[]SpaceKind](t)(e.d.SpaceKinds(ctx))
-	if len(ks) != 3 || ks[2].Kind != "board" || ks[2].Plugin != "tasks" || ks[2].Description != "Work in columns" || ks[0].Plugin != "rookery" {
+	if len(ks) != 3 || ks[2].Kind != "board" || ks[2].App != "tasks" || ks[2].Description != "Work in columns" || ks[0].App != "magpie" {
 		t.Fatalf("kinds %+v", ks)
 	}
 

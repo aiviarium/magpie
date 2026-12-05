@@ -118,15 +118,15 @@ func (f Filter) where(args *[]any) string {
 		people := slices.DeleteFunc(slices.Clone(f.Assignees), func(p string) bool { return p == NoOne })
 		var or []string
 		if len(people) > 0 {
-			or = append(or, "EXISTS (SELECT 1 FROM rookery.issue_assignees a WHERE a.issue = i.id AND a.principal = ANY("+arg(people)+"))")
+			or = append(or, "EXISTS (SELECT 1 FROM magpie.issue_assignees a WHERE a.issue = i.id AND a.principal = ANY("+arg(people)+"))")
 		}
 		if len(people) < len(f.Assignees) {
-			or = append(or, "NOT EXISTS (SELECT 1 FROM rookery.issue_assignees a WHERE a.issue = i.id)")
+			or = append(or, "NOT EXISTS (SELECT 1 FROM magpie.issue_assignees a WHERE a.issue = i.id)")
 		}
 		conds = append(conds, "("+strings.Join(or, " OR ")+")")
 	}
 	if len(f.Labels) > 0 {
-		conds = append(conds, "EXISTS (SELECT 1 FROM rookery.issue_label_links k WHERE k.issue = i.id AND k.label = ANY("+arg(f.Labels)+"))")
+		conds = append(conds, "EXISTS (SELECT 1 FROM magpie.issue_label_links k WHERE k.issue = i.id AND k.label = ANY("+arg(f.Labels)+"))")
 	}
 	if len(f.Cycles) > 0 {
 		conds = append(conds, "i.cycle = ANY("+arg(f.Cycles)+")")

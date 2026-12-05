@@ -35,7 +35,7 @@ func TestCompatibleCatchesBreaks(t *testing.T) {
 	if err := Compatible(want); err != nil {
 		t.Fatalf("the current files are not compatible with themselves: %v", err)
 	}
-	gone := map[string][]byte{"vectors/rookery.gone@1.json": []byte("{}")}
+	gone := map[string][]byte{"vectors/magpie.gone@1.json": []byte("{}")}
 	if err := Compatible(gone); err == nil || !strings.Contains(err.Error(), "gone") {
 		t.Fatalf("a dropped interface passes: %v", err)
 	}
@@ -116,12 +116,12 @@ func TestVectorsCheck(t *testing.T) {
 
 // An interface that takes a method out lists its ID as retired, and its
 // earlier documents stay compatible predecessors, so hosts that implement
-// them still link: an earlier rookery.data@2 that had one more method (ID
+// them still link: an earlier magpie.data@1 that had one more method (ID
 // 30, retired now) is one.
 func TestRetiredIDsKeepPredecessors(t *testing.T) {
 	cur := interfaces.Data
 	old := cur.Interface().Clone()
-	old.Version = "2.0.0"
+	old.Version = "1.0.0"
 	svc := &old.Services[0]
 	svc.Methods = append(svc.Methods, schema.Method{ID: 30, Name: "gone", Input: schema.Named(schema.TypeUnit), Output: schema.Named(schema.TypeUnit), Annotations: schema.Annotations{}})
 	if err := schema.Compatible(asFacet(old, nil), asFacet(cur.Interface(), cur.Retired())); err != nil {

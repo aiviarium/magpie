@@ -66,7 +66,7 @@ func (s *Sources) CheckTarget(ctx context.Context, t Target) (Target, error) {
 			return t, fmt.Errorf("a change request's target names it: %w", api.ErrInvalid)
 		}
 		var repo [16]byte
-		err := s.q(ctx).QueryRow(ctx, "SELECT repository FROM rookery.change_requests WHERE id = $1", *t.Change).Scan(&repo)
+		err := s.q(ctx).QueryRow(ctx, "SELECT repository FROM magpie.change_requests WHERE id = $1", *t.Change).Scan(&repo)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && repo != t.Repository) {
 			return t, fmt.Errorf("the repository has no such change request: %w", api.ErrNotFound)
 		}
@@ -84,7 +84,7 @@ func (s *Sources) CheckTarget(ctx context.Context, t Target) (Target, error) {
 type Event struct {
 	Seq    int64
 	Target Target
-	// Kind is what happened, such as rookery.change.opened.
+	// Kind is what happened, such as magpie.change.opened.
 	Kind      string
 	Namespace string
 	Actor     string
@@ -99,21 +99,21 @@ var eventKind = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`)
 
 // record adds an event in tx. The advisory lock orders seqs as commits.
 func (s *Sources) record(ctx context.Context, tx pgx.Tx, e Event) (Event, error) {
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.source_events', 0))"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.source_events', 0))"); err != nil {
 		return e, err
 	}
 	data, err := jsonOf(e.Data)
 	if err != nil {
 		return e, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO rookery.source_events (seq, repository, kind, ref, change, event, namespace, actor, summary, link, data)
-		VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM rookery.source_events), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+	err = tx.QueryRow(ctx, `INSERT INTO magpie.source_events (seq, repository, kind, ref, change, event, namespace, actor, summary, link, data)
+		VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM magpie.source_events), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
 		RETURNING seq, at`, e.Target.Repository, e.Target.Kind, nullable(e.Target.Ref), e.Target.Change, e.Kind, e.Namespace, e.Actor,
 		e.Summary, nullable(e.Link), data).Scan(&e.Seq, &e.At)
 	if err != nil {
 		return e, err
 	}
-	_, err = tx.Exec(ctx, "SELECT pg_notify('rookery_signals', $1)", SignalEvents)
+	_, err = tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalEvents)
 	return e, err
 }
 
@@ -137,7 +137,7 @@ func valueOf(b []byte) (api.Value, error) {
 }
 
 // AppendEvent adds an event of a namespace to a target's timeline. The
-// kinds that start with rookery. are Rookery's own.
+// kinds that start with magpie. are Magpie's own.
 func (s *Sources) AppendEvent(ctx context.Context, e Event) (Event, error) {
 	t, err := s.CheckTarget(ctx, e.Target)
 	if err != nil {
@@ -147,8 +147,8 @@ func (s *Sources) AppendEvent(ctx context.Context, e Event) (Event, error) {
 	if !eventKind.MatchString(e.Kind) || len(e.Kind) > 100 {
 		return e, fmt.Errorf("an event's kind is dot-separated lowercase words: %w", api.ErrInvalid)
 	}
-	if strings.HasPrefix(e.Kind, "rookery.") || e.Kind == "rookery" {
-		return e, fmt.Errorf("the events of kind rookery.* are Rookery's own: %w", api.ErrInvalid)
+	if strings.HasPrefix(e.Kind, "magpie.") || e.Kind == "magpie" {
+		return e, fmt.Errorf("the events of kind magpie.* are Magpie's own: %w", api.ErrInvalid)
 	}
 	if e.Summary, err = line("summary", e.Summary, MaxTitle, true); err != nil {
 		return e, err
@@ -200,7 +200,7 @@ func (s *Sources) Events(ctx context.Context, q EventQuery) ([]Event, bool, erro
 		limit = DefaultEvents
 	}
 	limit = min(limit, MaxEvents)
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+eventColumns+` FROM rookery.source_events
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+eventColumns+` FROM magpie.source_events
 		WHERE repository = $1 AND ($2::uuid IS NULL OR change = $2) AND seq > $3 ORDER BY seq LIMIT $4`,
 		q.Repository, q.Change, q.After, limit+1)
 	if err != nil {

@@ -14,14 +14,14 @@ import (
 	"github.com/aiviarium/magpie/sources"
 )
 
-// The Spaces service of rookery.sources: what a space works from. View on
+// The Spaces service of magpie.sources: what a space works from. View on
 // the space reads the list and use changes it. Each source keeps its own
 // access: a repository's, a host's for a folder (use, as the file methods
 // need), an entity's for a document. Of a source the caller can't reach,
 // the list shows only its kind and the label a member gave it: no title,
 // path or reference, which would tell what the source is.
 
-// hostNode is a host's node at the hub, as rookeryd names it.
+// hostNode is a host's node at the hub, as the host names it.
 func hostNode(id [16]byte) string { return "host." + ids.Hex(id) }
 
 func hostURI(id [16]byte) string { return "host://" + ids.Hex(id) }

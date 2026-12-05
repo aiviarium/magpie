@@ -19,7 +19,7 @@ import (
 	"github.com/aiviarium/magpie/messages"
 )
 
-// rookery.blobs: whoever put a blob reads and deletes it, and so do
+// magpie.blobs: whoever put a blob reads and deletes it, and so do
 // administrators, who don't read the files of direct and group
 // conversations they aren't in. Whoever may read a message reads the
 // files attached to it. A plugin's host half reaches the blobs it put, for
@@ -30,8 +30,8 @@ func buildBlobs(d Deps) (*node.Facet, error) {
 	if d.Blobs == nil {
 		return nil, nil
 	}
-	f := &blobsFacet{newBase(d, interfaces.Blobs, "rookery.blobs")}
-	return f.bind(interfaces.Blobs, "rookery.blobs", map[string]handler{
+	f := &blobsFacet{newBase(d, interfaces.Blobs, "magpie.blobs")}
+	return f.bind(interfaces.Blobs, "magpie.blobs", map[string]handler{
 		"Blobs.put":    f.put,
 		"Blobs.get":    f.get,
 		"Blobs.read":   f.read,

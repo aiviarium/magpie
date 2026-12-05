@@ -17,7 +17,7 @@ import (
 	"github.com/aiviarium/magpie/sources"
 )
 
-// rookery.sources: a repository's access is its space's, or its
+// magpie.sources: a repository's access is its space's, or its
 // registrar's when it has none. View reads it and its change requests,
 // statuses, actions and timeline; use proposes and reviews changes,
 // comments, posts statuses and events and runs actions; manage registers
@@ -30,8 +30,8 @@ func buildSources(d Deps) (*node.Facet, error) {
 	if d.Sources == nil {
 		return nil, nil
 	}
-	f := &sourcesFacet{newBase(d, interfaces.Sources, "rookery.sources")}
-	return f.bind(interfaces.Sources, "rookery.sources", map[string]handler{
+	f := &sourcesFacet{newBase(d, interfaces.Sources, "magpie.sources")}
+	return f.bind(interfaces.Sources, "magpie.sources", map[string]handler{
 		"Repositories.register":         f.register,
 		"Repositories.repository":       f.repository,
 		"Repositories.repositories":     f.repositories,

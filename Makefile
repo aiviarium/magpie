@@ -16,8 +16,8 @@ PG_IMAGE ?= postgres:17-alpine
 PG_URL   ?= postgres://magpie:magpie-test@127.0.0.1:$(PG_PORT)/postgres?sslmode=disable
 
 # The packages whose tests need no Postgres; the rest run in test-pg.
-UNIT = ./api ./api/vcstest ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
-	./internal/codes ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
+UNIT = ./api ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
+	./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
 
 .PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down
 
@@ -47,7 +47,7 @@ test:
 	$(GO) test -race -timeout $(TEST_TIMEOUT) $(UNIT)
 
 test-pg:
-	ROOKERY_TEST_POSTGRES=$${ROOKERY_TEST_POSTGRES:-$(PG_URL)} $(GO) test -race -timeout $(TEST_TIMEOUT) ./...
+	MAGPIE_TEST_POSTGRES=$${MAGPIE_TEST_POSTGRES:-$(PG_URL)} $(GO) test -race -timeout $(TEST_TIMEOUT) ./...
 
 gen:
 	cd interfaces && $(GO) run ./cmd/gen
@@ -62,7 +62,7 @@ pg-up:
 	else docker start $(PG_NAME) >/dev/null; fi
 	@for i in $$(seq 1 60); do docker exec $(PG_NAME) pg_isready -U magpie -q && break; sleep 0.5; done; \
 	docker exec $(PG_NAME) pg_isready -U magpie -q || { echo "Postgres did not start within 30 s; see docker logs $(PG_NAME)"; exit 1; }
-	@echo "export ROOKERY_TEST_POSTGRES='$(PG_URL)'"
+	@echo "export MAGPIE_TEST_POSTGRES='$(PG_URL)'"
 
 pg-down:
 	docker rm -f $(PG_NAME) >/dev/null 2>&1 || true

@@ -3,7 +3,7 @@
 -- Access is Access's: a channel's resource conversation://<id> has its
 -- space as parent; a direct or group conversation grants its members.
 
-CREATE TABLE rookery.conversations (
+CREATE TABLE magpie.conversations (
     id          uuid PRIMARY KEY,
     kind        text NOT NULL CHECK (kind IN ('channel', 'direct', 'group')),
     space_id    uuid,
@@ -16,27 +16,27 @@ CREATE TABLE rookery.conversations (
     created_by  text NOT NULL,
     last_seq    bigint NOT NULL DEFAULT 0,
     last_at     timestamptz,
-    -- The latest change in it, from rookery.message_change_seq.
+    -- The latest change in it, from magpie.message_change_seq.
     version     bigint NOT NULL DEFAULT 0,
     CHECK ((kind = 'channel') = (space_id IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX conversations_channel_name ON rookery.conversations (space_id, lower(name)) WHERE kind = 'channel';
+CREATE UNIQUE INDEX conversations_channel_name ON magpie.conversations (space_id, lower(name)) WHERE kind = 'channel';
 
-CREATE TABLE rookery.conversation_members (
-    conversation uuid NOT NULL REFERENCES rookery.conversations (id) ON DELETE CASCADE,
+CREATE TABLE magpie.conversation_members (
+    conversation uuid NOT NULL REFERENCES magpie.conversations (id) ON DELETE CASCADE,
     principal    text NOT NULL,
     joined_at    timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (conversation, principal)
 );
 
-CREATE INDEX conversation_members_principal ON rookery.conversation_members (principal);
+CREATE INDEX conversation_members_principal ON magpie.conversation_members (principal);
 
-CREATE TABLE rookery.messages (
+CREATE TABLE magpie.messages (
     id           uuid PRIMARY KEY,
-    conversation uuid NOT NULL REFERENCES rookery.conversations (id) ON DELETE CASCADE,
+    conversation uuid NOT NULL REFERENCES magpie.conversations (id) ON DELETE CASCADE,
     seq          bigint NOT NULL,
-    thread       uuid REFERENCES rookery.messages (id) ON DELETE CASCADE,
+    thread       uuid REFERENCES magpie.messages (id) ON DELETE CASCADE,
     author       text NOT NULL,
     body         text NOT NULL,
     -- Each {blob, name, contentType, size}, as it was when attached.
@@ -51,21 +51,21 @@ CREATE TABLE rookery.messages (
     UNIQUE (conversation, seq)
 );
 
-CREATE INDEX messages_thread ON rookery.messages (thread, seq) WHERE thread IS NOT NULL;
-CREATE INDEX messages_created ON rookery.messages (created_at);
+CREATE INDEX messages_thread ON magpie.messages (thread, seq) WHERE thread IS NOT NULL;
+CREATE INDEX messages_created ON magpie.messages (created_at);
 -- Whose messages a blob is attached to, for who may read it.
-CREATE INDEX messages_attachments ON rookery.messages USING gin (attachments jsonb_path_ops);
+CREATE INDEX messages_attachments ON magpie.messages USING gin (attachments jsonb_path_ops);
 
-CREATE TABLE rookery.message_reactions (
-    message    uuid NOT NULL REFERENCES rookery.messages (id) ON DELETE CASCADE,
+CREATE TABLE magpie.message_reactions (
+    message    uuid NOT NULL REFERENCES magpie.messages (id) ON DELETE CASCADE,
     emoji      text NOT NULL,
     principal  text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (message, emoji, principal)
 );
 
-CREATE TABLE rookery.message_reads (
-    conversation uuid NOT NULL REFERENCES rookery.conversations (id) ON DELETE CASCADE,
+CREATE TABLE magpie.message_reads (
+    conversation uuid NOT NULL REFERENCES magpie.conversations (id) ON DELETE CASCADE,
     principal    text NOT NULL,
     read_seq     bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (conversation, principal)
@@ -73,9 +73,9 @@ CREATE TABLE rookery.message_reads (
 
 -- Every change, in the order it committed within its conversation: each
 -- is made holding the conversation's row lock. A watch follows it.
-CREATE SEQUENCE rookery.message_change_seq;
+CREATE SEQUENCE magpie.message_change_seq;
 
-CREATE TABLE rookery.message_changes (
+CREATE TABLE magpie.message_changes (
     conversation uuid NOT NULL,
     seq          bigint NOT NULL,
     -- message: a message changed; removed: one was removed for good;
@@ -87,4 +87,4 @@ CREATE TABLE rookery.message_changes (
     PRIMARY KEY (conversation, seq)
 );
 
-CREATE INDEX message_changes_at ON rookery.message_changes (at);
+CREATE INDEX message_changes_at ON magpie.message_changes (at);

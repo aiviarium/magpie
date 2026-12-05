@@ -35,7 +35,7 @@ func TestInAdminGroup(t *testing.T) {
 		{ada, []string{api.AdminGroup("other.example.test")}, false},
 		{ada, []string{"group:ops@login.example.test"}, false},
 		{"user:ada", []string{api.AdminGroup("login.example.test")}, false},
-		{"node:rookery", []string{api.AdminGroup("login.example.test")}, false},
+		{"node:magpie", []string{api.AdminGroup("login.example.test")}, false},
 	} {
 		if got := api.InAdminGroup(c.principal, c.groups); got != c.want {
 			t.Errorf("InAdminGroup(%q, %v) = %v", c.principal, c.groups, got)

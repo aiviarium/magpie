@@ -29,14 +29,14 @@ func Group(name string) error {
 	return nil
 }
 
-// pluginID is a plugin's id as Rookery's plugin.json names it.
+// pluginID is a plugin's id as Magpie's plugin.json names it.
 var pluginID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 // PluginID checks a plugin's id in a principal plugin:<id>: lowercase
 // letters, digits and -, starting with a letter, at most 40 long, and not
-// "rookery".
+// "magpie".
 func PluginID(id string) error {
-	if !pluginID.MatchString(id) || id == "rookery" {
+	if !pluginID.MatchString(id) || id == "magpie" {
 		return fmt.Errorf("plugin id %q: lowercase letters, digits and -, starting with a letter: %w", id, api.ErrInvalid)
 	}
 	return nil

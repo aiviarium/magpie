@@ -5,13 +5,13 @@
 -- member named the source for the space, or null: a source's own name is
 -- read when it is shown, for who may see it.
 
-CREATE TABLE rookery.space_sources (
+CREATE TABLE magpie.space_sources (
     id            uuid PRIMARY KEY,
-    space_id      uuid NOT NULL REFERENCES rookery.spaces (id) ON DELETE CASCADE,
+    space_id      uuid NOT NULL REFERENCES magpie.spaces (id) ON DELETE CASCADE,
     kind          text NOT NULL CHECK (kind IN ('repository', 'folder', 'document')),
     label         text CHECK (label <> ''),
-    repository_id uuid REFERENCES rookery.repositories (id) ON DELETE CASCADE,
-    host_id       uuid REFERENCES rookery.hosts (id) ON DELETE CASCADE,
+    repository_id uuid REFERENCES magpie.repositories (id) ON DELETE CASCADE,
+    host_id       uuid REFERENCES magpie.hosts (id) ON DELETE CASCADE,
     path          text,
     uri           text,
     position      integer NOT NULL,
@@ -22,7 +22,7 @@ CREATE TABLE rookery.space_sources (
     CHECK ((kind = 'document') = (uri IS NOT NULL))
 );
 
-CREATE INDEX space_sources_order ON rookery.space_sources (space_id, position);
-CREATE UNIQUE INDEX space_sources_repository ON rookery.space_sources (space_id, repository_id) WHERE repository_id IS NOT NULL;
-CREATE UNIQUE INDEX space_sources_folder ON rookery.space_sources (space_id, host_id, path) WHERE host_id IS NOT NULL;
-CREATE UNIQUE INDEX space_sources_document ON rookery.space_sources (space_id, uri) WHERE uri IS NOT NULL;
+CREATE INDEX space_sources_order ON magpie.space_sources (space_id, position);
+CREATE UNIQUE INDEX space_sources_repository ON magpie.space_sources (space_id, repository_id) WHERE repository_id IS NOT NULL;
+CREATE UNIQUE INDEX space_sources_folder ON magpie.space_sources (space_id, host_id, path) WHERE host_id IS NOT NULL;
+CREATE UNIQUE INDEX space_sources_document ON magpie.space_sources (space_id, uri) WHERE uri IS NOT NULL;

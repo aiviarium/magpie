@@ -1,9 +1,9 @@
 -- One record per installed plugin: its manifest and the definition it was
 -- evaluated to and accepted with, its version, and the source and commit
 -- it came from. Nothing is carried over from the table this replaces.
-DROP TABLE rookery.plugins;
+DROP TABLE magpie.plugins;
 
-CREATE TABLE rookery.plugins (
+CREATE TABLE magpie.plugins (
     id            text PRIMARY KEY,
     source        text NOT NULL DEFAULT '',
     source_commit text NOT NULL DEFAULT '',

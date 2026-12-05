@@ -34,7 +34,7 @@ const MaxLiveChanges = 1000
 // until they commit, so every change up to it has committed.
 func (d *Data) head(ctx context.Context) (head, trimmed uint64, err error) {
 	var h, t int64
-	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT seq, trimmed_through FROM rookery.change_counter").Scan(&h, &t)
+	err = dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT seq, trimmed_through FROM magpie.change_counter").Scan(&h, &t)
 	return uint64(h), uint64(t), err
 }
 
@@ -57,7 +57,7 @@ func (d *Data) wake(ctx context.Context, cs []*Collection) <-chan struct{} {
 	}
 	if d.o.Signals != nil {
 		for _, c := range cs {
-			ch := d.o.Signals.Signal(ctx, "data:"+c.Plugin+"/"+c.Def.Name)
+			ch := d.o.Signals.Signal(ctx, "data:"+c.App+"/"+c.Def.Name)
 			go func() {
 				for {
 					select {
@@ -160,8 +160,8 @@ func (d *Data) Live(ctx context.Context, a api.Actor, q Query, send func(LiveEve
 			}
 			continue
 		}
-		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT seq, id FROM rookery.changes WHERE plugin = $1 AND collection = $2 AND seq > $3
-			ORDER BY seq LIMIT $4`, c.Plugin, c.Def.Name, int64(last), MaxLiveChanges+1)
+		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT seq, id FROM magpie.changes WHERE plugin = $1 AND collection = $2 AND seq > $3
+			ORDER BY seq LIMIT $4`, c.App, c.Def.Name, int64(last), MaxLiveChanges+1)
 		if err != nil {
 			return err
 		}
@@ -280,8 +280,8 @@ func (d *Data) Changes(ctx context.Context, a api.Actor, refs []Ref, after *uint
 			return err
 		}
 		cs = append(cs, c)
-		byName[c.Plugin+"/"+c.Def.Name] = c
-		plugins, names = append(plugins, c.Plugin), append(names, c.Def.Name)
+		byName[c.App+"/"+c.Def.Name] = c
+		plugins, names = append(plugins, c.App), append(names, c.Def.Name)
 	}
 	head, trimmed, err := d.head(ctx)
 	if err != nil {
@@ -306,7 +306,7 @@ func (d *Data) Changes(ctx context.Context, a api.Actor, refs []Ref, after *uint
 			return errTrimmed(last, trimmed)
 		}
 		rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT c.seq, c.plugin, c.collection, c.op, c.id, c.space_id, c.at, c.by
-			FROM rookery.changes c JOIN unnest($1::text[], $2::text[]) AS w(plugin, collection)
+			FROM magpie.changes c JOIN unnest($1::text[], $2::text[]) AS w(plugin, collection)
 			ON c.plugin = w.plugin AND c.collection = w.collection
 			WHERE c.seq > $3 ORDER BY c.seq LIMIT $4`, plugins, names, int64(last), FeedBatch)
 		if err != nil {

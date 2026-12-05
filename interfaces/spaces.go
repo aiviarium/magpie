@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.spaces@1: spaces, the shared places rows, documents and entities
+// magpie.spaces@1: spaces, the shared places rows, documents and entities
 // live in. A person's personal space is made at first sign-in.
 func spacesDef(b *Builder) {
 	ref := b.Union(128, "SpaceRef", "A space, by id, by slug, or the caller's personal one.",
@@ -13,7 +13,7 @@ func spacesDef(b *Builder) {
 		F("id", SpaceId, "Its id."),
 		F("slug", String, "Its slug, unique in the installation."),
 		F("name", String, "Its name."),
-		F("kind", String, "Its kind, which a plugin contributes."),
+		F("kind", String, "Its kind, which an app contributes."),
 		F("owner", Principal, "Who owns it."),
 		F("personal", Bool, "Whether it is its owner's personal space."),
 		F("createdAt", Time, "When it was made."),
@@ -37,9 +37,9 @@ func spacesDef(b *Builder) {
 		O("archived", Bool, "Put it away, or bring it back."),
 		O("parent", SpaceId, "Move it into this space. Needs manage there."),
 		O("topLevel", Bool, "Move it out of its parent, to the top. Needs manage on the installation."))
-	kind := b.Struct(132, "SpaceKind", "A kind of space a plugin contributes.",
+	kind := b.Struct(132, "SpaceKind", "A kind of space an app contributes.",
 		F("kind", String, "Its id."),
-		F("plugin", PluginId, "The plugin."),
+		F("app", AppId, "The app."),
 		F("label", String, "Its name for people."),
 		O("description", String, "What it is for."))
 	b.Service(0, "Spaces", "Spaces.").
@@ -47,5 +47,5 @@ func spacesDef(b *Builder) {
 		Method(1, "get", ref, info, "One space, with the caller's level on it.", idem, errs(notFound)).
 		Method(2, "create", create, info, "Makes a space owned by the caller.", errs(invalid, exists)).
 		Method(3, "update", update, info, "Changes a space, or moves it. Needs manage on it.", errs(notFound, exists, denied)).
-		Method(4, "kinds", Unit, List(kind), "The kinds of space plugins contribute.", idem)
+		Method(4, "kinds", Unit, List(kind), "The kinds of space apps contribute.", idem)
 }

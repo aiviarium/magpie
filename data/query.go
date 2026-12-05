@@ -17,7 +17,7 @@ import (
 
 // Ref names a collection.
 type Ref struct {
-	Namespace string // the plugin
+	Namespace string // the app
 	Name      string
 }
 
@@ -155,7 +155,7 @@ func (c *Collection) rowOf(vs []any) (Row, error) {
 
 // prepare finds the collection of a query and who reads it.
 func (d *Data) prepare(ctx context.Context, a api.Actor, ref Ref) (*Collection, who, error) {
-	if err := ValidPlugin(ref.Namespace); err != nil && ref.Namespace != Rookery {
+	if err := ValidApp(ref.Namespace); err != nil && ref.Namespace != Magpie {
 		return nil, who{}, err
 	}
 	c, err := d.Collection(ctx, ref.Namespace, ref.Name)
@@ -369,7 +369,7 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fi
 				ids = ids[:MaxInclude]
 			}
 			// A plugin reads its own collections only.
-			if w.Plugin != "" && w.Plugin != tc.Plugin {
+			if w.Plugin != "" && w.Plugin != tc.App {
 				continue
 			}
 			tw := w
@@ -381,7 +381,7 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fi
 				return nil, err
 			}
 			for _, r := range got {
-				out = append(out, Included{Collection: Ref{tc.Plugin, tc.Def.Name}, Row: r})
+				out = append(out, Included{Collection: Ref{tc.App, tc.Def.Name}, Row: r})
 			}
 		}
 	}
@@ -654,9 +654,9 @@ func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, l
 		}
 		before = n
 	}
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT id, rev, at, principal, changes::text FROM rookery.history
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT id, rev, at, principal, changes::text FROM magpie.history
 		WHERE plugin = $1 AND collection = $2 AND row_id = $3 AND id < $4 ORDER BY id DESC LIMIT $5`,
-		c.Plugin, c.Def.Name, id, before, limit+1)
+		c.App, c.Def.Name, id, before, limit+1)
 	if err != nil {
 		return nil, "", err
 	}

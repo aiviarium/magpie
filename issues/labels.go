@@ -50,7 +50,7 @@ func checkName(what, n string) (string, error) {
 
 // Labels are a space's labels, by name.
 func (s *Issues) Labels(ctx context.Context, space [16]byte) ([]Label, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+labelColumns+" FROM rookery.issue_labels WHERE space_id = $1 ORDER BY lower(name)", space)
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+labelColumns+" FROM magpie.issue_labels WHERE space_id = $1 ORDER BY lower(name)", space)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *Issues) Labels(ctx context.Context, space [16]byte) ([]Label, error) {
 
 // GetLabel is one label.
 func (s *Issues) GetLabel(ctx context.Context, id [16]byte) (Label, error) {
-	return scanLabel(s.q(ctx).QueryRow(ctx, "SELECT "+labelColumns+" FROM rookery.issue_labels WHERE id = $1", id))
+	return scanLabel(s.q(ctx).QueryRow(ctx, "SELECT "+labelColumns+" FROM magpie.issue_labels WHERE id = $1", id))
 }
 
 // CreateLabel makes a label in a space with a key.
@@ -80,7 +80,7 @@ func (s *Issues) CreateLabel(ctx context.Context, l Label) (Label, error) {
 	if _, err := s.SpaceOf(ctx, l.Space); err != nil {
 		return Label{}, err
 	}
-	out, err := scanLabel(s.q(ctx).QueryRow(ctx, `INSERT INTO rookery.issue_labels (id, space_id, name, color, description)
+	out, err := scanLabel(s.q(ctx).QueryRow(ctx, `INSERT INTO magpie.issue_labels (id, space_id, name, color, description)
 		VALUES ($1, $2, $3, $4, $5) RETURNING `+labelColumns, ids.New(), l.Space, name, l.Color, l.Description))
 	return out, labelErr(err)
 }
@@ -99,7 +99,7 @@ func (s *Issues) UpdateLabel(ctx context.Context, id [16]byte, ch LabelChange) (
 		}
 		ch.Name = &n
 	}
-	out, err := scanLabel(s.q(ctx).QueryRow(ctx, `UPDATE rookery.issue_labels SET name = coalesce($2, name), color = coalesce($3, color),
+	out, err := scanLabel(s.q(ctx).QueryRow(ctx, `UPDATE magpie.issue_labels SET name = coalesce($2, name), color = coalesce($3, color),
 		description = coalesce($4, description) WHERE id = $1 RETURNING `+labelColumns, id, ch.Name, ch.Color, ch.Description))
 	return out, labelErr(err)
 }
@@ -109,7 +109,7 @@ func (s *Issues) UpdateLabel(ctx context.Context, id [16]byte, ch LabelChange) (
 func (s *Issues) DeleteLabel(ctx context.Context, id [16]byte, by string) (bool, error) {
 	var found bool
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		l, err := scanLabel(tx.QueryRow(ctx, "SELECT "+labelColumns+" FROM rookery.issue_labels WHERE id = $1 FOR UPDATE", id))
+		l, err := scanLabel(tx.QueryRow(ctx, "SELECT "+labelColumns+" FROM magpie.issue_labels WHERE id = $1 FOR UPDATE", id))
 		if errors.Is(err, api.ErrNotFound) {
 			return nil
 		}
@@ -117,7 +117,7 @@ func (s *Issues) DeleteLabel(ctx context.Context, id [16]byte, by string) (bool,
 			return err
 		}
 		found = true
-		rows, err := tx.Query(ctx, "SELECT issue FROM rookery.issue_label_links WHERE label = $1", id)
+		rows, err := tx.Query(ctx, "SELECT issue FROM magpie.issue_label_links WHERE label = $1", id)
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,7 @@ func (s *Issues) DeleteLabel(ctx context.Context, id [16]byte, by string) (bool,
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_labels WHERE id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_labels WHERE id = $1", id); err != nil {
 			return err
 		}
 		for _, i := range touched {
@@ -163,8 +163,8 @@ type Cycle struct {
 }
 
 const cycleColumns = `c.id, c.space_id, c.number, c.name, to_char(c.starts, 'YYYY-MM-DD'), to_char(c.ends, 'YYYY-MM-DD'),
-	(SELECT count(*) FROM rookery.issues i WHERE i.cycle = c.id),
-	(SELECT count(*) FROM rookery.issues i WHERE i.cycle = c.id AND i.category = 'completed')`
+	(SELECT count(*) FROM magpie.issues i WHERE i.cycle = c.id),
+	(SELECT count(*) FROM magpie.issues i WHERE i.cycle = c.id AND i.category = 'completed')`
 
 func scanCycle(r pgx.Row) (Cycle, error) {
 	var c Cycle
@@ -190,7 +190,7 @@ func checkSpan(starts, ends string) error {
 
 // Cycles are a space's cycles, by number.
 func (s *Issues) Cycles(ctx context.Context, space [16]byte) ([]Cycle, error) {
-	rows, err := s.q(ctx).Query(ctx, "SELECT "+cycleColumns+" FROM rookery.issue_cycles c WHERE c.space_id = $1 ORDER BY c.number", space)
+	rows, err := s.q(ctx).Query(ctx, "SELECT "+cycleColumns+" FROM magpie.issue_cycles c WHERE c.space_id = $1 ORDER BY c.number", space)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (s *Issues) Cycles(ctx context.Context, space [16]byte) ([]Cycle, error) {
 
 // GetCycle is one cycle.
 func (s *Issues) GetCycle(ctx context.Context, id [16]byte) (Cycle, error) {
-	return scanCycle(s.q(ctx).QueryRow(ctx, "SELECT "+cycleColumns+" FROM rookery.issue_cycles c WHERE c.id = $1", id))
+	return scanCycle(s.q(ctx).QueryRow(ctx, "SELECT "+cycleColumns+" FROM magpie.issue_cycles c WHERE c.id = $1", id))
 }
 
 // CreateCycle makes a cycle, numbered in its space.
@@ -221,11 +221,11 @@ func (s *Issues) CreateCycle(ctx context.Context, c Cycle) (Cycle, error) {
 	}
 	id := ids.New()
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.issue_cycles:' || $1::uuid::text, 0))", c.Space); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.issue_cycles:' || $1::uuid::text, 0))", c.Space); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO rookery.issue_cycles (id, space_id, number, name, starts, ends)
-			VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM rookery.issue_cycles WHERE space_id = $2), $3, $4::date, $5::date)`,
+		_, err := tx.Exec(ctx, `INSERT INTO magpie.issue_cycles (id, space_id, number, name, starts, ends)
+			VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM magpie.issue_cycles WHERE space_id = $2), $3, $4::date, $5::date)`,
 			id, c.Space, strings.TrimSpace(c.Name), c.Starts, c.Ends)
 		return err
 	})
@@ -258,7 +258,7 @@ func (s *Issues) UpdateCycle(ctx context.Context, id [16]byte, ch CycleChange) (
 	if err := checkSpan(c.Starts, c.Ends); err != nil {
 		return Cycle{}, err
 	}
-	if _, err := s.q(ctx).Exec(ctx, "UPDATE rookery.issue_cycles SET name = $2, starts = $3::date, ends = $4::date WHERE id = $1",
+	if _, err := s.q(ctx).Exec(ctx, "UPDATE magpie.issue_cycles SET name = $2, starts = $3::date, ends = $4::date WHERE id = $1",
 		id, c.Name, c.Starts, c.Ends); err != nil {
 		return Cycle{}, err
 	}
@@ -271,7 +271,7 @@ func (s *Issues) DeleteCycle(ctx context.Context, id [16]byte, by string) (bool,
 	var found bool
 	err := dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		var space [16]byte
-		err := tx.QueryRow(ctx, "SELECT space_id FROM rookery.issue_cycles WHERE id = $1 FOR UPDATE", id).Scan(&space)
+		err := tx.QueryRow(ctx, "SELECT space_id FROM magpie.issue_cycles WHERE id = $1 FOR UPDATE", id).Scan(&space)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -279,7 +279,7 @@ func (s *Issues) DeleteCycle(ctx context.Context, id [16]byte, by string) (bool,
 			return err
 		}
 		found = true
-		rows, err := tx.Query(ctx, "SELECT id FROM rookery.issues WHERE cycle = $1", id)
+		rows, err := tx.Query(ctx, "SELECT id FROM magpie.issues WHERE cycle = $1", id)
 		if err != nil {
 			return err
 		}
@@ -296,7 +296,7 @@ func (s *Issues) DeleteCycle(ctx context.Context, id [16]byte, by string) (bool,
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.issue_cycles WHERE id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.issue_cycles WHERE id = $1", id); err != nil {
 			return err
 		}
 		for _, i := range touched {

@@ -13,7 +13,7 @@ import (
 // PeopleURI is the resource every person's user:// entity sits under:
 // everyone on the server may view it, so people show up in search and
 // resolve as mentions.
-const PeopleURI = "rookery://people"
+const PeopleURI = "magpie://people"
 
 // UserURI is a person's entity: by their record's id, so a mention keeps
 // working when they change their name or handle.
@@ -41,7 +41,7 @@ func (b base) indexPerson(ctx context.Context, u api.User) {
 		return
 	}
 	ix.root.Do(func() {
-		if _, err := b.d.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: PeopleURI, Principal: "*", Level: api.LevelView, CreatedBy: "node:rookery"}); err != nil {
+		if _, err := b.d.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: PeopleURI, Principal: "*", Level: api.LevelView, CreatedBy: "node:magpie"}); err != nil {
 			b.d.Log.Warn("cannot let everyone see people", "err", err)
 		}
 	})

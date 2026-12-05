@@ -149,8 +149,8 @@ func (t *wtx) who(ctx context.Context, ns string) (who, error) {
 
 // target is the collection a write is to, with who writes it.
 func (t *wtx) target(ctx context.Context, ref Ref) (*Collection, who, error) {
-	if ref.Namespace == Rookery && !t.actor.Trusted() {
-		return nil, who{}, fmt.Errorf("the collections of rookery are not written through rookery.data: %w", api.ErrDenied)
+	if ref.Namespace == Magpie && !t.actor.Trusted() {
+		return nil, who{}, fmt.Errorf("the collections of magpie are not written through magpie.data: %w", api.ErrDenied)
 	}
 	c, err := t.d.Collection(ctx, ref.Namespace, ref.Name)
 	if err != nil {
@@ -186,10 +186,10 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			}
 			h := sha256.Sum256(append([]byte(method+"\n"), raw...))
 			hash = hex.EncodeToString(h[:])
-			if _, err := tx.Exec(ctx, "DELETE FROM rookery.idempotency WHERE scope = $1 AND key = $2 AND expires_at < now()", scope, key); err != nil {
+			if _, err := tx.Exec(ctx, "DELETE FROM magpie.idempotency WHERE scope = $1 AND key = $2 AND expires_at < now()", scope, key); err != nil {
 				return err
 			}
-			tag, err := tx.Exec(ctx, `INSERT INTO rookery.idempotency (scope, key, request_hash, response, expires_at)
+			tag, err := tx.Exec(ctx, `INSERT INTO magpie.idempotency (scope, key, request_hash, response, expires_at)
 				VALUES ($1, $2, $3, 'null', now() + $4::interval) ON CONFLICT DO NOTHING`,
 				scope, key, hash, fmt.Sprintf("%d seconds", int(IdempotentFor.Seconds())))
 			if err != nil {
@@ -197,7 +197,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			}
 			if tag.RowsAffected() == 0 {
 				var was, resp string
-				if err := tx.QueryRow(ctx, "SELECT request_hash, response::text FROM rookery.idempotency WHERE scope = $1 AND key = $2",
+				if err := tx.QueryRow(ctx, "SELECT request_hash, response::text FROM magpie.idempotency WHERE scope = $1 AND key = $2",
 					scope, key).Scan(&was, &resp); err != nil {
 					return err
 				}
@@ -220,7 +220,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "UPDATE rookery.idempotency SET response = $3::jsonb WHERE scope = $1 AND key = $2",
+			if _, err := tx.Exec(ctx, "UPDATE magpie.idempotency SET response = $3::jsonb WHERE scope = $1 AND key = $2",
 				scope, key, resp); err != nil {
 				return err
 			}
@@ -234,7 +234,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 }
 
 type recorded struct {
-	Plugin     string `json:"p,omitempty"`
+	App        string `json:"p,omitempty"`
 	Collection string `json:"c,omitempty"`
 	ID         string `json:"id,omitempty"`
 	Published  uint64 `json:"seq,omitempty"`
@@ -246,7 +246,7 @@ func recordOf(rs []Result) (string, error) {
 	for i, r := range rs {
 		switch {
 		case r.Row != nil:
-			out[i] = recorded{Plugin: r.Collection.Namespace, Collection: r.Collection.Name, ID: ids.Hex(r.Row.ID)}
+			out[i] = recorded{App: r.Collection.Namespace, Collection: r.Collection.Name, ID: ids.Hex(r.Row.ID)}
 		case r.Job != nil:
 			out[i] = recorded{Job: ids.Hex(*r.Job)}
 		default:
@@ -269,10 +269,10 @@ func (d *Data) replay(ctx context.Context, tx pgx.Tx, resp string) ([]Result, er
 		switch {
 		case r.ID != "":
 			id, _ := ids.Parse(r.ID)
-			ref := Ref{r.Plugin, r.Collection}
+			ref := Ref{r.App, r.Collection}
 			out[i].Collection = ref
 			row := Row{ID: id}
-			if c, err := d.Collection(ctx, r.Plugin, r.Collection); err == nil {
+			if c, err := d.Collection(ctx, r.App, r.Collection); err == nil {
 				rows, err := tx.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1", id)
 				if err != nil {
 					return nil, err
@@ -303,16 +303,16 @@ func (t *wtx) flush(ctx context.Context) error {
 		return nil
 	}
 	var last int64
-	if err := t.tx.QueryRow(ctx, "UPDATE rookery.change_counter SET seq = seq + $1 RETURNING seq", len(t.changes)).Scan(&last); err != nil {
+	if err := t.tx.QueryRow(ctx, "UPDATE magpie.change_counter SET seq = seq + $1 RETURNING seq", len(t.changes)).Scan(&last); err != nil {
 		return err
 	}
 	first := last - int64(len(t.changes)) + 1
 	b := &pgx.Batch{}
 	for i, ch := range t.changes {
-		by := t.whos[ch.c.Plugin].by()
-		b.Queue(`INSERT INTO rookery.changes (seq, plugin, collection, id, op, rev, space_id, user_id, by)
+		by := t.whos[ch.c.App].by()
+		b.Queue(`INSERT INTO magpie.changes (seq, plugin, collection, id, op, rev, space_id, user_id, by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			first+int64(i), ch.c.Plugin, ch.c.Def.Name, ch.id, ch.op, int64(ch.rev), ch.space, ch.user, by)
+			first+int64(i), ch.c.App, ch.c.Def.Name, ch.id, ch.op, int64(ch.rev), ch.space, ch.user, by)
 	}
 	return t.tx.SendBatch(ctx, b).Close()
 }
@@ -330,8 +330,8 @@ func (t *wtx) history(ctx context.Context, c *Collection, w who, op string, rev 
 	if err != nil {
 		return err
 	}
-	_, err = t.tx.Exec(ctx, `INSERT INTO rookery.history (plugin, collection, row_id, rev, op, changes, principal)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`, c.Plugin, c.Def.Name, id, int64(rev), op, string(raw), w.by())
+	_, err = t.tx.Exec(ctx, `INSERT INTO magpie.history (plugin, collection, row_id, rev, op, changes, principal)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`, c.App, c.Def.Name, id, int64(rev), op, string(raw), w.by())
 	return err
 }
 
@@ -454,7 +454,7 @@ func (t *wtx) publish(ctx context.Context, p Publish) (Result, error) {
 		return Result{}, err
 	}
 	var seq int64
-	err = t.tx.QueryRow(ctx, `INSERT INTO rookery.topic_messages (topic, payload, published_by) VALUES ($1, $2::jsonb, $3) RETURNING seq`,
+	err = t.tx.QueryRow(ctx, `INSERT INTO magpie.topic_messages (topic, payload, published_by) VALUES ($1, $2::jsonb, $3) RETURNING seq`,
 		p.Topic, string(raw), t.by()).Scan(&seq)
 	return Result{Published: uint64(seq)}, err
 }
@@ -486,7 +486,7 @@ func (t *wtx) enqueue(ctx context.Context, e Enqueue) (Result, error) {
 		subject = &e.Subject
 	}
 	id := ids.New()
-	_, err = t.tx.Exec(ctx, `INSERT INTO rookery.jobs (id, kind, subject, params, state, max_attempts, created_by)
+	_, err = t.tx.Exec(ctx, `INSERT INTO magpie.jobs (id, kind, subject, params, state, max_attempts, created_by)
 		VALUES ($1, $2, $3, $4::jsonb, 'queued', 1, $5)`, id, e.Kind, subject, string(raw), t.by())
 	return Result{Job: &id}, err
 }
@@ -509,10 +509,10 @@ func (t *wtx) rowScope(ctx context.Context, c *Collection, w who, space *[16]byt
 	switch c.Def.scope() {
 	case ScopeSpace:
 		if space == nil {
-			return nil, nil, fmt.Errorf("a row of %s.%s is in a space; name it: %w", c.Plugin, c.Def.Name, api.ErrInvalid)
+			return nil, nil, fmt.Errorf("a row of %s.%s is in a space; name it: %w", c.App, c.Def.Name, api.ErrInvalid)
 		}
 		var n int
-		if err := t.tx.QueryRow(ctx, "SELECT count(*) FROM rookery.spaces WHERE id = $1", *space).Scan(&n); err != nil {
+		if err := t.tx.QueryRow(ctx, "SELECT count(*) FROM magpie.spaces WHERE id = $1", *space).Scan(&n); err != nil {
 			return nil, nil, err
 		}
 		if n == 0 {
@@ -531,22 +531,22 @@ func (t *wtx) rowScope(ctx context.Context, c *Collection, w who, space *[16]byt
 		return space, nil, nil
 	case ScopeUser:
 		if space != nil {
-			return nil, nil, fmt.Errorf("%s.%s holds a person's rows, in no space: %w", c.Plugin, c.Def.Name, api.ErrInvalid)
+			return nil, nil, fmt.Errorf("%s.%s holds a person's rows, in no space: %w", c.App, c.Def.Name, api.ErrInvalid)
 		}
 		if w.user == nil {
-			return nil, nil, fmt.Errorf("only a person has rows of %s.%s: %w", c.Plugin, c.Def.Name, api.ErrDenied)
+			return nil, nil, fmt.Errorf("only a person has rows of %s.%s: %w", c.App, c.Def.Name, api.ErrDenied)
 		}
 		return nil, w.user, nil
 	}
 	if space != nil {
-		return nil, nil, fmt.Errorf("%s.%s is global, in no space: %w", c.Plugin, c.Def.Name, api.ErrInvalid)
+		return nil, nil, fmt.Errorf("%s.%s is global, in no space: %w", c.App, c.Def.Name, api.ErrInvalid)
 	}
-	l, err := t.d.levelOn(ctx, w, PluginURI(c.Plugin))
+	l, err := t.d.levelOn(ctx, w, AppURI(c.App))
 	if err != nil {
 		return nil, nil, err
 	}
 	if l < need {
-		return nil, nil, fmt.Errorf("adding to %s.%s needs %s on %s: %w", c.Plugin, c.Def.Name, need, PluginURI(c.Plugin), api.ErrDenied)
+		return nil, nil, fmt.Errorf("adding to %s.%s needs %s on %s: %w", c.App, c.Def.Name, need, AppURI(c.App), api.ErrDenied)
 	}
 	return nil, nil, nil
 }
@@ -568,7 +568,7 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 	}
 	for name := range vals {
 		if c.Def.Field(name) == nil {
-			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.Plugin, c.Def.Name, name, api.ErrInvalid)
+			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.App, c.Def.Name, name, api.ErrInvalid)
 		}
 	}
 	id := ids.New()
@@ -590,9 +590,9 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 			}
 			per := seqPer(f, &c.Def)
 			var n int64
-			if err := t.tx.QueryRow(ctx, `INSERT INTO rookery.sequences (plugin, collection, field, scope_key, value) VALUES ($1, $2, $3, $4, 1)
-				ON CONFLICT (plugin, collection, field, scope_key) DO UPDATE SET value = rookery.sequences.value + 1 RETURNING value`,
-				c.Plugin, c.Def.Name, f.Name, scopeKey(per, space, user)).Scan(&n); err != nil {
+			if err := t.tx.QueryRow(ctx, `INSERT INTO magpie.sequences (plugin, collection, field, scope_key, value) VALUES ($1, $2, $3, $4, 1)
+				ON CONFLICT (plugin, collection, field, scope_key) DO UPDATE SET value = magpie.sequences.value + 1 RETURNING value`,
+				c.App, c.Def.Name, f.Name, scopeKey(per, space, user)).Scan(&n); err != nil {
 				return nil, err
 			}
 			cols = append(cols, quote(f.Name))
@@ -634,8 +634,8 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 	}
 	r := &got[0]
 	if c.Def.scope() == ScopeGlobal && !c.Def.IsLog() {
-		if _, err := t.tx.Exec(ctx, "INSERT INTO rookery.owners (resource, principal) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-			RowURI(c.Plugin, c.Def.Name, r.ID), w.by()); err != nil {
+		if _, err := t.tx.Exec(ctx, "INSERT INTO magpie.owners (resource, principal) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+			RowURI(c.App, c.Def.Name, r.ID), w.by()); err != nil {
 			return nil, err
 		}
 	}
@@ -659,7 +659,7 @@ func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need 
 	if err != nil {
 		return nil, err
 	}
-	notFound := fmt.Errorf("no row %s in %s.%s: %w", filter.FormatUUID(id), c.Plugin, c.Def.Name, api.ErrNotFound)
+	notFound := fmt.Errorf("no row %s in %s.%s: %w", filter.FormatUUID(id), c.App, c.Def.Name, api.ErrNotFound)
 	if len(got) == 0 {
 		return nil, notFound
 	}
@@ -714,7 +714,7 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 	for name, v := range patch {
 		f := c.Def.Field(name)
 		if f == nil {
-			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.Plugin, c.Def.Name, name, api.ErrInvalid)
+			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.App, c.Def.Name, name, api.ErrInvalid)
 		}
 		if f.Type == "sequence" {
 			return nil, fmt.Errorf("%s is a sequence, which the store numbers: %w", name, api.ErrInvalid)
@@ -724,7 +724,7 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 	for _, op := range ops {
 		f := c.Def.Field(op.Field)
 		if f == nil {
-			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.Plugin, c.Def.Name, op.Field, api.ErrInvalid)
+			return nil, fmt.Errorf("%s.%s has no field %s: %w", c.App, c.Def.Name, op.Field, api.ErrInvalid)
 		}
 		if _, both := patch[op.Field]; both {
 			return nil, fmt.Errorf("%s is in both patch and ops: %w", op.Field, api.ErrInvalid)
@@ -963,7 +963,7 @@ func (t *wtx) upsertRow(ctx context.Context, c *Collection, w who, space *[16]by
 		return nil, false, fmt.Errorf("the rows of a log are only appended: %w", api.ErrInvalid)
 	}
 	if len(on) == 0 || !c.uniqueOn(on) {
-		return nil, false, fmt.Errorf("upsert on %s, which is no unique key of %s.%s: %w", strings.Join(on, ", "), c.Plugin, c.Def.Name, api.ErrInvalid)
+		return nil, false, fmt.Errorf("upsert on %s, which is no unique key of %s.%s: %w", strings.Join(on, ", "), c.App, c.Def.Name, api.ErrInvalid)
 	}
 	sp, user, err := t.rowScope(ctx, c, w, space)
 	if err != nil {
@@ -1058,9 +1058,9 @@ func (t *wtx) delete(ctx context.Context, del Delete) (Result, error) {
 		return res, err
 	}
 	if c.Def.scope() == ScopeGlobal {
-		uri := RowURI(c.Plugin, c.Def.Name, del.ID)
-		for _, q := range []string{"DELETE FROM rookery.grants WHERE resource = $1", "DELETE FROM rookery.owners WHERE resource = $1",
-			"DELETE FROM rookery.parents WHERE resource = $1 OR parent = $1"} {
+		uri := RowURI(c.App, c.Def.Name, del.ID)
+		for _, q := range []string{"DELETE FROM magpie.grants WHERE resource = $1", "DELETE FROM magpie.owners WHERE resource = $1",
+			"DELETE FROM magpie.parents WHERE resource = $1 OR parent = $1"} {
 			if _, err := t.tx.Exec(ctx, q, uri); err != nil {
 				return res, err
 			}

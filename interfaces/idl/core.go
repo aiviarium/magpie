@@ -1,7 +1,7 @@
 package idl
 
 // The core library: types 64-127 and sigils 64-127, with the same IDs and
-// shapes in every Rookery interface, so a client decodes an id, a job
+// shapes in every Magpie interface, so a client decodes an id, a job
 // reference or an error detail the same way whichever facet sent it. An
 // interface carries only those its services reach.
 //
@@ -40,7 +40,7 @@ const (
 	TProtocol     uint64 = 92
 	// 93 was Argument, 94 ArgumentKind, 95 ActionInfo and 96 ActionResult.
 	TProgress uint64 = 97
-	TPluginId uint64 = 98
+	TAppId    uint64 = 98
 )
 
 // References to the core types, for use in definitions.
@@ -69,7 +69,7 @@ var (
 	LogItem      = Named(TLogItem)
 	Endpoint     = Named(TEndpoint)
 	Progress     = Named(TProgress)
-	PluginId     = Named(TPluginId)
+	AppId        = Named(TAppId)
 )
 
 // Sigils of the core library's enums.
@@ -81,17 +81,17 @@ const (
 
 func core(b *Builder) {
 	b.Alias(TPrincipal, "Principal", "Who acts or is granted: user:<sub>, group:<id> or node:<id>, and * for everyone in a grant (core 10.4).", String)
-	b.Alias(TUri, "Uri", "A resource or an entity, as scheme://id, such as host://<32 hex digits> or notes.note://<id>.", String)
+	b.Alias(TUri, "Uri", "A resource or an entity, as scheme://id, such as space://<id> or notes.note://<id>.", String)
 	b.Alias(TCursor, "Cursor", "An opaque position in a list or a stream. Pass it back as it is.", Bytes)
 	b.Alias(TLabels, "Labels", "Free key-value labels.", Map(String, String))
 	b.Alias(THostId, "HostId", "A host's id, a UUIDv7. Its 32 hex digits name the host's node, host.<hex>.", UUID)
 	b.Alias(TJobId, "JobId", "A job's id, a UUIDv7.", UUID)
-	b.Alias(TUserId, "UserId", "A person's or a service account's id in Rookery, a UUIDv7.", UUID)
+	b.Alias(TUserId, "UserId", "A person's or a service account's id in Magpie, a UUIDv7.", UUID)
 	b.Alias(TSpaceId, "SpaceId", "A space's id, a UUIDv7.", UUID)
 	b.Alias(TMachineId, "MachineId", "The id of a machine a provisioner made, a UUIDv7.", UUID)
 	b.Alias(TRecordId, "RecordId", "A row's id in a collection, a UUIDv7.", UUID)
 	b.Alias(TBlobId, "BlobId", "A blob's id, a UUIDv7.", UUID)
-	b.Alias(TPluginId, "PluginId", "A plugin's id, such as incus: lowercase letters, digits and -.", String)
+	b.Alias(TAppId, "AppId", "An app's id, such as notes: lowercase letters, digits and -.", String)
 	b.Enum(TLevel, "Level", "A level on a resource. Each includes the ones before it.",
 		E(SLevelView, "view", "See it and its state."),
 		E(SLevelUse, "use", "Work with it: open sessions, read and write its data."),
@@ -102,10 +102,10 @@ func core(b *Builder) {
 		F("level", LevelT, "The level."),
 		F("createdAt", Time, "When it was granted."),
 		F("createdBy", Principal, "Who granted it."))
-	b.Struct(TJobRef, "JobRef", "A job that a method started. Follow it with rookery.jobs Jobs.watch.",
+	b.Struct(TJobRef, "JobRef", "A job that a method started. Follow it with magpie.jobs Jobs.watch.",
 		F("id", JobId, "The job's id."),
 		F("kind", String, "What the job does, such as apply or resource.create."),
-		O("subject", Uri, "What the job works on, such as host://<hex>."))
+		O("subject", Uri, "What the job works on, such as space://<id>."))
 	b.Union(TValue, "Value", "A value whose type is known only at run time, like JSON with bytes, times and ids.",
 		V("null", Unit, "No value."),
 		V("bool", Bool, "true or false."),
@@ -130,7 +130,7 @@ func core(b *Builder) {
 		V("denied", Named(TDenied), "permission_denied: the level that is needed."),
 		V("retry", Named(TRetry), "resource_exhausted or unavailable: when to try again."))
 	b.Struct(TPrecondition, "Precondition", "A state that a call needs and that is not there.",
-		F("reason", String, "A stable dotted code, such as host.offline or provisioner.holds_resources."),
+		F("reason", String, "A stable dotted code, such as data.feed.trimmed."),
 		F("message", String, "What is wrong, for a person."),
 		O("fix", String, "What to do next: a command, or the method to call."))
 	b.Struct(TConflict, "Conflict", "What an input conflicts with.",
@@ -138,7 +138,7 @@ func core(b *Builder) {
 		O("holder", Principal, "Who holds the lock or lease."),
 		O("existing", String, "The id or name of what already exists."))
 	b.Struct(TMissing, "Missing", "What was not found.",
-		F("kind", String, "What kind of thing, such as host or job."),
+		F("kind", String, "What kind of thing, such as space or job."),
 		F("id", String, "The id or name that was asked for."))
 	b.Struct(TDenied, "Denied", "The level a call needs.",
 		O("resource", Uri, "The resource it needs it on."),

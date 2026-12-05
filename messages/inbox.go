@@ -383,7 +383,7 @@ func (h *inboxHub) subscribe(ctx context.Context, m *Messages, viewer string) (*
 		var safe int64
 		// Start just before any recent in-flight transactions so concurrent
 		// commits on other conversations are never skipped.
-		if err := m.q(ctx).QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM rookery.message_changes
+		if err := m.q(ctx).QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM magpie.message_changes
 			WHERE at < now() - interval '5 seconds'`).Scan(&safe); err != nil {
 			return nil, err
 		}
@@ -648,7 +648,7 @@ func (m *Messages) dispatchInboxChanges(ctx context.Context, gen uint64) (bool, 
 	m.inbox.mu.Unlock()
 
 	rows, err := m.q(ctx).Query(ctx, `SELECT conversation, seq, kind, principal
-		FROM rookery.message_changes
+		FROM magpie.message_changes
 		WHERE seq > $1
 		ORDER BY seq LIMIT $2`, safe, watchBatch)
 	if err != nil {

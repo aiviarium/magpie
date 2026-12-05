@@ -94,7 +94,7 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		return
 	})
 	step("settings", func() (e error) {
-		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Rookery), issues.Setting, messages.Setting),
+		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Magpie), issues.Setting, messages.Setting),
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
 		return
 	})

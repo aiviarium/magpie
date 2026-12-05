@@ -19,8 +19,8 @@ import (
 // found by search, with backlinks from their mentions.
 func TestDocumentPages(t *testing.T) {
 	e := newIssueEnv(t)
-	dt := e.ty("rookery.documents")
-	et := e.ty("rookery.entities")
+	dt := e.ty("magpie.documents")
+	et := e.ty("magpie.entities")
 	e.grant(mo, e.project, api.LevelUse)
 	garden, err := e.data.CreateSpace(e.ctx, api.Actor{Principal: ada}, data.NewSpace{Name: "Garden", Kind: "project", Key: "GRDN"})
 	if err != nil {
@@ -29,10 +29,10 @@ func TestDocumentPages(t *testing.T) {
 	e.grant(mo, garden.ID, api.LevelUse)
 	home := issues.SpaceURI(e.project)
 
-	info := func(v any) map[string]any { return e.fields("rookery.documents", "DocumentInfo", v) }
+	info := func(v any) map[string]any { return e.fields("magpie.documents", "DocumentInfo", v) }
 	create := func(as, parent, title string) map[string]any {
 		t.Helper()
-		return info(e.must(as, "rookery.documents", "Documents.create", dt.MustStruct("CreateDocument",
+		return info(e.must(as, "magpie.documents", "Documents.create", dt.MustStruct("CreateDocument",
 			map[string]any{"parent": parent, "title": title})))
 	}
 	update := func(as string, doc map[string]any, more map[string]any) (map[string]any, error) {
@@ -41,7 +41,7 @@ func TestDocumentPages(t *testing.T) {
 		for k, v := range more {
 			m[k] = v
 		}
-		out, err := e.call(as, "rookery.documents", "Documents.update", dt.MustStruct("UpdateDocument", m))
+		out, err := e.call(as, "magpie.documents", "Documents.update", dt.MustStruct("UpdateDocument", m))
 		if err != nil {
 			return nil, err
 		}
@@ -50,7 +50,7 @@ func TestDocumentPages(t *testing.T) {
 	titles := func(parent string) []string {
 		t.Helper()
 		var out []string
-		for _, v := range e.must(ada, "rookery.documents", "Documents.list", parent).([]any) {
+		for _, v := range e.must(ada, "magpie.documents", "Documents.list", parent).([]any) {
 			out = append(out, info(v)["title"].(string))
 		}
 		return out
@@ -111,23 +111,23 @@ func TestDocumentPages(t *testing.T) {
 		Mentions: []string{uri(c), "not a uri"}}); err != nil {
 		t.Fatal(err)
 	}
-	r := e.fields("rookery.entities", "SearchResult", e.must(mo, "rookery.entities", "Entities.search",
+	r := e.fields("magpie.entities", "SearchResult", e.must(mo, "magpie.entities", "Entities.search",
 		et.MustStruct("EntitySearch", map[string]any{"text": "kestrel", "schemes": []any{"document"}, "spaces": []any{}})))
 	hits := r["hits"].([]any)
 	if len(hits) != 1 {
 		t.Fatalf("search: %v", r)
 	}
-	hit := e.fields("rookery.entities", "Hit", hits[0])
-	ent := e.fields("rookery.entities", "EntityInfo", hit["entity"])
+	hit := e.fields("magpie.entities", "Hit", hits[0])
+	ent := e.fields("magpie.entities", "EntityInfo", hit["entity"])
 	if ent["uri"] != uri(d) || ent["title"] != "Dogwood" || ent["parent"] != uri(b) {
 		t.Fatalf("the page found: %v", ent)
 	}
-	refs := e.must(mo, "rookery.entities", "Entities.references", et.MustStruct("ReferenceQuery",
+	refs := e.must(mo, "magpie.entities", "Entities.references", et.MustStruct("ReferenceQuery",
 		map[string]any{"uri": uri(c), "direction": et.Enum("Direction.to")})).([]any)
-	if len(refs) != 1 || e.fields("rookery.entities", "Reference", refs[0])["from"] != uri(d) {
+	if len(refs) != 1 || e.fields("magpie.entities", "Reference", refs[0])["from"] != uri(d) {
 		t.Fatalf("backlinks of Cedar: %v", refs)
 	}
-	tr := e.fields("rookery.entities", "TextResult", e.must(mo, "rookery.entities", "Entities.text",
+	tr := e.fields("magpie.entities", "TextResult", e.must(mo, "magpie.entities", "Entities.text",
 		et.MustStruct("TextRequest", map[string]any{"uris": []any{uri(d)}})))
 	if texts := tr["texts"].([]any); len(texts) != 1 {
 		t.Fatalf("text: %v", tr)
@@ -164,12 +164,12 @@ func TestDocumentPages(t *testing.T) {
 
 	// An issue's description stays with its issue.
 	one := e.create(mo, "Prune", nil)
-	desc := info(e.must(mo, "rookery.documents", "Documents.get", one["description"]))
+	desc := info(e.must(mo, "magpie.documents", "Documents.get", one["description"]))
 	_, err = update(mo, desc, map[string]any{"parent": home})
 	wantCode(t, "move a description", err, status.InvalidArgument)
 
 	// Deleting takes it out of the index.
-	e.must(ada, "rookery.documents", "Documents.delete", d["id"])
+	e.must(ada, "magpie.documents", "Documents.delete", d["id"])
 	if _, err := e.ents.Get(e.ctx, entities.Viewer{Admin: true}, uri(d)); err == nil {
 		t.Fatal("a deleted page is still an entity")
 	}

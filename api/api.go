@@ -21,9 +21,7 @@ var (
 	ErrClosed = errors.New("platform closed")
 )
 
-// Platform is the platform's facilities and the means to close them. The
-// platform keeps no hosts, hub links, hub grants, mesh or leader lock: those
-// are Rookery's own state (rookery/rk).
+// Platform is the platform's facilities and the means to close them.
 type Platform interface {
 	// Facilities are jobs, leases, topics, events, notifications,
 	// storage, secrets, access grants, the audit log and people.

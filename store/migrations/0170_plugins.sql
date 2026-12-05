@@ -3,7 +3,7 @@
 
 -- A plugin installed from a folder: the folder, plugin.json as read at
 -- install, and whether it runs.
-CREATE TABLE rookery.plugins (
+CREATE TABLE magpie.plugins (
     id            text PRIMARY KEY,
     dir           text NOT NULL,
     source        text NOT NULL DEFAULT '',
@@ -17,8 +17,8 @@ CREATE TABLE rookery.plugins (
 
 -- Ed25519 keys of the Web Profile, sealed: "root", made at the first
 -- start, and "plugin:<id>", each plugin's publisher key, which the root
--- certifies for the namespace rookery.p.<id>.
-CREATE TABLE rookery.web_keys (
+-- certifies for the namespace magpie.p.<id>.
+CREATE TABLE magpie.web_keys (
     name        text PRIMARY KEY,
     sealed      bytea NOT NULL,
     created_at  timestamptz NOT NULL DEFAULT now()

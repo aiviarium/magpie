@@ -31,13 +31,13 @@ import (
 const (
 	// DocKey holds a one-line description of a type, field, variant,
 	// service, method or sigil. Sparrow defines no documentation key, so
-	// this is Rookery's convention.
+	// this is Magpie's convention.
 	DocKey = "doc"
 	// LevelKey is the access hint of core 10.4: "use" or "manage".
 	LevelKey = "sparrow.level"
 	// ErrorsKey lists the core status codes a method returns on purpose,
 	// by name, such as ["not_found", "failed_precondition"].
-	ErrorsKey = "rookery.errors"
+	ErrorsKey = "magpie.errors"
 )
 
 // Ref is a type reference.

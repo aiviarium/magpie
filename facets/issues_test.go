@@ -43,7 +43,7 @@ func TestIssuesImplementsInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range fs {
-		if f.Def.Name != "rookery.issues" {
+		if f.Def.Name != "magpie.issues" {
 			continue
 		}
 		conform.AssertImplements(t, f, interfaces.Issues)
@@ -54,14 +54,14 @@ func TestIssuesImplementsInterface(t *testing.T) {
 			}
 		}
 		if miss := conform.Missing(interfaces.Issues, hs); len(miss) > 0 {
-			t.Fatalf("rookery.issues lacks %v", miss)
+			t.Fatalf("magpie.issues lacks %v", miss)
 		}
 		return
 	}
-	t.Fatal("no rookery.issues")
+	t.Fatal("no magpie.issues")
 }
 
-// issueEnv serves rookery.issues, rookery.spaces and rookery.entities on
+// issueEnv serves magpie.issues, magpie.spaces and magpie.entities on
 // a store. ada is the administrator; mo a person who sees what grants
 // give; the team PLAT holds the project ROOK.
 type issueEnv struct {
@@ -116,7 +116,7 @@ func newIssueEnv(t *testing.T) *issueEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := node.New(node.Options{ID: "rookery"})
+	srv := node.New(node.Options{ID: "magpie"})
 	for _, f := range fs {
 		if _, err := srv.Add(ctx, f); err != nil {
 			t.Fatal(err)
@@ -134,13 +134,13 @@ func newIssueEnv(t *testing.T) *issueEnv {
 		e.types[f.Def.Name] = sval.New(&f.Def)
 	}
 	e.seen()
-	ie := &issueEnv{env: e, st: st, is: is, set: set, ents: ents, docs: docs, data: d, it: e.ty("rookery.issues")}
+	ie := &issueEnv{env: e, st: st, is: is, set: set, ents: ents, docs: docs, data: d, it: e.ty("magpie.issues")}
 	admin := api.Actor{Principal: ada}
 	team, err := d.CreateSpace(ctx, admin, data.NewSpace{Name: "Platform", Kind: "team", Key: "PLAT"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := d.CreateSpace(ctx, admin, data.NewSpace{Name: "Rookery", Kind: "project", Key: "ROOK", Parent: &team.ID})
+	project, err := d.CreateSpace(ctx, admin, data.NewSpace{Name: "Rook", Kind: "project", Key: "ROOK", Parent: &team.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func (e *issueEnv) grant(principal string, space [16]byte, l api.Level) {
 
 func (e *issueEnv) issue(v any) map[string]any {
 	e.t.Helper()
-	return e.fields("rookery.issues", "Issue", v)
+	return e.fields("magpie.issues", "Issue", v)
 }
 
 func (e *issueEnv) create(as, title string, more map[string]any) map[string]any {
@@ -166,7 +166,7 @@ func (e *issueEnv) create(as, title string, more map[string]any) map[string]any 
 	for k, v := range more {
 		m[k] = v
 	}
-	return e.issue(e.must(as, "rookery.issues", "Issues.create", e.it.MustStruct("CreateIssue", m)))
+	return e.issue(e.must(as, "magpie.issues", "Issues.create", e.it.MustStruct("CreateIssue", m)))
 }
 
 func (e *issueEnv) update(as string, id any, more map[string]any) (map[string]any, error) {
@@ -175,7 +175,7 @@ func (e *issueEnv) update(as string, id any, more map[string]any) (map[string]an
 	for k, v := range more {
 		m[k] = v
 	}
-	out, err := e.call(as, "rookery.issues", "Issues.update", e.it.MustStruct("UpdateIssue", m))
+	out, err := e.call(as, "magpie.issues", "Issues.update", e.it.MustStruct("UpdateIssue", m))
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (e *issueEnv) keys(as string, f map[string]any, sort string) []string {
 	if sort != "" {
 		q["sort"] = e.it.Enum("IssueSort." + sort)
 	}
-	page := e.fields("rookery.issues", "IssuePage", e.must(as, "rookery.issues", "Issues.list", e.it.MustStruct("IssueQuery", q)))
+	page := e.fields("magpie.issues", "IssuePage", e.must(as, "magpie.issues", "Issues.list", e.it.MustStruct("IssueQuery", q)))
 	var out []string
 	for _, x := range page["issues"].([]any) {
 		out = append(out, e.issue(x)["key"].(string))
@@ -243,17 +243,17 @@ func TestIssues(t *testing.T) {
 	it := e.it
 
 	// mo sees no space yet: the project is not found to them.
-	_, err := e.call(mo, "rookery.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
+	_, err := e.call(mo, "magpie.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
 		"space": value.UUID(e.project), "title": "Fix the login", "assignees": []any{}, "labels": []any{}}))
 	wantCode(t, "create without a grant", err, status.NotFound)
 
 	// use on the team reaches its project.
 	e.grant(mo, e.team, api.LevelUse)
-	_, err = e.call(mo, "rookery.issues", "Labels.createLabel", it.MustStruct("CreateLabel", map[string]any{"space": value.UUID(e.project), "name": "Bug"}))
+	_, err = e.call(mo, "magpie.issues", "Labels.createLabel", it.MustStruct("CreateLabel", map[string]any{"space": value.UUID(e.project), "name": "Bug"}))
 	wantCode(t, "a label with use only", err, status.PermissionDenied)
-	bug := e.fields("rookery.issues", "Label", e.must(ada, "rookery.issues", "Labels.createLabel",
+	bug := e.fields("magpie.issues", "Label", e.must(ada, "magpie.issues", "Labels.createLabel",
 		it.MustStruct("CreateLabel", map[string]any{"space": value.UUID(e.project), "name": "Bug", "color": "#e5484d"})))
-	_, err = e.call(ada, "rookery.issues", "Labels.createLabel", it.MustStruct("CreateLabel", map[string]any{"space": value.UUID(e.project), "name": "bug"}))
+	_, err = e.call(ada, "magpie.issues", "Labels.createLabel", it.MustStruct("CreateLabel", map[string]any{"space": value.UUID(e.project), "name": "bug"}))
 	wantCode(t, "a second label of a name", err, status.AlreadyExists)
 
 	one := e.create(mo, "Fix the login", map[string]any{"assignees": []any{ada}, "labels": []any{bug["id"]},
@@ -270,14 +270,14 @@ func TestIssues(t *testing.T) {
 	}
 	// The description is a document attached to the issue, which the
 	// space's grants reach.
-	doc := e.fields("rookery.documents", "DocumentInfo", e.must(mo, "rookery.documents", "Documents.get", one["description"]))
+	doc := e.fields("magpie.documents", "DocumentInfo", e.must(mo, "magpie.documents", "Documents.get", one["description"]))
 	if doc["parent"] != one["uri"] || doc["title"] != "Fix the login" {
 		t.Fatalf("ROOK-1's description: %v", doc)
 	}
-	_, err = e.call(mo, "rookery.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
+	_, err = e.call(mo, "magpie.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
 		"space": value.UUID(e.project), "title": "Described", "description": "# Steps", "assignees": []any{}, "labels": []any{}}))
 	wantCode(t, "a description without the replica", err, status.Unavailable)
-	byKey := e.issue(e.must(ada, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "key", "ROOK-1")))
+	byKey := e.issue(e.must(ada, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "key", "ROOK-1")))
 	if byKey["id"] != one["id"] {
 		t.Fatal("ROOK-1 by its key is another issue")
 	}
@@ -318,7 +318,7 @@ func TestIssues(t *testing.T) {
 		for k, v := range m {
 			in[k] = v
 		}
-		return e.issue(e.must(mo, "rookery.issues", "Issues.move", it.MustStruct("MoveIssue", in)))
+		return e.issue(e.must(mo, "magpie.issues", "Issues.move", it.MustStruct("MoveIssue", in)))
 	}
 	move(one["id"], nil)
 	move(three["id"], map[string]any{"after": two["id"]})
@@ -350,7 +350,7 @@ func TestIssues(t *testing.T) {
 		if after != nil {
 			q["after"] = after
 		}
-		page := e.fields("rookery.issues", "IssuePage", e.must(mo, "rookery.issues", "Issues.list", it.MustStruct("IssueQuery", q)))
+		page := e.fields("magpie.issues", "IssuePage", e.must(mo, "magpie.issues", "Issues.list", it.MustStruct("IssueQuery", q)))
 		for _, x := range page["issues"].([]any) {
 			paged = append(paged, e.issue(x)["key"].(string))
 		}
@@ -373,18 +373,18 @@ func TestIssues(t *testing.T) {
 		t.Fatalf("ROOK-1's sub-issues: %v", got)
 	}
 	relate := it.MustStruct("Relate", map[string]any{"issue": one["id"], "kind": it.Enum("RelationKind.blocks"), "other": three["id"]})
-	e.must(mo, "rookery.issues", "Issues.relate", relate)
-	three = e.issue(e.must(mo, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"])))
+	e.must(mo, "magpie.issues", "Issues.relate", relate)
+	three = e.issue(e.must(mo, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"])))
 	rels := three["relations"].([]any)
 	if len(rels) != 1 {
 		t.Fatalf("ROOK-3's relations: %v", rels)
 	}
-	if r := e.fields("rookery.issues", "Relation", rels[0]); it.EnumName(r["kind"]) != "blockedBy" || r["key"] != "ROOK-1" {
+	if r := e.fields("magpie.issues", "Relation", rels[0]); it.EnumName(r["kind"]) != "blockedBy" || r["key"] != "ROOK-1" {
 		t.Fatalf("ROOK-3's relation: %v", r)
 	}
 	related := it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": two["id"]})
-	e.must(mo, "rookery.issues", "Issues.relate", related)
-	if got := e.issue(e.must(mo, "rookery.issues", "Issues.unrelate", related)); len(got["relations"].([]any)) != 1 {
+	e.must(mo, "magpie.issues", "Issues.relate", related)
+	if got := e.issue(e.must(mo, "magpie.issues", "Issues.unrelate", related)); len(got["relations"].([]any)) != 1 {
 		t.Fatalf("after unrelating: %v", got["relations"])
 	}
 	// A relation to an issue of a space mo doesn't see is left out of
@@ -393,33 +393,33 @@ func TestIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden := e.issue(e.must(ada, "rookery.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
+	hidden := e.issue(e.must(ada, "magpie.issues", "Issues.create", it.MustStruct("CreateIssue", map[string]any{
 		"space": value.UUID(sec.ID), "title": "Rotate the keys", "assignees": []any{}, "labels": []any{}})))
-	e.must(ada, "rookery.issues", "Issues.relate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
-	if got := e.issue(e.must(mo, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 1 {
+	e.must(ada, "magpie.issues", "Issues.relate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
+	if got := e.issue(e.must(mo, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 1 {
 		t.Fatalf("mo sees ROOK-3's relations %v", got["relations"])
 	}
-	if got := e.issue(e.must(ada, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 2 {
+	if got := e.issue(e.must(ada, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "id", three["id"]))); len(got["relations"].([]any)) != 2 {
 		t.Fatalf("ada sees ROOK-3's relations %v", got["relations"])
 	}
-	e.must(ada, "rookery.issues", "Issues.unrelate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
+	e.must(ada, "magpie.issues", "Issues.unrelate", it.MustStruct("Relate", map[string]any{"issue": three["id"], "kind": it.Enum("RelationKind.related"), "other": hidden["id"]}))
 
 	// mo made ROOK-1, so mo hears of it until mo stops.
-	if got := e.issue(e.must(mo, "rookery.issues", "Issues.unsubscribe", one["id"])); got["subscribed"] != false {
+	if got := e.issue(e.must(mo, "magpie.issues", "Issues.unsubscribe", one["id"])); got["subscribed"] != false {
 		t.Fatal("mo is still subscribed")
 	}
-	e.must(mo, "rookery.issues", "Issues.subscribe", one["id"])
+	e.must(mo, "magpie.issues", "Issues.subscribe", one["id"])
 
 	// Comments: a mention tells the person; only the writer edits.
 	body := "Can you look at this, [Mo](" + e.userURI(mo) + ")?"
-	cm := e.fields("rookery.issues", "Comment", e.must(ada, "rookery.issues", "Comments.comment",
+	cm := e.fields("magpie.issues", "Comment", e.must(ada, "magpie.issues", "Comments.comment",
 		it.MustStruct("AddComment", map[string]any{"issue": one["id"], "body": body})))
 	if k := e.kinds(mo); !slices.Contains(k, issues.KindMention) || slices.Contains(k, issues.KindComment) {
 		t.Fatalf("mo, mentioned, was told %v", k)
 	}
-	_, err = e.call(mo, "rookery.issues", "Comments.editComment", it.MustStruct("EditComment", map[string]any{"id": cm["id"], "body": "Mine now"}))
+	_, err = e.call(mo, "magpie.issues", "Comments.editComment", it.MustStruct("EditComment", map[string]any{"id": cm["id"], "body": "Mine now"}))
 	wantCode(t, "editing another's comment", err, status.PermissionDenied)
-	answer := e.fields("rookery.issues", "Comment", e.must(mo, "rookery.issues", "Comments.comment",
+	answer := e.fields("magpie.issues", "Comment", e.must(mo, "magpie.issues", "Comments.comment",
 		it.MustStruct("AddComment", map[string]any{"issue": one["id"], "body": "On it.", "parent": cm["id"]})))
 	if answer["parent"] != cm["id"] {
 		t.Fatal("the answer is not in the thread")
@@ -427,39 +427,39 @@ func TestIssues(t *testing.T) {
 	if !slices.Contains(e.kinds(ada), issues.KindComment) {
 		t.Fatal("ada, who commented, was not told of the answer")
 	}
-	if list := e.must(mo, "rookery.issues", "Comments.comments", one["id"]).([]any); len(list) != 2 {
+	if list := e.must(mo, "magpie.issues", "Comments.comments", one["id"]).([]any); len(list) != 2 {
 		t.Fatalf("%d comments", len(list))
 	}
 
 	// History, without the moves.
-	hist := e.fields("rookery.issues", "HistoryPage", e.must(mo, "rookery.issues", "Issues.history",
+	hist := e.fields("magpie.issues", "HistoryPage", e.must(mo, "magpie.issues", "Issues.history",
 		it.MustStruct("HistoryQuery", map[string]any{"issue": one["id"]})))
 	var kinds []string
 	for _, x := range hist["activity"].([]any) {
-		kinds = append(kinds, e.fields("rookery.issues", "Activity", x)["kind"].(string))
+		kinds = append(kinds, e.fields("magpie.issues", "Activity", x)["kind"].(string))
 	}
 	if kinds[0] != "created" || slices.Contains(kinds, "moved") || !slices.Contains(kinds, "comment") || !slices.Contains(kinds, "relation") {
 		t.Fatalf("ROOK-1's history: %v", kinds)
 	}
 
 	// Cycles.
-	cy := e.fields("rookery.issues", "Cycle", e.must(ada, "rookery.issues", "Cycles.createCycle",
+	cy := e.fields("magpie.issues", "Cycle", e.must(ada, "magpie.issues", "Cycles.createCycle",
 		it.MustStruct("CreateCycle", map[string]any{"space": value.UUID(e.project), "starts": "2026-12-07", "ends": "2026-12-21"})))
 	if cy["number"] != uint64(1) {
 		t.Fatalf("cycle %v", cy)
 	}
-	_, err = e.call(ada, "rookery.issues", "Cycles.createCycle",
+	_, err = e.call(ada, "magpie.issues", "Cycles.createCycle",
 		it.MustStruct("CreateCycle", map[string]any{"space": value.UUID(e.project), "starts": "2026-12-21", "ends": "2026-12-07"}))
 	wantCode(t, "a cycle that ends before it starts", err, status.InvalidArgument)
 	e.upd(mo, one["id"], map[string]any{"cycle": cy["id"]})
-	cycles := e.must(mo, "rookery.issues", "Cycles.cycles", value.UUID(e.project)).([]any)
-	if c := e.fields("rookery.issues", "Cycle", cycles[0]); c["issues"] != uint64(1) {
+	cycles := e.must(mo, "magpie.issues", "Cycles.cycles", value.UUID(e.project)).([]any)
+	if c := e.fields("magpie.issues", "Cycle", cycles[0]); c["issues"] != uint64(1) {
 		t.Fatalf("the cycle holds %v issues", c["issues"])
 	}
 
 	// Views: personal ones are their owner's, shared ones need manage.
 	view := func(as, name string, shared bool) (any, error) {
-		return e.call(as, "rookery.issues", "Views.saveView", it.MustStruct("SaveView", map[string]any{"space": value.UUID(e.project),
+		return e.call(as, "magpie.issues", "Views.saveView", it.MustStruct("SaveView", map[string]any{"space": value.UUID(e.project),
 			"name": name, "shared": shared, "filter": it.MustStruct("IssueFilter", e.filter(map[string]any{"assignees": []any{"user:me"}})),
 			"display": map[string]any{"layout": text(it, "board")}}))
 	}
@@ -471,21 +471,21 @@ func TestIssues(t *testing.T) {
 	if _, err := view(ada, "Everyone's", true); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(e.must(mo, "rookery.issues", "Views.views", value.UUID(e.project)).([]any)); n != 2 {
+	if n := len(e.must(mo, "magpie.issues", "Views.views", value.UUID(e.project)).([]any)); n != 2 {
 		t.Fatalf("mo sees %d views", n)
 	}
-	if n := len(e.must(ada, "rookery.issues", "Views.views", value.UUID(e.project)).([]any)); n != 1 {
+	if n := len(e.must(ada, "magpie.issues", "Views.views", value.UUID(e.project)).([]any)); n != 1 {
 		t.Fatalf("ada sees %d views", n)
 	}
 
 	// The team's workflow reaches its projects.
 	custom := []issues.State{{ID: "open", Name: "Open", Category: "unstarted"}, {ID: "closed", Name: "Closed", Category: "completed"}}
-	if err := e.set.Set(e.ctx, "rookery", issues.StatesKey, settings.At{Scope: settings.ScopeSpace, Space: e.team},
+	if err := e.set.Set(e.ctx, "magpie", issues.StatesKey, settings.At{Scope: settings.ScopeSpace, Space: e.team},
 		issues.StatesValue(custom), false, ada); err != nil {
 		t.Fatal(err)
 	}
-	states := e.must(mo, "rookery.issues", "Issues.states", value.UUID(e.project)).([]any)
-	if len(states) != 2 || e.fields("rookery.issues", "WorkflowState", states[0])["id"] != "open" {
+	states := e.must(mo, "magpie.issues", "Issues.states", value.UUID(e.project)).([]any)
+	if len(states) != 2 || e.fields("magpie.issues", "WorkflowState", states[0])["id"] != "open" {
 		t.Fatalf("the project's states: %v", states)
 	}
 	if four := e.create(mo, "Use the team's workflow", nil); four["state"] != "open" {
@@ -499,12 +499,12 @@ func TestIssues(t *testing.T) {
 	}
 
 	// Deleting needs manage, and takes the relations along.
-	_, err = e.call(mo, "rookery.issues", "Issues.delete", three["id"])
+	_, err = e.call(mo, "magpie.issues", "Issues.delete", three["id"])
 	wantCode(t, "a delete with use only", err, status.PermissionDenied)
-	e.must(ada, "rookery.issues", "Issues.delete", three["id"])
-	_, err = e.call(mo, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "key", "ROOK-3"))
+	e.must(ada, "magpie.issues", "Issues.delete", three["id"])
+	_, err = e.call(mo, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "key", "ROOK-3"))
 	wantCode(t, "a deleted issue", err, status.NotFound)
-	one = e.issue(e.must(mo, "rookery.issues", "Issues.get", it.MustUnion("IssueRef", "id", one["id"])))
+	one = e.issue(e.must(mo, "magpie.issues", "Issues.get", it.MustUnion("IssueRef", "id", one["id"])))
 	if len(one["relations"].([]any)) != 0 {
 		t.Fatal("ROOK-1 still blocks a deleted issue")
 	}
@@ -523,7 +523,7 @@ func TestIssuesWatch(t *testing.T) {
 	f := it.MustStruct("IssueFilter", e.filter(map[string]any{"categories": []any{it.Enum("StateCategory.backlog")}}))
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
-	cc := e.open(mo, "rookery.issues", "Issues.watch", f)
+	cc := e.open(mo, "magpie.issues", "Issues.watch", f)
 	next := func() (string, any) {
 		t.Helper()
 		v, err := cc.Recv(ctx)
@@ -533,7 +533,7 @@ func TestIssuesWatch(t *testing.T) {
 		return it.Variant("IssueEvent", v)
 	}
 	kind, v := next()
-	if kind != "snapshot" || len(e.fields("rookery.issues", "IssuePage", v)["issues"].([]any)) != 1 {
+	if kind != "snapshot" || len(e.fields("magpie.issues", "IssuePage", v)["issues"].([]any)) != 1 {
 		t.Fatalf("first %s %v", kind, v)
 	}
 	two := e.create(ada, "Made while watched", nil)
@@ -549,7 +549,7 @@ func TestIssuesWatch(t *testing.T) {
 	}
 	// The next write wakes the watch, which sees the grant is gone.
 	e.create(ada, "Made after the revoke", nil)
-	if kind, v := next(); kind != "snapshot" || len(e.fields("rookery.issues", "IssuePage", v)["issues"].([]any)) != 0 {
+	if kind, v := next(); kind != "snapshot" || len(e.fields("magpie.issues", "IssuePage", v)["issues"].([]any)) != 0 {
 		t.Fatalf("after the revoke: %s %v", kind, v)
 	}
 	_ = cc.Cancel(status.Cancelled)

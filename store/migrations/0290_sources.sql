@@ -3,7 +3,7 @@
 -- and their runs, and a timeline of events. Access is Access's: a
 -- repository's resource repository://<id> sits in its space, if any.
 
-CREATE TABLE rookery.repositories (
+CREATE TABLE magpie.repositories (
     id           uuid PRIMARY KEY,
     name         text NOT NULL,
     space_id     uuid,
@@ -16,11 +16,11 @@ CREATE TABLE rookery.repositories (
     UNIQUE (provider, locator)
 );
 
-CREATE INDEX repositories_space ON rookery.repositories (space_id);
+CREATE INDEX repositories_space ON magpie.repositories (space_id);
 
-CREATE TABLE rookery.change_requests (
+CREATE TABLE magpie.change_requests (
     id               uuid PRIMARY KEY,
-    repository       uuid NOT NULL REFERENCES rookery.repositories (id) ON DELETE CASCADE,
+    repository       uuid NOT NULL REFERENCES magpie.repositories (id) ON DELETE CASCADE,
     number           bigint NOT NULL,
     title            text NOT NULL,
     description      text NOT NULL DEFAULT '',
@@ -42,10 +42,10 @@ CREATE TABLE rookery.change_requests (
     UNIQUE (repository, external_system, external_id)
 );
 
-CREATE INDEX change_requests_by_update ON rookery.change_requests (repository, updated_at DESC, id);
+CREATE INDEX change_requests_by_update ON magpie.change_requests (repository, updated_at DESC, id);
 
-CREATE TABLE rookery.change_reviewers (
-    change     uuid NOT NULL REFERENCES rookery.change_requests (id) ON DELETE CASCADE,
+CREATE TABLE magpie.change_reviewers (
+    change     uuid NOT NULL REFERENCES magpie.change_requests (id) ON DELETE CASCADE,
     principal  text NOT NULL,
     -- Whether they were asked, as against reviewing unasked.
     requested  boolean NOT NULL DEFAULT false,
@@ -54,11 +54,11 @@ CREATE TABLE rookery.change_reviewers (
     PRIMARY KEY (change, principal)
 );
 
-CREATE INDEX change_reviewers_principal ON rookery.change_reviewers (principal);
+CREATE INDEX change_reviewers_principal ON magpie.change_reviewers (principal);
 
-CREATE TABLE rookery.change_comments (
+CREATE TABLE magpie.change_comments (
     id          uuid PRIMARY KEY,
-    change      uuid NOT NULL REFERENCES rookery.change_requests (id) ON DELETE CASCADE,
+    change      uuid NOT NULL REFERENCES magpie.change_requests (id) ON DELETE CASCADE,
     author      text NOT NULL,
     body        text NOT NULL,
     path        text,
@@ -68,16 +68,16 @@ CREATE TABLE rookery.change_comments (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX change_comments_change ON rookery.change_comments (change, created_at);
+CREATE INDEX change_comments_change ON magpie.change_comments (change, created_at);
 
 -- A target is a repository, a revision or branch of it (ref), or a change
 -- request; target_key is one text for each: kind:ref or change:<id>.
-CREATE TABLE rookery.source_statuses (
-    repository   uuid NOT NULL REFERENCES rookery.repositories (id) ON DELETE CASCADE,
+CREATE TABLE magpie.source_statuses (
+    repository   uuid NOT NULL REFERENCES magpie.repositories (id) ON DELETE CASCADE,
     target_key   text NOT NULL,
     kind         text NOT NULL,
     ref          text,
-    change       uuid REFERENCES rookery.change_requests (id) ON DELETE CASCADE,
+    change       uuid REFERENCES magpie.change_requests (id) ON DELETE CASCADE,
     namespace    text NOT NULL,
     name         text NOT NULL,
     state        text NOT NULL,
@@ -90,7 +90,7 @@ CREATE TABLE rookery.source_statuses (
     PRIMARY KEY (repository, target_key, namespace, name)
 );
 
-CREATE TABLE rookery.source_actions (
+CREATE TABLE magpie.source_actions (
     namespace     text NOT NULL,
     id            text NOT NULL,
     label         text NOT NULL,
@@ -106,14 +106,14 @@ CREATE TABLE rookery.source_actions (
     PRIMARY KEY (namespace, id)
 );
 
-CREATE TABLE rookery.source_invocations (
+CREATE TABLE magpie.source_invocations (
     id           uuid PRIMARY KEY,
     namespace    text NOT NULL,
     action       text NOT NULL,
-    repository   uuid NOT NULL REFERENCES rookery.repositories (id) ON DELETE CASCADE,
+    repository   uuid NOT NULL REFERENCES magpie.repositories (id) ON DELETE CASCADE,
     kind         text NOT NULL,
     ref          text,
-    change       uuid REFERENCES rookery.change_requests (id) ON DELETE CASCADE,
+    change       uuid REFERENCES magpie.change_requests (id) ON DELETE CASCADE,
     input        jsonb NOT NULL,
     by           text NOT NULL,
     state        text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'succeeded', 'failed')),
@@ -122,16 +122,16 @@ CREATE TABLE rookery.source_invocations (
     resolved_at  timestamptz
 );
 
-CREATE INDEX source_invocations_pending ON rookery.source_invocations (namespace, at) WHERE state = 'pending';
+CREATE INDEX source_invocations_pending ON magpie.source_invocations (namespace, at) WHERE state = 'pending';
 
 -- The timeline. seq is taken under a transaction-wide advisory lock, so
 -- its order is the order of commits and a watch after a seq misses none.
-CREATE TABLE rookery.source_events (
+CREATE TABLE magpie.source_events (
     seq         bigint PRIMARY KEY,
-    repository  uuid NOT NULL REFERENCES rookery.repositories (id) ON DELETE CASCADE,
+    repository  uuid NOT NULL REFERENCES magpie.repositories (id) ON DELETE CASCADE,
     kind        text NOT NULL,
     ref         text,
-    change      uuid REFERENCES rookery.change_requests (id) ON DELETE CASCADE,
+    change      uuid REFERENCES magpie.change_requests (id) ON DELETE CASCADE,
     event       text NOT NULL,
     namespace   text NOT NULL,
     actor       text NOT NULL,
@@ -141,5 +141,5 @@ CREATE TABLE rookery.source_events (
     at          timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX source_events_repository ON rookery.source_events (repository, seq);
-CREATE INDEX source_events_change ON rookery.source_events (change, seq) WHERE change IS NOT NULL;
+CREATE INDEX source_events_repository ON magpie.source_events (repository, seq);
+CREATE INDEX source_events_change ON magpie.source_events (change, seq) WHERE change IS NOT NULL;

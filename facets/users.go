@@ -25,8 +25,8 @@ import (
 type auditFacet struct{ base }
 
 func buildAudit(d Deps) (*node.Facet, error) {
-	f := &auditFacet{newBase(d, interfaces.Audit, "rookery.audit")}
-	return f.bind(interfaces.Audit, "rookery.audit", map[string]handler{
+	f := &auditFacet{newBase(d, interfaces.Audit, "magpie.audit")}
+	return f.bind(interfaces.Audit, "magpie.audit", map[string]handler{
 		"Audit.list":   f.list,
 		"Audit.follow": f.follow,
 		"Audit.record": f.record,
@@ -143,8 +143,8 @@ func (f *auditFacet) record(ctx context.Context, call *session.ServerCall, c cal
 type usersFacet struct{ base }
 
 func buildUsers(d Deps) (*node.Facet, error) {
-	f := &usersFacet{newBase(d, interfaces.Users, "rookery.users")}
-	return f.bind(interfaces.Users, "rookery.users", map[string]handler{
+	f := &usersFacet{newBase(d, interfaces.Users, "magpie.users")}
+	return f.bind(interfaces.Users, "magpie.users", map[string]handler{
 		"Users.me":                f.me,
 		"Users.list":              f.list,
 		"Users.get":               f.get,
@@ -323,7 +323,7 @@ func (f *usersFacet) search(ctx context.Context, call *session.ServerCall, c cal
 // GuestID is a guest's id, made from their principal: a guest has no
 // record, and a mention names them by it like anyone else.
 func GuestID(principal string) [16]byte {
-	sum := sha256.Sum256([]byte("rookery.guest\x00" + principal))
+	sum := sha256.Sum256([]byte("magpie.guest\x00" + principal))
 	var id [16]byte
 	copy(id[:], sum[:16])
 	id[6] = id[6]&0x0f | 0x80 // UUID version 8: made by the application
@@ -504,7 +504,7 @@ func (f *usersFacet) setDisabled(ctx context.Context, call *session.ServerCall, 
 	}
 	disabled := in["disabled"] == true
 	u, err := f.d.Platform.Users().SetDisabled(ctx, id, disabled)
-	f.audit(ctx, c, "rookery.users.setDisabled", "user://"+hex.EncodeToString(id[:]), api.Values{"disabled": disabled}, err)
+	f.audit(ctx, c, "magpie.users.setDisabled", "user://"+hex.EncodeToString(id[:]), api.Values{"disabled": disabled}, err)
 	if err != nil {
 		return nil, f.notFound("person", id, err)
 	}
@@ -533,7 +533,7 @@ func (f *usersFacet) createGroup(ctx context.Context, call *session.ServerCall, 
 	}
 	name := sval.String(in, "name")
 	g, err := f.d.Platform.Users().CreateGroup(ctx, name, sval.String(in, "description"))
-	f.audit(ctx, c, "rookery.users.createGroup", "group:"+name, nil, err)
+	f.audit(ctx, c, "magpie.users.createGroup", "group:"+name, nil, err)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +549,7 @@ func (f *usersFacet) deleteGroup(ctx context.Context, call *session.ServerCall, 
 		return nil, err
 	}
 	err = f.d.Platform.Users().DeleteGroup(ctx, id)
-	f.audit(ctx, c, "rookery.users.deleteGroup", "group://"+hex.EncodeToString(id[:]), nil, err)
+	f.audit(ctx, c, "magpie.users.deleteGroup", "group://"+hex.EncodeToString(id[:]), nil, err)
 	return nil, err
 }
 
@@ -575,7 +575,7 @@ func (f *usersFacet) addMember(ctx context.Context, call *session.ServerCall, c 
 		return nil, err
 	}
 	err = f.d.Platform.Users().AddMember(ctx, g, u)
-	f.audit(ctx, c, "rookery.users.addMember", "group://"+hex.EncodeToString(g[:]), api.Values{"user": api.UUID(u)}, err)
+	f.audit(ctx, c, "magpie.users.addMember", "group://"+hex.EncodeToString(g[:]), api.Values{"user": api.UUID(u)}, err)
 	return nil, err
 }
 
@@ -588,7 +588,7 @@ func (f *usersFacet) removeMember(ctx context.Context, call *session.ServerCall,
 		return nil, err
 	}
 	err = f.d.Platform.Users().RemoveMember(ctx, g, u)
-	f.audit(ctx, c, "rookery.users.removeMember", "group://"+hex.EncodeToString(g[:]), api.Values{"user": api.UUID(u)}, err)
+	f.audit(ctx, c, "magpie.users.removeMember", "group://"+hex.EncodeToString(g[:]), api.Values{"user": api.UUID(u)}, err)
 	return nil, err
 }
 
@@ -609,8 +609,8 @@ func (f *usersFacet) members(ctx context.Context, call *session.ServerCall, c ca
 type accessFacet struct{ base }
 
 func buildAccess(d Deps) (*node.Facet, error) {
-	f := &accessFacet{newBase(d, interfaces.Access, "rookery.access")}
-	return f.bind(interfaces.Access, "rookery.access", map[string]handler{
+	f := &accessFacet{newBase(d, interfaces.Access, "magpie.access")}
+	return f.bind(interfaces.Access, "magpie.access", map[string]handler{
 		"Access.grant":   f.grant,
 		"Access.revoke":  f.revoke,
 		"Access.grants":  f.grants,
@@ -633,7 +633,7 @@ func (f *accessFacet) grant(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	out, err := f.d.Platform.Access().Grant(ctx, g)
-	f.audit(ctx, c, "rookery.access.grant", g.Resource, api.Values{"principal": g.Principal, "level": g.Level.String()}, err)
+	f.audit(ctx, c, "magpie.access.grant", g.Resource, api.Values{"principal": g.Principal, "level": g.Level.String()}, err)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +650,7 @@ func (f *accessFacet) revoke(ctx context.Context, call *session.ServerCall, c ca
 		return nil, err
 	}
 	err = f.d.Platform.Access().Revoke(ctx, resource, principal)
-	f.audit(ctx, c, "rookery.access.revoke", resource, api.Values{"principal": principal}, err)
+	f.audit(ctx, c, "magpie.access.revoke", resource, api.Values{"principal": principal}, err)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil, f.t.NotFound("grant", principal+" on "+resource)
 	}

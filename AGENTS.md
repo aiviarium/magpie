@@ -29,7 +29,7 @@ make test-pg             # every test, on Postgres
 make gen                 # after changing interfaces/: vectors, docs and packages/api
 ```
 
-The tests that need Postgres take it from `ROOKERY_TEST_POSTGRES` and skip without it, except in CI. `make pg-up PG_NAME=… PG_PORT=…` runs a container of your own on a shared machine.
+The tests that need Postgres take it from `MAGPIE_TEST_POSTGRES` and skip without it, except in CI. `make pg-up PG_NAME=… PG_PORT=…` runs a container of your own on a shared machine.
 
 ## CI
 
@@ -37,7 +37,7 @@ The tests that need Postgres take it from `ROOKERY_TEST_POSTGRES` and skip witho
 
 ## Architecture rules
 
-- Magpie depends only on Sparrow. It must never depend on Rookery, Crow or Parrot, nor name them in code, config, interfaces, tests or comments.
+- Magpie depends only on Sparrow. It never depends on the other Aiviarium projects built on Sparrow, nor names them anywhere in the repository; `internal/deprule` checks both, and its test holds the list.
 - Apps never see the database: no raw SQL and no backend-specific types outside the storage backends.
 - Every storage primitive sits behind an interface covered by a shared conformance suite across Postgres and SQLite (and filesystem/S3 for blobs).
 

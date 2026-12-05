@@ -1,11 +1,11 @@
 -- Documents people edit together. A document is a Yjs
 -- document: a compacted snapshot and the updates since, one row each, in
 -- order. The extension host keeps the live replica and writes here through
--- rookery.doctable; Go keeps the rows, versions and permissions. A
+-- magpie.doctable; Go keeps the rows, versions and permissions. A
 -- document's resource is document://<32 hex>, whose parent in the grants
 -- is the entity it is attached to.
 
-CREATE TABLE rookery.documents (
+CREATE TABLE magpie.documents (
     id           uuid PRIMARY KEY,
     plugin       text,
     parent       text NOT NULL CHECK (parent <> ''),
@@ -25,10 +25,10 @@ CREATE TABLE rookery.documents (
     indexed_at   timestamptz
 );
 
-CREATE INDEX documents_by_parent ON rookery.documents (parent, created_at);
+CREATE INDEX documents_by_parent ON magpie.documents (parent, created_at);
 
-CREATE TABLE rookery.document_updates (
-    document_id uuid NOT NULL REFERENCES rookery.documents (id) ON DELETE CASCADE,
+CREATE TABLE magpie.document_updates (
+    document_id uuid NOT NULL REFERENCES magpie.documents (id) ON DELETE CASCADE,
     seq         bigint NOT NULL,
     data        bytea NOT NULL,
     actor       text,
@@ -36,9 +36,9 @@ CREATE TABLE rookery.document_updates (
     PRIMARY KEY (document_id, seq)
 );
 
-CREATE TABLE rookery.document_versions (
+CREATE TABLE magpie.document_versions (
     id          uuid PRIMARY KEY,
-    document_id uuid NOT NULL REFERENCES rookery.documents (id) ON DELETE CASCADE,
+    document_id uuid NOT NULL REFERENCES magpie.documents (id) ON DELETE CASCADE,
     kind        text NOT NULL CHECK (kind IN ('auto', 'named', 'restore')),
     name        text,
     data        bytea NOT NULL,
@@ -46,4 +46,4 @@ CREATE TABLE rookery.document_versions (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX document_versions_by_document ON rookery.document_versions (document_id, created_at DESC);
+CREATE INDEX document_versions_by_document ON magpie.document_versions (document_id, created_at DESC);

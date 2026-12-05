@@ -16,7 +16,7 @@ import (
 	"github.com/aiviarium/magpie/settings"
 )
 
-// rookery.settings: settings resolve for the caller through the layers
+// magpie.settings: settings resolve for the caller through the layers
 // of the place they read at (settings.Chain). Writes:
 //
 //   - default: the namespace's owner (the plugin, or node:<namespace>) or
@@ -34,8 +34,8 @@ func buildSettings(d Deps) (*node.Facet, error) {
 	if d.Settings == nil {
 		return nil, nil
 	}
-	f := &settingsFacet{newBase(d, interfaces.Settings, "rookery.settings")}
-	return f.bind(interfaces.Settings, "rookery.settings", map[string]handler{
+	f := &settingsFacet{newBase(d, interfaces.Settings, "magpie.settings")}
+	return f.bind(interfaces.Settings, "magpie.settings", map[string]handler{
 		"Settings.get":        f.get,
 		"Settings.list":       f.list,
 		"Settings.set":        f.set,
@@ -67,7 +67,7 @@ func (c caller) ownPrincipal() string {
 	return ""
 }
 
-// hostIn reads a host's id as the hex Rookery names hosts by.
+// hostIn reads a host's id as the hex its node is named by.
 func hostIn(v any) string {
 	s, _ := v.(string)
 	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "-", ""))
@@ -306,7 +306,7 @@ func (f *settingsFacet) at(ctx context.Context, c caller, ns string, in map[stri
 func (f *settingsFacet) auditAt(ctx context.Context, c caller, action, ns, key string, at settings.At, err error) {
 	switch at.Scope {
 	case settings.ScopeGlobal, settings.ScopeDefault:
-		f.audit(ctx, c, action, "plugin://"+ns, api.Values{"key": key, "scope": string(at.Scope)}, err)
+		f.audit(ctx, c, action, "app://"+ns, api.Values{"key": key, "scope": string(at.Scope)}, err)
 	case settings.ScopeHost:
 		f.audit(ctx, c, action, "host://"+at.Host, api.Values{"namespace": ns, "key": key}, err)
 	case settings.ScopeSpace:
@@ -314,10 +314,10 @@ func (f *settingsFacet) auditAt(ctx context.Context, c caller, action, ns, key s
 	}
 }
 
-// ChangedEvent is published on rookery.events when a value is set or
+// ChangedEvent is published on magpie.events when a value is set or
 // taken away. It names the setting and the layer, not the value: what a
 // setting resolves to depends on who asks, so a listener reads it again.
-const ChangedEvent = "rookery.settings.changed"
+const ChangedEvent = "magpie.settings.changed"
 
 func (f *settingsFacet) changed(ctx context.Context, c caller, ns, key string, at settings.At) {
 	p := map[string]any{"namespace": ns, "key": key, "scope": string(at.Scope)}

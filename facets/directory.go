@@ -16,7 +16,7 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 )
 
-// The identity provider's side of rookery.users: Directory's methods, and
+// The identity provider's side of magpie.users: Directory's methods, and
 // the profile a person's record takes from the provider.
 
 // profileTimeout bounds asking the provider for a person's profile on
@@ -82,7 +82,7 @@ func (f *usersFacet) needDirectory(c caller) (api.IdentityProvider, error) {
 	return f.d.Identity, nil
 }
 
-const noDirectory = "Rookery does not manage the identity provider's accounts: it signs people in through an OIDC provider it does not set up, so add and remove people there"
+const noDirectory = "Magpie does not manage the identity provider's accounts: it signs people in through an OIDC provider it does not set up, so add and remove people there"
 
 func (f *usersFacet) directory(_ context.Context, _ *session.ServerCall, c caller) (any, error) {
 	if err := needAdmin(c); err != nil {
@@ -97,7 +97,7 @@ func (f *usersFacet) directory(_ context.Context, _ *session.ServerCall, c calle
 var accountStates = map[api.AccountState]string{api.AccountActive: "active", api.AccountInactive: "inactive",
 	api.AccountInitial: "initial", api.AccountLocked: "locked"}
 
-// accountOut is an account with Rookery's record of them, if any.
+// accountOut is an account with Magpie's record of them, if any.
 func (f *usersFacet) accountOut(ctx context.Context, a api.Account) (value.Struct, error) {
 	fields := map[string]any{"subject": a.Subject, "principal": f.principalOf(a.Subject), "name": a.Name, "login": a.Login,
 		"email": opt(a.Email), "state": f.t.Enum("AccountState." + accountStates[a.State]), "machine": a.Machine}
@@ -180,7 +180,7 @@ func (f *usersFacet) invite(ctx context.Context, call *session.ServerCall, c cal
 		}
 	}
 	res, err := idp.Invite(ctx, inv)
-	f.audit(ctx, c, "rookery.users.invite", f.principalOf(res.Account.Subject), api.Values{"email": inv.Email, "mail": inv.Mail}, err)
+	f.audit(ctx, c, "magpie.users.invite", f.principalOf(res.Account.Subject), api.Values{"email": inv.Email, "mail": inv.Mail}, err)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (f *usersFacet) notSelf(c caller, subject, what string) error {
 	return nil
 }
 
-// stop disables a person's record in Rookery, which refuses the last
+// stop disables a person's record in Magpie, which refuses the last
 // administrator before anything changes at the provider.
 func (f *usersFacet) stop(ctx context.Context, subject string, disabled bool) error {
 	u, err := f.d.Platform.Users().GetByPrincipal(ctx, f.principalOf(subject))
@@ -260,7 +260,7 @@ func (f *usersFacet) setActive(ctx context.Context, call *session.ServerCall, c 
 		return nil, err
 	}
 	a, err := idp.SetActive(ctx, subject, active)
-	f.audit(ctx, c, "rookery.users.setActive", f.principalOf(subject), api.Values{"active": active}, err)
+	f.audit(ctx, c, "magpie.users.setActive", f.principalOf(subject), api.Values{"active": active}, err)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +284,7 @@ func (f *usersFacet) remove(ctx context.Context, call *session.ServerCall, c cal
 		return nil, err
 	}
 	err = idp.Remove(ctx, subject)
-	f.audit(ctx, c, "rookery.users.remove", f.principalOf(subject), nil, err)
+	f.audit(ctx, c, "magpie.users.remove", f.principalOf(subject), nil, err)
 	return nil, err
 }
 
@@ -302,7 +302,7 @@ func (f *usersFacet) resetPassword(ctx context.Context, call *session.ServerCall
 		return nil, invalid("name the account by its subject")
 	}
 	link, err := idp.ResetPassword(ctx, subject, mail)
-	f.audit(ctx, c, "rookery.users.resetPassword", f.principalOf(subject), api.Values{"mail": mail}, err)
+	f.audit(ctx, c, "magpie.users.resetPassword", f.principalOf(subject), api.Values{"mail": mail}, err)
 	if err != nil {
 		return nil, err
 	}

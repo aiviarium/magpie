@@ -2,14 +2,13 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.access@1: grants of view, use and manage on resources, with
+// magpie.access@1: grants of view, use and manage on resources, with
 // inheritance, for the domain's resources and the platform's records.
-// Rookery compiles the grants on hosts into the hub's policy as well.
 // Every method acts for the caller: managing grants needs manage on the
 // resource.
 func accessDef(b *Builder) {
 	grantReq := b.Struct(128, "GrantRequest", "A level to grant.",
-		F("resource", Uri, "The resource, such as host://<hex> or provisioner://<hex>."),
+		F("resource", Uri, "The resource, such as space://<id> or blob://<id>."),
 		F("principal", Principal, "Who gets it: a user, a group, a node, a plugin as plugin:<id>, or * for everyone signed in."),
 		F("level", LevelT, "The level. It replaces a level the principal held there."))
 	revokeReq := b.Struct(129, "RevokeRequest", "A grant to take away.",

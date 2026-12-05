@@ -1,11 +1,11 @@
-// Package documents is the Go half of Rookery's documents: the tables (a
+// Package documents is the Go half of Magpie's documents: the tables (a
 // document's record, the Yjs updates it is made of and the snapshot they
 // are compacted into, its saved versions), the permissions, and the link
 // to the live replica.
 //
-// The live replica is Yjs in the extension host (spec: rookery.platform.documents),
+// The live replica is Yjs in the extension host (spec: magpie.platform.documents),
 // as the built-in host half in host/src/documents. It loads a document
-// from rookery.doctable, which Go serves it on the extension host's pipe
+// from magpie.doctable, which Go serves it on the extension host's pipe
 // session (TableFacet), and writes every update back through it. Go asks
 // the replica, through the facet it publishes (ReplicaName), for what
 // needs Yjs: sync streams, reading and editing content, conversions and
@@ -197,7 +197,7 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 		if err != nil {
 			return err
 		}
-		doc, err = scanDoc(tx.QueryRow(ctx, `INSERT INTO rookery.documents (id, plugin, parent, space_id, title, rank, created_by, updated_by, snapshot)
+		doc, err = scanDoc(tx.QueryRow(ctx, `INSERT INTO magpie.documents (id, plugin, parent, space_id, title, rank, created_by, updated_by, snapshot)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING `+docColumns,
 			id, plugin, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), rank.Between(last, ""), n.CreatedBy, n.Initial))
 		return err
@@ -221,13 +221,13 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 
 // Get is a document's record.
 func (d *Documents) Get(ctx context.Context, id [16]byte) (Document, error) {
-	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE id = $1", id))
+	return scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+docColumns+" FROM magpie.documents WHERE id = $1", id))
 }
 
 // List is the documents attached to an entity in their order, by rank,
 // at most 500.
 func (d *Documents) List(ctx context.Context, parent string) ([]Document, error) {
-	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+docColumns+" FROM rookery.documents WHERE parent = $1 ORDER BY rank, id LIMIT 500", parent)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+docColumns+" FROM magpie.documents WHERE parent = $1 ORDER BY rank, id LIMIT 500", parent)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func (d *Documents) List(ctx context.Context, parent string) ([]Document, error)
 
 // Rename changes a document's given title.
 func (d *Documents) Rename(ctx context.Context, id [16]byte, title, by string) (Document, error) {
-	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents SET title = $2, updated_at = now(), updated_by = $3
+	doc, err := scanDoc(dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE magpie.documents SET title = $2, updated_at = now(), updated_by = $3
 		WHERE id = $1 RETURNING `+docColumns, id, truncate(strings.TrimSpace(title), MaxTitle), by))
 	if err == nil {
 		d.index(ctx, id)
@@ -247,7 +247,7 @@ func (d *Documents) Rename(ctx context.Context, id [16]byte, title, by string) (
 // Delete removes a document with its updates, versions and grants. It
 // reports whether there was one.
 func (d *Documents) Delete(ctx context.Context, id [16]byte) (bool, error) {
-	tag, err := dbtx.On(ctx, d.pool).Exec(ctx, "DELETE FROM rookery.documents WHERE id = $1", id)
+	tag, err := dbtx.On(ctx, d.pool).Exec(ctx, "DELETE FROM magpie.documents WHERE id = $1", id)
 	if err != nil {
 		return false, err
 	}
@@ -263,7 +263,7 @@ func (d *Documents) Delete(ctx context.Context, id [16]byte) (bool, error) {
 }
 
 func (d *Documents) purge(ctx context.Context, id [16]byte) error {
-	_, err := dbtx.On(ctx, d.pool).Exec(context.WithoutCancel(ctx), "DELETE FROM rookery.documents WHERE id = $1", id)
+	_, err := dbtx.On(ctx, d.pool).Exec(context.WithoutCancel(ctx), "DELETE FROM magpie.documents WHERE id = $1", id)
 	return err
 }
 
@@ -279,7 +279,7 @@ type Row struct {
 func (d *Documents) Load(ctx context.Context, id [16]byte, fn func(Row) error) error {
 	var snap []byte
 	var snapSeq int64
-	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT snapshot, snapshot_seq FROM rookery.documents WHERE id = $1", id).Scan(&snap, &snapSeq)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT snapshot, snapshot_seq FROM magpie.documents WHERE id = $1", id).Scan(&snap, &snapSeq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -291,7 +291,7 @@ func (d *Documents) Load(ctx context.Context, id [16]byte, fn func(Row) error) e
 			return err
 		}
 	}
-	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT seq, data FROM rookery.document_updates WHERE document_id = $1 AND seq > $2 ORDER BY seq", id, snapSeq)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT seq, data FROM magpie.document_updates WHERE document_id = $1 AND seq > $2 ORDER BY seq", id, snapSeq)
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func (d *Documents) Append(ctx context.Context, id [16]byte, data []byte, by str
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var snapSeq int64
-	err = tx.QueryRow(ctx, "SELECT snapshot_seq FROM rookery.documents WHERE id = $1 FOR UPDATE", id).Scan(&snapSeq)
+	err = tx.QueryRow(ctx, "SELECT snapshot_seq FROM magpie.documents WHERE id = $1 FOR UPDATE", id).Scan(&snapSeq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -332,12 +332,12 @@ func (d *Documents) Append(ctx context.Context, id [16]byte, data []byte, by str
 		actor = &by
 	}
 	var seq int64
-	if err := tx.QueryRow(ctx, `INSERT INTO rookery.document_updates (document_id, seq, data, actor)
-		SELECT $1, greatest($2, coalesce(max(seq), 0)) + 1, $3, $4 FROM rookery.document_updates WHERE document_id = $1
+	if err := tx.QueryRow(ctx, `INSERT INTO magpie.document_updates (document_id, seq, data, actor)
+		SELECT $1, greatest($2, coalesce(max(seq), 0)) + 1, $3, $4 FROM magpie.document_updates WHERE document_id = $1
 		RETURNING seq`, id, snapSeq, data, actor).Scan(&seq); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE rookery.documents SET updated_at = now(), updated_by = coalesce($2, updated_by) WHERE id = $1", id, actor); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE magpie.documents SET updated_at = now(), updated_by = coalesce($2, updated_by) WHERE id = $1", id, actor); err != nil {
 		return 0, err
 	}
 	return uint64(seq), tx.Commit(ctx)
@@ -356,8 +356,8 @@ func (d *Documents) Compact(ctx context.Context, id [16]byte, state []byte, upto
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var snapSeq, last int64
-	err = tx.QueryRow(ctx, `SELECT d.snapshot_seq, coalesce((SELECT max(seq) FROM rookery.document_updates u WHERE u.document_id = d.id), d.snapshot_seq)
-		FROM rookery.documents d WHERE id = $1 FOR UPDATE`, id).Scan(&snapSeq, &last)
+	err = tx.QueryRow(ctx, `SELECT d.snapshot_seq, coalesce((SELECT max(seq) FROM magpie.document_updates u WHERE u.document_id = d.id), d.snapshot_seq)
+		FROM magpie.documents d WHERE id = $1 FOR UPDATE`, id).Scan(&snapSeq, &last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -368,15 +368,15 @@ func (d *Documents) Compact(ctx context.Context, id [16]byte, state []byte, upto
 		return 0, fmt.Errorf("seq %d is past the last update, %d: %w", upto, last, api.ErrInvalid)
 	}
 	if int64(upto) >= snapSeq {
-		if _, err := tx.Exec(ctx, "UPDATE rookery.documents SET snapshot = $2, snapshot_seq = $3 WHERE id = $1", id, state, int64(upto)); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.documents SET snapshot = $2, snapshot_seq = $3 WHERE id = $1", id, state, int64(upto)); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.document_updates WHERE document_id = $1 AND seq <= $2", id, int64(upto)); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.document_updates WHERE document_id = $1 AND seq <= $2", id, int64(upto)); err != nil {
 			return 0, err
 		}
 	}
 	var n int64
-	if err := tx.QueryRow(ctx, "SELECT count(*) + 1 FROM rookery.document_updates WHERE document_id = $1", id).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) + 1 FROM magpie.document_updates WHERE document_id = $1", id).Scan(&n); err != nil {
 		return 0, err
 	}
 	return uint64(n), tx.Commit(ctx)
@@ -399,8 +399,8 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 	}
 	var before []string
 	var title, contentTitle, by string
-	err := dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE rookery.documents AS d SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
-		FROM (SELECT mentions FROM rookery.documents WHERE id = $1 FOR UPDATE) AS o
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, `UPDATE magpie.documents AS d SET content_title = $2, search_text = $3, mentions = $4, indexed_at = now()
+		FROM (SELECT mentions FROM magpie.documents WHERE id = $1 FOR UPDATE) AS o
 		WHERE d.id = $1 RETURNING o.mentions, d.title, d.content_title, coalesce(d.updated_by, '')`,
 		id, truncate(strings.TrimSpace(ix.Title), MaxTitle), truncate(ix.Text, MaxSearchText), ix.Mentions).Scan(&before, &title, &contentTitle, &by)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -419,7 +419,7 @@ func (d *Documents) SetIndex(ctx context.Context, id [16]byte, ix Index) error {
 
 // MentionKind is the kind of the notification a person gets when a
 // document starts to mention them.
-const MentionKind = "rookery.mention"
+const MentionKind = "magpie.mention"
 
 // mentioned tells each person a document newly mentions (user://<id>),
 // who may read it and did not write the mention themselves.
@@ -470,7 +470,7 @@ func (d *Documents) mentioned(ctx context.Context, id [16]byte, title, by string
 // Indexed is what was stored by SetIndex.
 func (d *Documents) Indexed(ctx context.Context, id [16]byte) (Index, error) {
 	var ix Index
-	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT content_title, search_text, mentions FROM rookery.documents WHERE id = $1", id).Scan(&ix.Title, &ix.Text, &ix.Mentions)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT content_title, search_text, mentions FROM magpie.documents WHERE id = $1", id).Scan(&ix.Title, &ix.Text, &ix.Mentions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -522,7 +522,7 @@ func (d *Documents) AddVersion(ctx context.Context, id [16]byte, kind, name stri
 	if by != "" {
 		bp = &by
 	}
-	v, err := scanVersion(dbtx.On(ctx, d.pool).QueryRow(ctx, `INSERT INTO rookery.document_versions (id, document_id, kind, name, data, created_by)
+	v, err := scanVersion(dbtx.On(ctx, d.pool).QueryRow(ctx, `INSERT INTO magpie.document_versions (id, document_id, kind, name, data, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+versionColumns, ids.New(), id, kind, np, state, bp))
 	if err != nil && strings.Contains(err.Error(), "document_versions_document_id_fkey") {
 		err = fmt.Errorf("no such document: %w", api.ErrNotFound)
@@ -536,7 +536,7 @@ func (d *Documents) Versions(ctx context.Context, id [16]byte, limit int) ([]Ver
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+versionColumns+" FROM rookery.document_versions WHERE document_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2", id, limit)
+	rows, err := dbtx.On(ctx, d.pool).Query(ctx, "SELECT "+versionColumns+" FROM magpie.document_versions WHERE document_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2", id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (d *Documents) Version(ctx context.Context, id, version [16]byte) (Version,
 	var data []byte
 	var v Version
 	var size int64
-	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+versionColumns+", data FROM rookery.document_versions WHERE document_id = $1 AND id = $2", id, version).
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT "+versionColumns+", data FROM magpie.document_versions WHERE document_id = $1 AND id = $2", id, version).
 		Scan(&v.ID, &v.Document, &v.Kind, &v.Name, &v.CreatedAt, &v.CreatedBy, &size, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, nil, fmt.Errorf("no such version: %w", api.ErrNotFound)
@@ -560,7 +560,7 @@ func (d *Documents) Version(ctx context.Context, id, version [16]byte) (Version,
 // LastVersionAt is when the newest version was saved, zero for none.
 func (d *Documents) LastVersionAt(ctx context.Context, id [16]byte) (time.Time, error) {
 	var at *time.Time
-	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT max(created_at) FROM rookery.document_versions WHERE document_id = $1", id).Scan(&at)
+	err := dbtx.On(ctx, d.pool).QueryRow(ctx, "SELECT max(created_at) FROM magpie.document_versions WHERE document_id = $1", id).Scan(&at)
 	if at == nil {
 		return time.Time{}, err
 	}

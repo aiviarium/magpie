@@ -2,7 +2,7 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.storage@1: values by key with revisions, for a namespace's own
+// magpie.storage@1: values by key with revisions, for a namespace's own
 // state, globally, per space or per person.
 func storageDef(b *Builder) {
 	scope := b.Enum(128, "StorageScope", "Whose a stored value is.",
@@ -10,7 +10,7 @@ func storageDef(b *Builder) {
 		E(129, "space", "A space's."),
 		E(130, "user", "The caller's own."))
 	key := b.Struct(129, "StorageKey", "A stored value's key.",
-		F("namespace", String, "The caller's namespace, such as its plugin."),
+		F("namespace", String, "The caller's namespace, such as its app."),
 		F("scope", scope, "Whose it is."),
 		O("space", SpaceId, "The space, for scope space."),
 		F("key", String, "The key."))

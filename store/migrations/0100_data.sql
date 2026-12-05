@@ -2,7 +2,7 @@
 -- their migrations, the change feed, history, sequences and idempotency
 -- keys. A plugin's collections are tables in the schema p_<plugin>.
 
-CREATE TABLE rookery.spaces (
+CREATE TABLE magpie.spaces (
     id         uuid PRIMARY KEY,
     slug       text NOT NULL UNIQUE CHECK (slug <> ''),
     name       text NOT NULL,
@@ -14,10 +14,10 @@ CREATE TABLE rookery.spaces (
 );
 
 -- One personal space per person.
-CREATE UNIQUE INDEX spaces_personal ON rookery.spaces (owner) WHERE personal;
+CREATE UNIQUE INDEX spaces_personal ON magpie.spaces (owner) WHERE personal;
 
 -- The kinds of space plugins contribute (contributes.spaceKinds).
-CREATE TABLE rookery.space_kinds (
+CREATE TABLE magpie.space_kinds (
     plugin      text NOT NULL,
     kind        text NOT NULL,
     label       text NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE rookery.space_kinds (
 
 -- The collections each plugin declared, as it declared them, and the
 -- manifest migrations that ran.
-CREATE TABLE rookery.plugin_schemas (
+CREATE TABLE magpie.plugin_schemas (
     plugin      text PRIMARY KEY,
     version     bigint NOT NULL DEFAULT 0,
     collections jsonb NOT NULL DEFAULT '[]',
@@ -36,7 +36,7 @@ CREATE TABLE rookery.plugin_schemas (
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE rookery.plugin_migrations (
+CREATE TABLE magpie.plugin_migrations (
     plugin     text NOT NULL,
     version    bigint NOT NULL,
     applied_at timestamptz NOT NULL DEFAULT now(),
@@ -45,7 +45,7 @@ CREATE TABLE rookery.plugin_migrations (
 
 -- The change feed: every write of a row, in commit order. seq comes from
 -- change_counter, whose row lock orders the writers' commits.
-CREATE TABLE rookery.changes (
+CREATE TABLE magpie.changes (
     seq        bigint PRIMARY KEY,
     plugin     text NOT NULL,
     collection text NOT NULL,
@@ -58,29 +58,29 @@ CREATE TABLE rookery.changes (
     at         timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX changes_collection ON rookery.changes (plugin, collection, seq);
-CREATE INDEX changes_at ON rookery.changes (at);
+CREATE INDEX changes_collection ON magpie.changes (plugin, collection, seq);
+CREATE INDEX changes_at ON magpie.changes (at);
 
-CREATE TABLE rookery.change_counter (
+CREATE TABLE magpie.change_counter (
     singleton       boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     seq             bigint NOT NULL DEFAULT 0,
     trimmed_through bigint NOT NULL DEFAULT 0
 );
 
-INSERT INTO rookery.change_counter DEFAULT VALUES;
+INSERT INTO magpie.change_counter DEFAULT VALUES;
 
-CREATE FUNCTION rookery.signal_change() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION magpie.signal_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('rookery_signals', 'data:' || NEW.plugin || '/' || NEW.collection);
+    PERFORM pg_notify('magpie_signals', 'data:' || NEW.plugin || '/' || NEW.collection);
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER changes_signal AFTER INSERT ON rookery.changes
-    FOR EACH ROW EXECUTE FUNCTION rookery.signal_change();
+CREATE TRIGGER changes_signal AFTER INSERT ON magpie.changes
+    FOR EACH ROW EXECUTE FUNCTION magpie.signal_change();
 
 -- Field by field history of collections with history on:
 -- {"field": {"b": before, "a": after}}, either absent when not set.
-CREATE TABLE rookery.history (
+CREATE TABLE magpie.history (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     plugin     text NOT NULL,
     collection text NOT NULL,
@@ -92,10 +92,10 @@ CREATE TABLE rookery.history (
     at         timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX history_row ON rookery.history (plugin, collection, row_id, id DESC);
+CREATE INDEX history_row ON magpie.history (plugin, collection, row_id, id DESC);
 
 -- Counters of sequence fields, per space, person or installation.
-CREATE TABLE rookery.sequences (
+CREATE TABLE magpie.sequences (
     plugin     text NOT NULL,
     collection text NOT NULL,
     field      text NOT NULL,
@@ -106,7 +106,7 @@ CREATE TABLE rookery.sequences (
 
 -- Writes that carried an idempotency key: a hash of the request and what
 -- it answered, recorded in the write's transaction.
-CREATE TABLE rookery.idempotency (
+CREATE TABLE magpie.idempotency (
     scope        text NOT NULL,
     key          text NOT NULL,
     request_hash text NOT NULL,
@@ -116,4 +116,4 @@ CREATE TABLE rookery.idempotency (
     PRIMARY KEY (scope, key)
 );
 
-CREATE INDEX idempotency_expires ON rookery.idempotency (expires_at);
+CREATE INDEX idempotency_expires ON magpie.idempotency (expires_at);

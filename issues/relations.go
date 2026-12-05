@@ -54,9 +54,9 @@ func stored(a, b [16]byte, kind string) (from, to [16]byte, k string, err error)
 
 func (s *Issues) fillRelations(ctx context.Context, list []Issue, at map[[16]byte]int, idList [][16]byte) error {
 	rows, err := s.q(ctx).Query(ctx, `SELECT r.issue, r.other, r.kind, coalesce(sa.key, ''), a.number, a.space_id, coalesce(sb.key, ''), b.number, b.space_id
-		FROM rookery.issue_relations r
-		JOIN rookery.issues a ON a.id = r.issue JOIN rookery.spaces sa ON sa.id = a.space_id
-		JOIN rookery.issues b ON b.id = r.other JOIN rookery.spaces sb ON sb.id = b.space_id
+		FROM magpie.issue_relations r
+		JOIN magpie.issues a ON a.id = r.issue JOIN magpie.spaces sa ON sa.id = a.space_id
+		JOIN magpie.issues b ON b.id = r.other JOIN magpie.spaces sb ON sb.id = b.space_id
 		WHERE r.issue = ANY($1) OR r.other = ANY($1) ORDER BY r.created_at, r.issue, r.other`, idList)
 	if err != nil {
 		return err
@@ -130,7 +130,7 @@ func (s *Issues) Relate(ctx context.Context, a, b [16]byte, kind, by string) (Is
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO rookery.issue_relations (issue, other, kind, created_by) VALUES ($1, $2, $3, $4)
+		tag, err := tx.Exec(ctx, `INSERT INTO magpie.issue_relations (issue, other, kind, created_by) VALUES ($1, $2, $3, $4)
 			ON CONFLICT DO NOTHING`, from, to, k, by)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
@@ -157,7 +157,7 @@ func (s *Issues) Unrelate(ctx context.Context, a, b [16]byte, kind, by string) (
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM rookery.issue_relations WHERE issue = $1 AND other = $2 AND kind = $3", from, to, k)
+		tag, err := tx.Exec(ctx, "DELETE FROM magpie.issue_relations WHERE issue = $1 AND other = $2 AND kind = $3", from, to, k)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -187,7 +187,7 @@ func (s *Issues) Subscribe(ctx context.Context, id [16]byte, principal string, o
 			return subscribe(ctx, tx, id, []string{principal})
 		})
 	} else {
-		_, err = s.q(ctx).Exec(ctx, "DELETE FROM rookery.issue_subscribers WHERE issue = $1 AND principal = $2", id, principal)
+		_, err = s.q(ctx).Exec(ctx, "DELETE FROM magpie.issue_subscribers WHERE issue = $1 AND principal = $2", id, principal)
 	}
 	if err != nil {
 		return i, err

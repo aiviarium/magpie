@@ -11,9 +11,9 @@ import (
 
 // The kinds of notification messages send, which people can mute.
 const (
-	TellMention = "rookery.messages.mention"
-	TellDirect  = "rookery.messages.direct"
-	TellReply   = "rookery.messages.reply"
+	TellMention = "magpie.messages.mention"
+	TellDirect  = "magpie.messages.direct"
+	TellReply   = "magpie.messages.reply"
 )
 
 // tell sends a notification about a message to each of to who may still
@@ -105,8 +105,8 @@ func (m *Messages) tellPost(ctx context.Context, c Conversation, x Message) {
 	if x.Thread == nil {
 		return
 	}
-	rows, err := m.q(ctx).Query(ctx, `SELECT author FROM rookery.messages WHERE id = $1
-		UNION SELECT author FROM rookery.messages WHERE thread = $1 AND NOT deleted`, *x.Thread)
+	rows, err := m.q(ctx).Query(ctx, `SELECT author FROM magpie.messages WHERE id = $1
+		UNION SELECT author FROM magpie.messages WHERE thread = $1 AND NOT deleted`, *x.Thread)
 	if err != nil {
 		m.log.Warn("cannot read a thread's people", "message", x.URI(), "err", err)
 		return

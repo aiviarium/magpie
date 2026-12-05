@@ -1,5 +1,5 @@
 // Package data is the platform's data layer: spaces, the collections
-// plugins declare (tables in the schema p_<plugin>), their rows with the
+// apps declare (tables in the schema p_<app>), their rows with the
 // structured filter, search, history, the trash, batches in one
 // transaction, the change feed and live queries.
 //
@@ -10,13 +10,13 @@
 //     write use and delete as write by default).
 //   - Rows of a user-scoped collection belong to one person, who alone
 //     sees them.
-//   - Rows of a global collection by the actor's level on the plugin
-//     (plugin://<id>) or on the row itself (row://<plugin>/<collection>/<hex>),
+//   - Rows of a global collection by the actor's level on the app
+//     (app://<id>) or on the row itself (row://<app>/<collection>/<hex>),
 //     whose owner its creator is.
-//   - Rookery itself and the local socket hold every level. A plugin's
+//   - Magpie itself and the local socket hold every level. An app's
 //     host half serving no one holds every level on its own collections;
 //     acting for a person, it holds what the person holds. A collection
-//     with access.admin is for administrators and the plugin alone.
+//     with access.admin is for administrators and the app alone.
 //
 // The table layout: id uuid, space_id,
 // user_id, created_at, updated_at, created_by and updated_by (principals,
@@ -68,12 +68,12 @@ type Data struct {
 	log *slog.Logger
 
 	mu    sync.RWMutex
-	colls map[string]*Collection // plugin/name
+	colls map[string]*Collection // app/name
 }
 
 // Collection is a declared collection.
 type Collection struct {
-	Plugin string
+	App    string
 	Def    CollectionDef
 	schema string
 	Table  string // schema.table, quoted
@@ -81,7 +81,7 @@ type Collection struct {
 
 func newCollection(plugin string, d CollectionDef) *Collection {
 	s := Schema(plugin)
-	return &Collection{Plugin: plugin, Def: d, schema: s, Table: quote(s) + "." + quote(d.Name)}
+	return &Collection{App: plugin, Def: d, schema: s, Table: quote(s) + "." + quote(d.Name)}
 }
 
 // New makes the data layer.
@@ -103,7 +103,7 @@ func New(o Options) (*Data, error) {
 
 // reload reads every declared collection.
 func (d *Data) reload(ctx context.Context) error {
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT plugin, collections FROM rookery.plugin_schemas WHERE installed")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT plugin, collections FROM magpie.plugin_schemas WHERE installed")
 	if err != nil {
 		return err
 	}
@@ -153,8 +153,8 @@ func (d *Data) Collection(ctx context.Context, plugin, name string) (*Collection
 	return c, nil
 }
 
-// Collections returns the declared collections, of one plugin or of all
-// (""), by plugin and name.
+// Collections returns the declared collections, of one app or of all
+// (""), by app and name.
 func (d *Data) Collections(ctx context.Context, plugin string) ([]*Collection, error) {
 	if err := d.reload(ctx); err != nil {
 		return nil, err
@@ -163,13 +163,13 @@ func (d *Data) Collections(ctx context.Context, plugin string) ([]*Collection, e
 	defer d.mu.RUnlock()
 	var out []*Collection
 	for _, c := range d.colls {
-		if plugin == "" || c.Plugin == plugin {
+		if plugin == "" || c.App == plugin {
 			out = append(out, c)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Plugin != out[j].Plugin {
-			return out[i].Plugin < out[j].Plugin
+		if out[i].App != out[j].App {
+			return out[i].App < out[j].App
 		}
 		return out[i].Def.Name < out[j].Def.Name
 	})
@@ -188,16 +188,16 @@ func (d *Data) byScheme(scheme string) *Collection {
 	return nil
 }
 
-// ---- installing a plugin's data
+// ---- installing an app's data
 
-// Declarations are what a plugin keeps in the platform's data: its
+// Declarations are what an app keeps in the platform's data: its
 // collections and the kinds of space it brings.
 type Declarations struct {
 	Collections []CollectionDef `json:"collections"`
 	SpaceKinds  []SpaceKindDef  `json:"spaceKinds"`
 }
 
-// SpaceKindDef is a kind of space a plugin brings.
+// SpaceKindDef is a kind of space an app brings.
 type SpaceKindDef struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
@@ -220,46 +220,46 @@ func ParseDeclarations(b []byte) (Declarations, error) {
 	return Declarations{Collections: cols, SpaceKinds: raw.SpaceKinds}, nil
 }
 
-// lockPlugin serializes changes to one plugin's collections.
-func lockPlugin(ctx context.Context, tx pgx.Tx, plugin string) error {
+// lockApp serializes changes to one app's collections.
+func lockApp(ctx context.Context, tx pgx.Tx, plugin string) error {
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '10s'"); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('rookery.plugin:' || $1, 0))", plugin)
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.plugin:' || $1, 0))", plugin)
 	return err
 }
 
-// Install applies a plugin's declared collections, which may only grow
+// Install applies an app's declared collections, which may only grow
 // (new collections, fields, indexes, enum values); any other change needs
-// a step (Alter) in the plugin's migrateData first, and Install says
-// which. It also records the kinds of space the plugin contributes.
+// a step (Alter) in the app's migrateData first, and Install says
+// which. It also records the kinds of space the app contributes.
 // Running it again changes nothing.
 func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) error {
-	if err := ValidPlugin(plugin); err != nil {
+	if err := ValidApp(plugin); err != nil {
 		return err
 	}
-	if plugin == Rookery {
-		return fmt.Errorf("rookery is Rookery's own namespace: %w", api.ErrInvalid)
+	if plugin == Magpie {
+		return fmt.Errorf("magpie is Magpie's own namespace: %w", api.ErrInvalid)
 	}
 	defs := decl.Collections
 	if err := checkCollections(defs); err != nil {
 		return err
 	}
 	var known int
-	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM rookery.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
+	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM magpie.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
 		return err
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockPlugin(ctx, tx, plugin); err != nil {
+		if err := lockApp(ctx, tx, plugin); err != nil {
 			return err
 		}
 		if err := d.apply(ctx, tx, plugin, defs); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE rookery.plugin_schemas SET installed = true WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.plugin_schemas SET installed = true WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.space_kinds WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
 		for _, k := range decl.SpaceKinds {
@@ -270,7 +270,7 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 			if k.Description != "" {
 				desc = &k.Description
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO rookery.space_kinds (plugin, kind, label, description) VALUES ($1, $2, $3, $4)
+			if _, err := tx.Exec(ctx, `INSERT INTO magpie.space_kinds (plugin, kind, label, description) VALUES ($1, $2, $3, $4)
 				ON CONFLICT DO NOTHING`, plugin, k.ID, k.Title, desc); err != nil {
 				return err
 			}
@@ -284,12 +284,12 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 		return err
 	}
 	if known == 0 {
-		// plugin://<id> holds the global rows: everyone signed in may use
+		// app://<id> holds the global rows: everyone signed in may use
 		// them, until an administrator narrows that.
 		for i := range defs {
 			if defs[i].scope() == ScopeGlobal {
-				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: PluginURI(plugin), Principal: "*",
-					Level: api.LevelUse, CreatedBy: "system:rookery"}); err != nil {
+				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: AppURI(plugin), Principal: "*",
+					Level: api.LevelUse, CreatedBy: "system:magpie"}); err != nil {
 					return err
 				}
 				break
@@ -302,8 +302,8 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 // apply makes the declared collections, in a transaction holding the
 // plugin's lock.
 func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionDef) error {
-	// Entity schemes are unique across plugins.
-	rows, err := tx.Query(ctx, `SELECT plugin, c->'entity'->>'scheme' FROM rookery.plugin_schemas, jsonb_array_elements(collections) c
+	// Entity schemes are unique across apps.
+	rows, err := tx.Query(ctx, `SELECT plugin, c->'entity'->>'scheme' FROM magpie.plugin_schemas, jsonb_array_elements(collections) c
 		WHERE plugin <> $1 AND c->'entity'->>'scheme' IS NOT NULL`, plugin)
 	if err != nil {
 		return err
@@ -423,7 +423,7 @@ func (e *SchemaError) Unwrap() error { return api.ErrPrecondition }
 
 func loadStored(ctx context.Context, q pgx.Tx, plugin string) ([]CollectionDef, error) {
 	var raw []byte
-	err := q.QueryRow(ctx, "SELECT collections FROM rookery.plugin_schemas WHERE plugin = $1", plugin).Scan(&raw)
+	err := q.QueryRow(ctx, "SELECT collections FROM magpie.plugin_schemas WHERE plugin = $1", plugin).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -445,7 +445,7 @@ func saveStored(ctx context.Context, tx pgx.Tx, plugin string, defs []Collection
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO rookery.plugin_schemas (plugin, collections) VALUES ($1, $2::jsonb)
+	_, err = tx.Exec(ctx, `INSERT INTO magpie.plugin_schemas (plugin, collections) VALUES ($1, $2::jsonb)
 		ON CONFLICT (plugin) DO UPDATE SET collections = EXCLUDED.collections, updated_at = now()`, plugin, string(raw))
 	return err
 }
@@ -474,30 +474,30 @@ func reindexSearch(ctx context.Context, tx pgx.Tx, c *Collection) error {
 	return err
 }
 
-// Uninstall forgets a plugin's collections and space kinds. Its data
+// Uninstall forgets an app's collections and space kinds. Its data
 // stays unless purge is set, which drops its schema with every table in
 // it.
 func (d *Data) Uninstall(ctx context.Context, plugin string, purge bool) error {
-	if err := ValidPlugin(plugin); err != nil {
+	if err := ValidApp(plugin); err != nil {
 		return err
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockPlugin(ctx, tx, plugin); err != nil {
+		if err := lockApp(ctx, tx, plugin); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM rookery.space_kinds WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE plugin = $1", plugin); err != nil {
 			return err
 		}
 		if !purge {
-			_, err := tx.Exec(ctx, "UPDATE rookery.plugin_schemas SET installed = false WHERE plugin = $1", plugin)
+			_, err := tx.Exec(ctx, "UPDATE magpie.plugin_schemas SET installed = false WHERE plugin = $1", plugin)
 			return err
 		}
 		for _, q := range []string{
 			"DROP SCHEMA IF EXISTS " + quote(Schema(plugin)) + " CASCADE",
-			"DELETE FROM rookery.plugin_schemas WHERE plugin = $1",
-			"DELETE FROM rookery.sequences WHERE plugin = $1",
-			"DELETE FROM rookery.history WHERE plugin = $1",
-			"DELETE FROM rookery.changes WHERE plugin = $1",
+			"DELETE FROM magpie.plugin_schemas WHERE plugin = $1",
+			"DELETE FROM magpie.sequences WHERE plugin = $1",
+			"DELETE FROM magpie.history WHERE plugin = $1",
+			"DELETE FROM magpie.changes WHERE plugin = $1",
 		} {
 			var err error
 			if strings.Contains(q, "$1") {
@@ -541,18 +541,18 @@ const FeedRetention = 7 * 24 * time.Hour
 func (d *Data) upkeep(ctx context.Context) error {
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if _, err := dbtx.On(cctx, d.o.Pool).Exec(cctx, "DELETE FROM rookery.idempotency WHERE expires_at < now()"); err != nil {
+	if _, err := dbtx.On(cctx, d.o.Pool).Exec(cctx, "DELETE FROM magpie.idempotency WHERE expires_at < now()"); err != nil {
 		return err
 	}
 	err := dbtx.Begin(cctx, d.o.Pool, func(cctx context.Context, tx pgx.Tx) error {
 		var through *int64
-		if err := tx.QueryRow(cctx, "SELECT max(seq) FROM rookery.changes WHERE at < $1", time.Now().Add(-FeedRetention)).Scan(&through); err != nil || through == nil {
+		if err := tx.QueryRow(cctx, "SELECT max(seq) FROM magpie.changes WHERE at < $1", time.Now().Add(-FeedRetention)).Scan(&through); err != nil || through == nil {
 			return err
 		}
-		if _, err := tx.Exec(cctx, "DELETE FROM rookery.changes WHERE seq <= $1", *through); err != nil {
+		if _, err := tx.Exec(cctx, "DELETE FROM magpie.changes WHERE seq <= $1", *through); err != nil {
 			return err
 		}
-		_, err := tx.Exec(cctx, "UPDATE rookery.change_counter SET trimmed_through = greatest(trimmed_through, $1)", *through)
+		_, err := tx.Exec(cctx, "UPDATE magpie.change_counter SET trimmed_through = greatest(trimmed_through, $1)", *through)
 		return err
 	})
 	if err != nil {

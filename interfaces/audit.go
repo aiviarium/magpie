@@ -2,8 +2,8 @@ package interfaces
 
 import . "github.com/aiviarium/magpie/interfaces/idl"
 
-// rookery.audit@1: the record of what was done, by whom, to what. Rookery
-// records its own calls at manage level; plugins and nodes record what
+// magpie.audit@1: the record of what was done, by whom, to what. Magpie
+// records its own calls at manage level; apps and nodes record what
 // they do in their own namespace. Entries are never changed.
 func auditDef(b *Builder) {
 	entry := b.Struct(128, "AuditEntry", "One thing done.",
@@ -11,7 +11,7 @@ func auditDef(b *Builder) {
 		F("at", Time, "When."),
 		F("actor", Principal, "Who did it."),
 		O("via", Principal, "The node it came through, when that is not the actor."),
-		F("action", String, "What, such as rookery.hosts.remove."),
+		F("action", String, "What, such as magpie.spaces.delete."),
 		O("subject", Uri, "What it was done to."),
 		F("details", ValueMap, "More about it. Never secrets."),
 		O("outcome", Failure, "Why it failed. Absent: it succeeded."))
@@ -32,7 +32,7 @@ func auditDef(b *Builder) {
 	record := b.Struct(132, "AuditRecord", "Something the caller did, to record.",
 		F("action", String, "What, in the caller's namespace."),
 		O("subject", Uri, "What it was done to."),
-		O("onBehalfOf", Principal, "The person the caller acted for, when Rookery passed them on."),
+		O("onBehalfOf", Principal, "The person the caller acted for, when Magpie passed them on."),
 		F("details", ValueMap, "More about it. Never secrets."),
 		O("outcome", Failure, "Why it failed."))
 	b.Service(0, "Audit", "The audit record.").

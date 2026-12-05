@@ -27,7 +27,7 @@ import (
 //	state(doc) -> bytes                  the live state
 //	restore(Restore) -> uint             makes a state the content again, as an edit
 //	close(doc) -> unit                   drops the live replica, as when the document is deleted
-const ReplicaName = "rookery.ext.documents"
+const ReplicaName = "magpie.ext.documents"
 
 // ErrNoReplica means the extension host is not there to serve documents.
 var ErrNoReplica = errors.New("the documents' replica in the extension host is not running")

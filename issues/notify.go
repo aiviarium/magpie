@@ -10,10 +10,10 @@ import (
 
 // The kinds of notification issues send, which people can mute.
 const (
-	KindAssigned = "rookery.issues.assigned"
-	KindMention  = "rookery.issues.mention"
-	KindState    = "rookery.issues.state"
-	KindComment  = "rookery.issues.comment"
+	KindAssigned = "magpie.issues.assigned"
+	KindMention  = "magpie.issues.mention"
+	KindState    = "magpie.issues.state"
+	KindComment  = "magpie.issues.comment"
 )
 
 // tell sends a notification about an issue to each person who may still
