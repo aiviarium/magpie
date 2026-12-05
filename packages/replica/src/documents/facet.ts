@@ -1,5 +1,5 @@
-// magpie.ext.documents: what Go's magpie.documents asks of the documents' replica on the pipe session
-// (platform/documents/replica.go). Go checks who may do what before it calls; this facet trusts it.
+// magpie.replica.documents: what Go's magpie.documents asks of the documents' replica on the pipe session
+// (documents/replica.go). Go checks who may do what before it calls; this facet trusts it.
 import {
   type CallContext,
   type Facet,
@@ -11,7 +11,7 @@ import {
   stream,
   T,
 } from "@aiviarium/sparrow"
-import type { BuiltinLink } from "../builtins"
+import type { Link } from "../link"
 import { blocksOf, type Content, convert, type EditOp, type Format, InvalidContent, render } from "./edit"
 import {
   blocksOfState,
@@ -24,7 +24,7 @@ import {
   type Who,
 } from "./replica"
 
-export const FACET = "magpie.ext.documents"
+export const FACET = "magpie.replica.documents"
 
 export function documentsFacet(id: number): Facet {
   const b = new FacetBuilder(FACET, "1.0.0").id(id)
@@ -108,7 +108,7 @@ async function guard<X>(f: () => X | Promise<X>): Promise<X> {
 const STOP = Symbol("stop")
 
 export function documentsHandlers(
-  link: BuiltinLink,
+  link: Link,
   tuning?: Partial<Tuning>,
 ): { handlers: HandlerMap; replicas: Replicas } {
   const replicas = new Replicas(link, { ...DEFAULT_TUNING, ...tuning })

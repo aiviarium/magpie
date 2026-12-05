@@ -16,8 +16,8 @@ import (
 	"github.com/aiviarium/magpie/internal/ids"
 )
 
-// ReplicaName is the facet the extension host's documents built-in
-// publishes on its pipe session (host/src/documents/facet.ts):
+// ReplicaName is the facet the replica (packages/replica,
+// src/documents/facet.ts) publishes on its pipe session:
 //
 //	sync: stream(bytes) -> stream(bytes)  y-protocols messages, with the metadata doc, write, who and name
 //	read(Read) -> Rendered               content as markdown, text or prosemirror (JSON text)
@@ -27,10 +27,10 @@ import (
 //	state(doc) -> bytes                  the live state
 //	restore(Restore) -> uint             makes a state the content again, as an edit
 //	close(doc) -> unit                   drops the live replica, as when the document is deleted
-const ReplicaName = "magpie.ext.documents"
+const ReplicaName = "magpie.replica.documents"
 
-// ErrNoReplica means the extension host is not there to serve documents.
-var ErrNoReplica = errors.New("the documents' replica in the extension host is not running")
+// ErrNoReplica means the replica is not there to serve live documents.
+var ErrNoReplica = errors.New("the live documents' replica is not running")
 
 // Content is a document's content in one format, as JSON:
 // {"markdown": "…"}, {"prosemirror": {…}} or {"text": "…"}.
@@ -43,7 +43,7 @@ const (
 	FormatText        = "text"
 )
 
-// replica is the extension host's session and the facet the replica
+// replica is the replica's session and the facet the replica
 // publishes there.
 type replica struct {
 	s *session.Session
@@ -53,7 +53,7 @@ type replica struct {
 
 func (d *Documents) replica(ctx context.Context) (*replica, error) {
 	if d.link == nil {
-		return nil, session.Errorf(status.Unavailable, "%v", ErrNoReplica)
+		return nil, session.Errorf(status.Unavailable, "live documents need Bun (documents.bun in server.json)")
 	}
 	s, err := d.link.Session(ctx)
 	if err != nil {
@@ -61,7 +61,7 @@ func (d *Documents) replica(ctx context.Context) (*replica, error) {
 	}
 	f := s.PeerFacet(ReplicaName)
 	if f == nil {
-		return nil, session.Errorf(status.Unavailable, "%v: the extension host publishes no %s", ErrNoReplica, ReplicaName)
+		return nil, session.Errorf(status.Unavailable, "%v: it publishes no %s", ErrNoReplica, ReplicaName)
 	}
 	return &replica{s: s, f: f, t: sval.New(f)}, nil
 }

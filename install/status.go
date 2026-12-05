@@ -26,6 +26,8 @@ type Status struct {
 	Revision   uint64 `json:"revision"`
 	// Problem says what keeps it from the hub.
 	Problem string `json:"problem,omitempty"`
+	// Documents says why live documents are off, when they are.
+	Documents string `json:"documents,omitempty"`
 }
 
 // Fetch asks magpie serve on socket how it is.
@@ -42,6 +44,7 @@ func Fetch(ctx context.Context, socket string) (*Status, error) {
 	s.Controller, _ = m["controller"].(string)
 	s.Revision, _ = m["revision"].(uint64)
 	s.Problem, _ = m["problem"].(string)
+	s.Documents, _ = m["documents"].(string)
 	if t, ok := m["since"].(time.Time); ok {
 		s.Since = &t
 	}

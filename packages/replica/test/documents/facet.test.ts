@@ -2,15 +2,15 @@
 import { describe, expect, test } from "bun:test"
 import { getEventListeners } from "node:events"
 import type { CallContext } from "@aiviarium/sparrow"
-import type { BuiltinLink } from "../../src/builtins"
 import { documentsHandlers, FACET } from "../../src/documents/facet"
 import { initialState } from "../../src/documents/replica"
+import type { Link } from "../../src/link"
 
 const HEX = "0123456789abcdef0123456789abcdef"
 
 const listeners = (s: AbortSignal) => getEventListeners(s, "abort").length
 
-function link(stopping: AbortSignal): BuiltinLink {
+function link(stopping: AbortSignal): Link {
   return {
     async call(_facet, method) {
       if (method === "lastVersionAt") return 0

@@ -27,7 +27,7 @@ import (
 // grants. View reads and syncs it read-only, use edits it, renames it and
 // saves or restores versions, manage deletes it. Making one needs use on
 // the entity, except for an app's node attaching it to an entity of its
-// own scheme. Go keeps the records and decides; the extension host's replica
+// own scheme. Go keeps the records and decides; the live replica
 // does what needs Yjs.
 type documentsFacet struct{ base }
 

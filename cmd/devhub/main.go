@@ -27,6 +27,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -67,11 +68,12 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:0", "address of the page and the hub (loopback only)")
 	frontend := flag.String("frontend", "", "a directory to serve at the hub's root, such as a client's web build; none by default")
 	verbose := flag.Bool("v", false, "log to stderr")
+	bun := flag.String("bun", lookBun(), "the Bun that runs the live documents' replica; without one the live methods answer unavailable")
 	pg := flag.String("postgres", os.Getenv(pgtest.Env), "a Postgres server, such as the one make pg-up prints: Magpie runs on a fresh database there, removed on exit")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := run(ctx, options{listen: *listen, frontend: *frontend, postgres: *pg, verbose: *verbose, ready: func(info Info) {
+	err := run(ctx, options{listen: *listen, frontend: *frontend, postgres: *pg, bun: *bun, verbose: *verbose, ready: func(info Info) {
 		line, _ := json.Marshal(info)
 		fmt.Println(string(line))
 	}})
@@ -82,9 +84,18 @@ func main() {
 }
 
 type options struct {
-	listen, frontend, postgres string
-	verbose                    bool
-	ready                      func(Info)
+	listen, frontend, postgres, bun string
+	verbose                         bool
+	ready                           func(Info)
+}
+
+// lookBun is the default Bun: $MAGPIE_BUN, else bun on $PATH.
+func lookBun() string {
+	if b := os.Getenv("MAGPIE_BUN"); b != "" {
+		return b
+	}
+	b, _ := exec.LookPath("bun")
+	return b
 }
 
 func token() string {
@@ -165,7 +176,7 @@ func run(ctx context.Context, opts options) error {
 		return n.Connect(dial, c, trusted)
 	}
 
-	c, ctlKey, err := writeConfig(dir, dbURL)
+	c, ctlKey, err := writeConfig(dir, dbURL, opts.bun)
 	if err != nil {
 		return err
 	}
@@ -249,7 +260,7 @@ const (
 
 // writeConfig writes the files of a server config in dir and returns it
 // with the controller's key.
-func writeConfig(dir, dbURL string) (*config.Server, *keyauth.Key, error) {
+func writeConfig(dir, dbURL, bun string) (*config.Server, *keyauth.Key, error) {
 	secrets := filepath.Join(dir, "secrets")
 	if err := os.MkdirAll(secrets, 0o700); err != nil {
 		return nil, nil, err
@@ -272,7 +283,7 @@ func writeConfig(dir, dbURL string) (*config.Server, *keyauth.Key, error) {
 	}
 	c := &config.Server{DataDir: dir, SecretKeyFile: keyFile, Database: config.Database{URLFile: urlFile},
 		Hub:    config.Hub{Slice: config.DefaultSlice, Link: "sparrow://node?url=wss://devhub.invalid/sparrow/ws&id=magpie", KeyFile: filepath.Join(secrets, "controller.key"), LinkCredentialFile: filepath.Join(secrets, "link-credential")},
-		Access: config.Access{Admins: []string{adminGroup}, Members: []string{memberGroup}}}
+		Access: config.Access{Admins: []string{adminGroup}, Members: []string{memberGroup}}, Documents: config.Docs{Bun: bun}}
 	return c, ctlKey, nil
 }
 

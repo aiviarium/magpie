@@ -1,0 +1,28 @@
+{
+  "name": "@aiviarium/magpie-replica",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "src/main.ts",
+  "description": "The live documents' Yjs replica, which magpie serve runs on Bun over a stdio pipe. Its bundle is replica/bundle, which magpie embeds; bun run build writes it again",
+  "dependencies": {
+    "@aiviarium/sparrow": "https://github.com/aiviarium/sparrow/releases/download/v0.1.0/sparrow-0.1.0.tgz",
+    "lib0": "^0.2.114",
+    "marked": "^15.0.12",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.27"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.12",
+    "@types/bun": "^1.3.14",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "lint": "biome ci src test",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test",
+    "check": "bun run lint && bun run typecheck && bun run test",
+    "build": "rm -rf ../../replica/bundle && bun build src/main.ts --target=bun --minify --outdir=../../replica/bundle"
+  }
+}

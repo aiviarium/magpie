@@ -3,9 +3,9 @@
 // are compacted into, its saved versions), the permissions, and the link
 // to the live replica.
 //
-// The live replica is Yjs in the extension host (spec: magpie.platform.documents),
-// as the built-in host half in host/src/documents. It loads a document
-// from magpie.doctable, which Go serves it on the extension host's pipe
+// The live replica is Yjs on Bun (spec: magpie.platform.documents), in
+// packages/replica, which package replica runs. It loads a document
+// from magpie.doctable, which Go serves it on the replica's pipe
 // session (TableFacet), and writes every update back through it. Go asks
 // the replica, through the facet it publishes (ReplicaName), for what
 // needs Yjs: sync streams, reading and editing content, conversions and
@@ -18,7 +18,7 @@
 //
 // When is an edit saved? A live client's update is sent to the others
 // first and written behind them, in order: a crash of
-// the extension host loses only what no client still holds, since every
+// the replica loses only what no client still holds, since every
 // client's next sync step 2 brings it back. A server-side edit (Edit,
 // Restore) answers only once its update is written.
 package documents
@@ -50,10 +50,10 @@ const Scheme = "document"
 // URI is a document's resource and entity URI.
 func URI(id [16]byte) string { return Scheme + "://" + ids.Hex(id) }
 
-// Link reaches the extension host's current session; exthost.Link
+// Link reaches the replica's current session; replica.Replica
 // implements it.
 type Link interface {
-	// Session is the extension host's current session, waiting up to ctx
+	// Session is the replica's current session, waiting up to ctx
 	// while it starts or restarts.
 	Session(ctx context.Context) (*session.Session, error)
 }
@@ -99,7 +99,7 @@ func New(o Options) (*Documents, error) {
 }
 
 // SetLink sets the link to the replica, for wiring that makes the
-// extension host after the documents.
+// replica after the documents.
 func (d *Documents) SetLink(l Link) { d.link = l }
 
 // Document is a document's record.

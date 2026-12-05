@@ -24,6 +24,7 @@ jobs:
       pull-requests: read
     outputs:
       go: ${{ steps.f.outputs.go }}
+      replica: ${{ steps.f.outputs.replica }}
     steps:
       - uses: actions/checkout@v7
       # Plans go into the spec (aiviarium/specs) or an issue, never here.
@@ -49,6 +50,12 @@ jobs:
               - 'Makefile'
               - 'install.sh'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
+            replica:
+              - 'packages/replica/**'
+              - 'replica/**'
+              - 'documents/**'
+              - 'Makefile'
               - '.github/workflows/ci.yml'
 
   # Build, vet, lint, gofmt and the generated files.
@@ -103,13 +110,31 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # The replica's Go test runs the embedded bundle on real Bun.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3 # replica.BunVersion: the bundle is built and tested with it
       - run: make test-pg
+
+  # The live documents' replica: biome, tsc, bun test, and that the
+  # committed bundle matches its sources.
+  replica:
+    needs: changes
+    if: needs.changes.outputs.replica == 'true' || github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3 # replica.BunVersion: the bundle is built and tested with it
+      - run: make replica-check
 
   # One check for branch protection: it fails when a job that ran failed,
   # and passes when the paths skipped them.
   ci:
     if: always()
-    needs: [changes, check, test, test-pg]
+    needs: [changes, check, test, test-pg, replica]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

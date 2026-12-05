@@ -18,6 +18,7 @@ import (
 	"github.com/aiviarium/sparrow/go/node"
 
 	"github.com/aiviarium/magpie/config"
+	"github.com/aiviarium/magpie/replica"
 )
 
 // Docker, units and the Bun that runs live documents.
@@ -28,10 +29,9 @@ const (
 	// DatabaseName is the database and its role.
 	DatabaseName = "magpie"
 	ServeUnit    = "magpie-serve.service"
-	// BunVersion is the Bun the install puts in place. It is pinned
-	// because the live documents' bundle is built and tested against
-	// this version.
-	BunVersion = "1.4.3"
+	// BunVersion is the Bun the install puts in place: the one the
+	// live documents' replica is built and tested with.
+	BunVersion = replica.BunVersion
 	// ReadyTimeout bounds each wait for a service to come up.
 	ReadyTimeout = 2 * time.Minute
 )

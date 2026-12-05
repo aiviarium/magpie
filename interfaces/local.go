@@ -13,7 +13,8 @@ func localDef(b *Builder) {
 		F("slice", String, "The slice of the hub's document it controls."),
 		F("controller", Principal, "The principal its controller key signs in as, key:<fingerprint>."),
 		F("revision", Uint, "The slice's revision it last committed or saw; 0 before the first."),
-		O("problem", String, "What keeps it from the hub, such as a slice that is missing, in words for its administrator."))
+		O("problem", String, "What keeps it from the hub, such as a slice that is missing, in words for its administrator."),
+		O("documents", String, "Why live documents are off, such as Bun missing, when they are."))
 	invite := b.Struct(129, "LocalInvite", "An invite to Magpie's own sign-in.",
 		F("admin", Bool, "Whether the account is an administrator; otherwise a member."),
 		O("name", String, "The person's name, which they may change when they use the link."),

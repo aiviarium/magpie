@@ -67,5 +67,10 @@ func runServerStatus(ctx context.Context, e *Env, args []string) error {
 		fmt.Fprintf(e.Stdout, "hub         NOT linked: %s\n", s.Problem)
 	}
 	fmt.Fprintf(e.Stdout, "controller  %s\n", s.Controller)
+	if s.Documents != "" {
+		fmt.Fprintf(e.Stdout, "documents   live documents are off: %s\n", s.Documents)
+	} else {
+		fmt.Fprintf(e.Stdout, "documents   live\n")
+	}
 	return nil
 }
