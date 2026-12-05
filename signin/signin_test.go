@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net"
+	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
@@ -47,13 +47,13 @@ func (c *clock) Add(d time.Duration) {
 }
 
 type env struct {
-	t     *testing.T
-	ctx   context.Context
-	srv   *httptest.Server
+	t   *testing.T
+	ctx context.Context
+	srv *httptest.Server
 	// base is the issuer's URL, at a DNS name for passkeys; http
 	// dials it at the test server.
-	base string
-	http *http.Client
+	base  string
+	http  *http.Client
 	iss   *signin.Issuer
 	clock *clock
 	st    *store.Store
