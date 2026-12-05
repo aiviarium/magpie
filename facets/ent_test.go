@@ -70,9 +70,8 @@ func newEntEnv(t *testing.T) (*env, *store.Store) {
 }
 
 const (
-	notesFor  = "plugin:notes@user:mo@login.example.test"
-	notesSelf = "plugin:notes"
-	tasksSelf = "plugin:tasks"
+	notesSelf = "node:notes"
+	tasksSelf = "node:tasks"
 )
 
 func TestEntitiesFacet(t *testing.T) {
@@ -89,13 +88,12 @@ func TestEntitiesFacet(t *testing.T) {
 		}
 		return e.call(as, "magpie.entities", "Entities.register", ty.MustStruct("RegisterEntity", m))
 	}
-	// mo may not use the space yet.
-	_, err := reg(notesFor, map[string]any{"uri": "notes.note://1", "title": "Plans", "space": value.UUID(space)})
-	wantCode(t, "register in a space mo may not use", err, status.PermissionDenied)
-	if _, err := st.Access().Grant(e.ctx, api.ResourceGrant{Resource: facets.SpaceURI(space), Principal: mo, Level: api.LevelUse}); err != nil {
+	// An app's node registers its own scheme's entities in any space; mo
+	// sees them through the space.
+	if _, err := st.Access().Grant(e.ctx, api.ResourceGrant{Resource: facets.SpaceURI(space), Principal: mo, Level: api.LevelView}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := reg(notesFor, map[string]any{"uri": "notes.note://1", "title": "Garden plans", "space": value.UUID(space),
+	out, err := reg(notesSelf, map[string]any{"uri": "notes.note://1", "title": "Garden plans", "space": value.UUID(space),
 		"searchText": "tomatoes", "refs": []any{"tasks://7"}})
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +108,7 @@ func TestEntitiesFacet(t *testing.T) {
 	}
 	e.must(notesSelf, "magpie.entities", "Entities.alias", ty.MustStruct("AliasRequest", map[string]any{"uri": "notes://plans", "target": "notes.note://1"}))
 
-	// mo sees the note (the space, and as owner) but not the private task.
+	// mo sees the note, through the space, but not the private task.
 	l := e.must(mo, "magpie.entities", "Entities.resolve", []any{"notes://plans", "tasks://7"}).([]any)
 	if len(l) != 1 || e.fields("magpie.entities", "EntityInfo", l[0])["uri"] != "notes.note://1" {
 		t.Fatalf("mo resolves %v", l)

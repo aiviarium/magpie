@@ -368,8 +368,8 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []Row, fi
 			if len(ids) > MaxInclude {
 				ids = ids[:MaxInclude]
 			}
-			// A plugin reads its own collections only.
-			if w.Plugin != "" && w.Plugin != tc.App {
+			// An app's node holds every row of its own namespace only.
+			if w.own && w.Principal != "node:"+tc.App {
 				continue
 			}
 			tw := w
@@ -655,7 +655,7 @@ func (d *Data) History(ctx context.Context, a api.Actor, ref Ref, id [16]byte, l
 		before = n
 	}
 	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, `SELECT id, rev, at, principal, changes::text FROM magpie.history
-		WHERE plugin = $1 AND collection = $2 AND row_id = $3 AND id < $4 ORDER BY id DESC LIMIT $5`,
+		WHERE app = $1 AND collection = $2 AND row_id = $3 AND id < $4 ORDER BY id DESC LIMIT $5`,
 		c.App, c.Def.Name, id, before, limit+1)
 	if err != nil {
 		return nil, "", err

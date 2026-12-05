@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aiviarium/sparrow/go/value"
 )
@@ -71,19 +73,7 @@ type Actor struct {
 	// Local is set for the local socket: break-glass, root or the
 	// magpie account, holding every level.
 	Local bool
-	// Plugin is set when a plugin's host half makes the call through the
-	// extension host: the plugin's id. Principal is then the person the
-	// invocation serves (user:<sub>), or "" when it serves no one, as in
-	// a job. A plugin's own names are its namespace, and
-	// it reaches what the person may reach, as far as its grants allow.
-	Plugin string
-	// Permissions are, for a plugin, those its manifest asks for: they
-	// say which of the platform's facets it may call.
-	Permissions []string
 }
-
-// ForPlugin reports whether a plugin's host half acts.
-func (a Actor) ForPlugin() bool { return a.Plugin != "" }
 
 // System is the actor of Magpie's own work, such as its jobs. It holds
 // every level.
@@ -92,10 +82,10 @@ var System = Actor{Principal: "node:magpie"}
 // Trusted reports whether the actor holds every level whatever the
 // grants say: the local socket and Magpie itself.
 func (a Actor) Trusted() bool {
-	return a.Plugin == "" && (a.Local || a.Principal == System.Principal)
+	return a.Local || a.Principal == System.Principal
 }
 
-// Facilities are the platform's parts that the domain, plugins and other
+// Facilities are the platform's parts that the domain, apps and other
 // callers share: jobs and leases, topics, events, notifications, stored
 // values, secrets, grants on resources, the audit record, and people and
 // groups.
@@ -278,7 +268,7 @@ type Jobs interface {
 	// Unhandle removes the handler of a kind. Its queued jobs wait.
 	Unhandle(kind string)
 	// FailQueued fails every queued job whose kind starts with kindPrefix,
-	// such as a plugin's on uninstall, and answers how many.
+	// such as an app's on removal, and answers how many.
 	FailQueued(ctx context.Context, kindPrefix string, why Failure) (int, error)
 	// Handles reports whether a handler in this process runs a kind.
 	Handles(kind string) bool
@@ -546,7 +536,7 @@ const MagpieNamespace = "magpie"
 // MaxSecret is the largest secret.
 const MaxSecret = 64 << 10
 
-// SecretKey names a secret: its namespace (a plugin's id, or magpie for
+// SecretKey names a secret: its namespace (an app's id, or magpie for
 // Magpie's own), its name, and its owner: "" for the namespace's own
 // secret, a person's principal for theirs.
 type SecretKey struct {
@@ -740,9 +730,23 @@ type User struct {
 // ProfileChange is what a person changes about themselves; nil fields
 // stay, and empty ones take the value away.
 type ProfileChange struct {
+	// Name is their name: 1 to 200 characters, trimmed.
+	Name             *string
 	Handle, Pronouns *string
 	// Avatar is a blob for their picture; the zero id takes it away.
 	Avatar *[16]byte
+}
+
+// MaxName is the longest name a person may give themself, in characters.
+const MaxName = 200
+
+// CheckName trims a person's name and checks it: 1 to MaxName characters.
+func CheckName(name string) (string, error) {
+	n := strings.TrimSpace(name)
+	if n == "" || utf8.RuneCountInString(n) > MaxName || strings.ContainsAny(n, "\x00\n\r") {
+		return "", fmt.Errorf("a name is 1 to %d characters on one line: %w", MaxName, ErrInvalid)
+	}
+	return n, nil
 }
 
 // Profile is what the identity provider says about a person.
@@ -768,12 +772,8 @@ const AdminsGroup = "admins"
 
 // IsAdmin is the one rule for who administers Magpie: a person in the
 // identity provider's admin group (AdminGroup), or in the built-in admins group, which
-// serves installations without one and the first person seen. A plugin's
-// call never is, even for an administrator.
+// serves installations without one and the first person seen.
 func IsAdmin(ctx context.Context, users Users, a Actor) (bool, error) {
-	if a.Plugin != "" {
-		return false, nil
-	}
 	if InAdminGroup(a.Principal, a.Groups) {
 		return true, nil
 	}
@@ -829,7 +829,7 @@ type Users interface {
 	// Search finds people by words in their handle, name or email
 	// address: handles that start with the text first, then names.
 	Search(ctx context.Context, text string, limit int) ([]User, error)
-	// SetProfile changes a person's own handle or pronouns; ErrExists for
+	// SetProfile changes a person's own name, handle or pronouns; ErrExists for
 	// a handle someone else has, ErrInvalid for a malformed one.
 	SetProfile(ctx context.Context, id [16]byte, ch ProfileChange) (User, error)
 	// SetDisabled stops a person, or lets them in again; ErrPrecondition
@@ -854,70 +854,4 @@ type Users interface {
 	// last administrator.
 	RemoveMember(ctx context.Context, group, user [16]byte) error
 	Members(ctx context.Context, group [16]byte) ([]User, error)
-}
-
-// ---- the identity provider
-
-// AccountState is where an account at the identity provider is.
-type AccountState string
-
-// The states of an account.
-const (
-	// AccountActive may sign in.
-	AccountActive AccountState = "active"
-	// AccountInactive was deactivated.
-	AccountInactive AccountState = "inactive"
-	// AccountInitial was invited and has not set up a password yet.
-	AccountInitial AccountState = "initial"
-	// AccountLocked was locked by too many wrong passwords.
-	AccountLocked AccountState = "locked"
-)
-
-// Account is a person or a service account at the identity provider.
-type Account struct {
-	// Subject is the subject of their tokens: they are user:<Subject>.
-	Subject string
-	Name    string
-	Login   string
-	Email   string
-	State   AccountState
-	// Machine is a service account, not a person.
-	Machine bool
-}
-
-// Invite is a person to add at the identity provider.
-type Invite struct {
-	Email string
-	Name  string
-	// Mail has the provider email the invitation, which needs mail set
-	// up there; without it the answer holds a link to pass on.
-	Mail bool
-}
-
-// Invited is a person just added.
-type Invited struct {
-	Account Account
-	// Link sets the account up, once; empty when it was mailed.
-	Link string
-}
-
-// IdentityProvider manages the accounts of the provider people sign in
-// with. Magpie's groups and grants stay Magpie's: this is only who
-// exists there. Zitadel's is the one implementation; with another OIDC
-// provider there is none. Errors wrap ErrNotFound, ErrExists, ErrInvalid
-// or ErrPrecondition where they apply.
-type IdentityProvider interface {
-	// Name names the provider, such as Zitadel.
-	Name() string
-	// Accounts lists the accounts, those who never signed in too, a page
-	// at a time; next is "" on the last page.
-	Accounts(ctx context.Context, limit int, after string) (accounts []Account, next string, err error)
-	Account(ctx context.Context, subject string) (Account, error)
-	Invite(ctx context.Context, in Invite) (Invited, error)
-	// SetActive deactivates an account, or reactivates it.
-	SetActive(ctx context.Context, subject string, active bool) (Account, error)
-	Remove(ctx context.Context, subject string) error
-	// ResetPassword starts a password reset: the provider mails a link
-	// when mail is true, else it returns one to pass on.
-	ResetPassword(ctx context.Context, subject string, mail bool) (link string, err error)
 }

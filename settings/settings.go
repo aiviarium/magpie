@@ -388,13 +388,13 @@ func number(v any) (float64, bool) {
 // settings (runtime.SettingsOf). Each key is <app>.<name>. Values of
 // settings it no longer declares are kept, so declaring them again
 // brings them back.
-func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration) error {
+func (s *Settings) Declare(ctx context.Context, app string, ds []Declaration) error {
 	seen := map[string]bool{}
 	for i := range ds {
 		d := &ds[i]
-		d.Namespace = plugin
-		if !strings.HasPrefix(d.Key, plugin+".") || len(d.Key) == len(plugin)+1 {
-			return fmt.Errorf("%w: setting %q of %s is not named %s.<name>", api.ErrInvalid, d.Key, plugin, plugin)
+		d.Namespace = app
+		if !strings.HasPrefix(d.Key, app+".") || len(d.Key) == len(app)+1 {
+			return fmt.Errorf("%w: setting %q of %s is not named %s.<name>", api.ErrInvalid, d.Key, app, app)
 		}
 		if seen[d.Key] {
 			return fmt.Errorf("%w: setting %s is declared twice", api.ErrInvalid, d.Key)
@@ -405,7 +405,7 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 		}
 	}
 	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
 			return err
 		}
 		for _, d := range ds {
@@ -413,7 +413,7 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", plugin, d.Key, b); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", app, d.Key, b); err != nil {
 				return err
 			}
 		}
@@ -423,12 +423,12 @@ func (s *Settings) Declare(ctx context.Context, plugin string, ds []Declaration)
 
 // Forget removes an app's declarations, as when it is uninstalled. With
 // purge, its values go too.
-func (s *Settings) Forget(ctx context.Context, plugin string, purge bool) error {
-	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", plugin); err != nil {
+func (s *Settings) Forget(ctx context.Context, app string, purge bool) error {
+	if _, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
 		return err
 	}
 	if purge {
-		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_values WHERE namespace = $1", plugin)
+		_, err := dbtx.On(ctx, s.o.Pool).Exec(ctx, "DELETE FROM magpie.setting_values WHERE namespace = $1", app)
 		return err
 	}
 	return nil

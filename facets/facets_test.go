@@ -33,10 +33,7 @@ type env struct {
 	types  map[string]*sval.Types
 }
 
-func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
-
-// newEnvWith serves the facets with an identity provider.
-func newEnvWith(t *testing.T, idp api.IdentityProvider) *env {
+func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -48,7 +45,7 @@ func newEnvWith(t *testing.T, idp api.IdentityProvider) *env {
 			return api.Actor{Principal: pr}
 		}
 		return api.Actor{Principal: "local", Local: true}
-	}, Identity: idp, IssuerID: testIssuer})
+	}, IssuerID: testIssuer})
 	if err != nil {
 		t.Fatal(err)
 	}

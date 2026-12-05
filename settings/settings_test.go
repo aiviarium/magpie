@@ -169,7 +169,7 @@ func TestResolve(t *testing.T) {
 		t.Fatal("the secret is not sealed")
 	}
 
-	// Forgetting a plugin keeps its values for when it comes back.
+	// Forgetting an app keeps its values for when it comes back.
 	if err := s.Forget(ctx, "notes", false); err != nil {
 		t.Fatal(err)
 	}

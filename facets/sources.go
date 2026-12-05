@@ -21,8 +21,8 @@ import (
 // registrar's when it has none. View reads it and its change requests,
 // statuses, actions and timeline; use proposes and reviews changes,
 // comments, posts statuses and events and runs actions; manage registers
-// and changes it and others' change requests. Actions are a plugin's own:
-// only a plugin declares them, hears their runs and answers them.
+// and changes it and others' change requests. Actions are an app's own:
+// only an app's node declares them, hears their runs and answers them.
 // sources.Sources keeps the records.
 type sourcesFacet struct{ base }
 
@@ -35,7 +35,6 @@ func buildSources(d Deps) (*node.Facet, error) {
 		"Repositories.register":         f.register,
 		"Repositories.repository":       f.repository,
 		"Repositories.repositories":     f.repositories,
-		"Repositories.providers":        f.providers,
 		"Repositories.updateRepository": f.updateRepository,
 		"Repositories.removeRepository": f.removeRepository,
 		"Changes.createChange":          f.createChange,
@@ -64,12 +63,21 @@ func buildSources(d Deps) (*node.Facet, error) {
 	})
 }
 
-// sourceNamespace is whose statuses, events and actions a caller's are: a
-// plugin's id, or user.<id> for a person.
+// app is the app a node caller is, node:<app>, or "".
+func (c caller) app() string {
+	app, _ := strings.CutPrefix(c.Principal, "node:")
+	if app == c.Principal {
+		return ""
+	}
+	return app
+}
+
+// sourceNamespace is whose statuses, events and actions a caller's are: an
+// app's id, or user.<id> for a person.
 func (c caller) sourceNamespace() string {
 	switch {
-	case c.Plugin != "":
-		return c.Plugin
+	case c.app() != "":
+		return c.app()
 	case strings.HasPrefix(c.Principal, "user:"):
 		return api.UserNamespace(c.Principal)
 	}
@@ -154,11 +162,11 @@ func (f *sourcesFacet) targetIn(ctx context.Context, c caller, v any, need api.L
 	return t, err
 }
 
-// pluginOnly refuses a caller that is not a plugin's server half: actions
-// are a plugin's to offer and answer.
-func (f *sourcesFacet) pluginOnly(c caller) error {
-	if c.Plugin == "" {
-		return session.Errorf(status.PermissionDenied, "only a plugin offers actions and answers their runs")
+// appOnly refuses a caller that is not an app's node: actions are an
+// app's to offer and answer.
+func (f *sourcesFacet) appOnly(c caller) error {
+	if c.app() == "" {
+		return session.Errorf(status.PermissionDenied, "only an app's node offers actions and answers their runs")
 	}
 	return nil
 }
@@ -301,28 +309,6 @@ func (f *sourcesFacet) repository(ctx context.Context, call *session.ServerCall,
 	return f.repoOut(r, l), nil
 }
 
-// providers are what a repository can be registered with. Each host serves the version control of its files, which a
-// person may use where they may use the host, as the file methods need; the list holds those, by name.
-func (f *sourcesFacet) providers(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
-	hosts, err := f.d.Sources.Hosts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := []any{}
-	for _, h := range hosts {
-		l, err := f.level(ctx, c, hostURI(h.ID))
-		if err != nil {
-			return nil, err
-		}
-		if l < api.LevelUse {
-			continue
-		}
-		out = append(out, f.mustStruct("Provider", map[string]any{"id": hostNode(h.ID) + ".vcs", "label": h.Name,
-			"help": "Working copies in the files of " + h.Name + ".", "locator": "Folder"}))
-	}
-	return out, nil
-}
-
 func (f *sourcesFacet) repositories(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "RepositoryQuery")
 	if err != nil {
@@ -418,8 +404,8 @@ func (f *sourcesFacet) createChange(ctx context.Context, call *session.ServerCal
 	if in["category"] != nil {
 		n.Category = f.t.EnumName(in["category"])
 	}
-	if c.Plugin != "" {
-		n.Namespace = c.Plugin
+	if c.app() != "" {
+		n.Namespace = c.app()
 	}
 	ch, _, err := f.d.Sources.CreateChange(ctx, n)
 	if err != nil {
@@ -488,18 +474,18 @@ func (f *sourcesFacet) updateChange(ctx context.Context, call *session.ServerCal
 		people := strings_(list)
 		u.Reviewers = &people
 	}
-	// The author and those who manage change anything; a plugin with use
+	// The author and those who manage change anything; an app with use
 	// moves a change request along, as a merge queue or a mirror does.
 	full := l >= api.LevelManage || ch.Author == c.by()
 	if !full {
 		onlyProgress := u.Title == nil && u.Description == nil && u.Source == nil && u.Target == nil && u.Draft == nil && u.Reviewers == nil
-		if c.Plugin == "" || !onlyProgress {
+		if c.app() == "" || !onlyProgress {
 			return nil, f.denied(ch.URI(), api.LevelManage)
 		}
 	}
 	namespace := ""
-	if c.Plugin != "" {
-		namespace = c.Plugin
+	if c.app() != "" {
+		namespace = c.app()
 	}
 	ch, err = f.d.Sources.UpdateChange(ctx, ch.ID, u, c.by(), namespace)
 	if err != nil {
@@ -626,10 +612,10 @@ func (f *sourcesFacet) declareAction(ctx context.Context, call *session.ServerCa
 	if err != nil {
 		return nil, err
 	}
-	if err := f.pluginOnly(c); err != nil {
+	if err := f.appOnly(c); err != nil {
 		return nil, err
 	}
-	a := sources.Action{Namespace: c.Plugin, ID: sval.String(in, "id"), Label: sval.String(in, "label"), Help: sval.String(in, "help"),
+	a := sources.Action{Namespace: c.app(), ID: sval.String(in, "id"), Label: sval.String(in, "label"), Help: sval.String(in, "help"),
 		Abilities: strings_(sval.List(in, "abilities")), Confirm: sval.String(in, "confirm"), Group: sval.String(in, "group")}
 	for _, v := range sval.List(in, "appliesTo") {
 		a.AppliesTo = append(a.AppliesTo, f.t.EnumName(v))
@@ -671,10 +657,10 @@ func (f *sourcesFacet) removeAction(ctx context.Context, call *session.ServerCal
 	if err != nil {
 		return nil, err
 	}
-	if err := f.pluginOnly(c); err != nil {
+	if err := f.appOnly(c); err != nil {
 		return nil, err
 	}
-	return nil, f.d.Sources.RemoveAction(ctx, c.Plugin, sval.String(in, "id"))
+	return nil, f.d.Sources.RemoveAction(ctx, c.app(), sval.String(in, "id"))
 }
 
 func (f *sourcesFacet) actions(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
@@ -749,10 +735,10 @@ func (f *sourcesFacet) run(ctx context.Context, call *session.ServerCall, c call
 }
 
 func (f *sourcesFacet) invocations(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
-	if err := f.pluginOnly(c); err != nil {
+	if err := f.appOnly(c); err != nil {
 		return nil, err
 	}
-	err := f.d.Sources.Invocations(ctx, c.Plugin, func(v sources.Invocation) error {
+	err := f.d.Sources.Invocations(ctx, c.app(), func(v sources.Invocation) error {
 		return call.Send(ctx, f.invocationOut(v))
 	})
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
@@ -766,7 +752,7 @@ func (f *sourcesFacet) resolve(ctx context.Context, call *session.ServerCall, c 
 	if err != nil {
 		return nil, err
 	}
-	if err := f.pluginOnly(c); err != nil {
+	if err := f.appOnly(c); err != nil {
 		return nil, err
 	}
 	id, ok := uuidIn(in["invocation"])
@@ -774,7 +760,7 @@ func (f *sourcesFacet) resolve(ctx context.Context, call *session.ServerCall, c 
 		return nil, invalid("a run's id is a UUID")
 	}
 	ok, _ = in["succeeded"].(bool)
-	v, err := f.d.Sources.Resolve(ctx, c.Plugin, id, ok, sval.String(in, "message"), c.by())
+	v, err := f.d.Sources.Resolve(ctx, c.app(), id, ok, sval.String(in, "message"), c.by())
 	if errors.Is(err, api.ErrNotFound) {
 		return nil, f.t.NotFound("invocation", ids.Hex(id))
 	}

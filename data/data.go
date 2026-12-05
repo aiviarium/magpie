@@ -79,9 +79,9 @@ type Collection struct {
 	Table  string // schema.table, quoted
 }
 
-func newCollection(plugin string, d CollectionDef) *Collection {
-	s := Schema(plugin)
-	return &Collection{App: plugin, Def: d, schema: s, Table: quote(s) + "." + quote(d.Name)}
+func newCollection(app string, d CollectionDef) *Collection {
+	s := Schema(app)
+	return &Collection{App: app, Def: d, schema: s, Table: quote(s) + "." + quote(d.Name)}
 }
 
 // New makes the data layer.
@@ -103,25 +103,25 @@ func New(o Options) (*Data, error) {
 
 // reload reads every declared collection.
 func (d *Data) reload(ctx context.Context) error {
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT plugin, collections FROM magpie.plugin_schemas WHERE installed")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT app, collections FROM magpie.app_schemas WHERE installed")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	m := map[string]*Collection{}
 	for rows.Next() {
-		var plugin string
+		var app string
 		var raw []byte
-		if err := rows.Scan(&plugin, &raw); err != nil {
+		if err := rows.Scan(&app, &raw); err != nil {
 			return err
 		}
 		defs, err := ParseCollections(raw)
 		if err != nil {
-			d.log.Error("a stored collection does not parse", "plugin", plugin, "err", err)
+			d.log.Error("a stored collection does not parse", "app", app, "err", err)
 			continue
 		}
 		for _, def := range defs {
-			m[plugin+"/"+def.Name] = newCollection(plugin, def)
+			m[app+"/"+def.Name] = newCollection(app, def)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -134,9 +134,9 @@ func (d *Data) reload(ctx context.Context) error {
 }
 
 // Collection returns a declared collection.
-func (d *Data) Collection(ctx context.Context, plugin, name string) (*Collection, error) {
+func (d *Data) Collection(ctx context.Context, app, name string) (*Collection, error) {
 	d.mu.RLock()
-	c := d.colls[plugin+"/"+name]
+	c := d.colls[app+"/"+name]
 	d.mu.RUnlock()
 	if c != nil {
 		return c, nil
@@ -145,17 +145,17 @@ func (d *Data) Collection(ctx context.Context, plugin, name string) (*Collection
 		return nil, err
 	}
 	d.mu.RLock()
-	c = d.colls[plugin+"/"+name]
+	c = d.colls[app+"/"+name]
 	d.mu.RUnlock()
 	if c == nil {
-		return nil, fmt.Errorf("no collection %s.%s: %w", plugin, name, api.ErrNotFound)
+		return nil, fmt.Errorf("no collection %s.%s: %w", app, name, api.ErrNotFound)
 	}
 	return c, nil
 }
 
 // Collections returns the declared collections, of one app or of all
 // (""), by app and name.
-func (d *Data) Collections(ctx context.Context, plugin string) ([]*Collection, error) {
+func (d *Data) Collections(ctx context.Context, app string) ([]*Collection, error) {
 	if err := d.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (d *Data) Collections(ctx context.Context, plugin string) ([]*Collection, e
 	defer d.mu.RUnlock()
 	var out []*Collection
 	for _, c := range d.colls {
-		if plugin == "" || c.App == plugin {
+		if app == "" || c.App == app {
 			out = append(out, c)
 		}
 	}
@@ -221,11 +221,11 @@ func ParseDeclarations(b []byte) (Declarations, error) {
 }
 
 // lockApp serializes changes to one app's collections.
-func lockApp(ctx context.Context, tx pgx.Tx, plugin string) error {
+func lockApp(ctx context.Context, tx pgx.Tx, app string) error {
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '10s'"); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.plugin:' || $1, 0))", plugin)
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.app:' || $1, 0))", app)
 	return err
 }
 
@@ -234,11 +234,11 @@ func lockApp(ctx context.Context, tx pgx.Tx, plugin string) error {
 // a step (Alter) in the app's migrateData first, and Install says
 // which. It also records the kinds of space the app contributes.
 // Running it again changes nothing.
-func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) error {
-	if err := ValidApp(plugin); err != nil {
+func (d *Data) Install(ctx context.Context, app string, decl Declarations) error {
+	if err := ValidApp(app); err != nil {
 		return err
 	}
-	if plugin == Magpie {
+	if app == Magpie {
 		return fmt.Errorf("magpie is Magpie's own namespace: %w", api.ErrInvalid)
 	}
 	defs := decl.Collections
@@ -246,32 +246,32 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 		return err
 	}
 	var known int
-	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM magpie.plugin_schemas WHERE plugin = $1", plugin).Scan(&known); err != nil {
+	if err := dbtx.On(ctx, d.o.Pool).QueryRow(ctx, "SELECT count(*) FROM magpie.app_schemas WHERE app = $1", app).Scan(&known); err != nil {
 		return err
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockApp(ctx, tx, plugin); err != nil {
+		if err := lockApp(ctx, tx, app); err != nil {
 			return err
 		}
-		if err := d.apply(ctx, tx, plugin, defs); err != nil {
+		if err := d.apply(ctx, tx, app, defs); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE magpie.plugin_schemas SET installed = true WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE magpie.app_schemas SET installed = true WHERE app = $1", app); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE app = $1", app); err != nil {
 			return err
 		}
 		for _, k := range decl.SpaceKinds {
 			if k.ID == "" || k.Title == "" {
-				return fmt.Errorf("a space kind of %s has an id and a title: %w", plugin, api.ErrInvalid)
+				return fmt.Errorf("a space kind of %s has an id and a title: %w", app, api.ErrInvalid)
 			}
 			var desc *string
 			if k.Description != "" {
 				desc = &k.Description
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO magpie.space_kinds (plugin, kind, label, description) VALUES ($1, $2, $3, $4)
-				ON CONFLICT DO NOTHING`, plugin, k.ID, k.Title, desc); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO magpie.space_kinds (app, kind, label, description) VALUES ($1, $2, $3, $4)
+				ON CONFLICT DO NOTHING`, app, k.ID, k.Title, desc); err != nil {
 				return err
 			}
 		}
@@ -288,7 +288,7 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 		// them, until an administrator narrows that.
 		for i := range defs {
 			if defs[i].scope() == ScopeGlobal {
-				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: AppURI(plugin), Principal: "*",
+				if _, err := d.o.Platform.Access().Grant(ctx, api.ResourceGrant{Resource: AppURI(app), Principal: "*",
 					Level: api.LevelUse, CreatedBy: "system:magpie"}); err != nil {
 					return err
 				}
@@ -300,11 +300,11 @@ func (d *Data) Install(ctx context.Context, plugin string, decl Declarations) er
 }
 
 // apply makes the declared collections, in a transaction holding the
-// plugin's lock.
-func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionDef) error {
+// app's lock.
+func (d *Data) apply(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef) error {
 	// Entity schemes are unique across apps.
-	rows, err := tx.Query(ctx, `SELECT plugin, c->'entity'->>'scheme' FROM magpie.plugin_schemas, jsonb_array_elements(collections) c
-		WHERE plugin <> $1 AND c->'entity'->>'scheme' IS NOT NULL`, plugin)
+	rows, err := tx.Query(ctx, `SELECT app, c->'entity'->>'scheme' FROM magpie.app_schemas, jsonb_array_elements(collections) c
+		WHERE app <> $1 AND c->'entity'->>'scheme' IS NOT NULL`, app)
 	if err != nil {
 		return err
 	}
@@ -321,11 +321,11 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 	for _, def := range defs {
 		if def.Entity != nil {
 			if other, ok := taken[def.Entity.Scheme]; ok {
-				return fmt.Errorf("scheme %s is already used by plugin %s: %w", def.Entity.Scheme, other, api.ErrExists)
+				return fmt.Errorf("scheme %s is already used by app %s: %w", def.Entity.Scheme, other, api.ErrExists)
 			}
 		}
 	}
-	stored, err := loadStored(ctx, tx, plugin)
+	stored, err := loadStored(ctx, tx, app)
 	if err != nil {
 		return err
 	}
@@ -345,7 +345,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 	}
 	var steps []step
 	for _, def := range defs {
-		nc := newCollection(plugin, def)
+		nc := newCollection(app, def)
 		var old *CollectionDef
 		for i := range stored {
 			if stored[i].Name == def.Name {
@@ -356,7 +356,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 			steps = append(steps, step{nc, nil})
 			continue
 		}
-		plan, ds := diff(newCollection(plugin, *old), nc)
+		plan, ds := diff(newCollection(app, *old), nc)
 		diffs = append(diffs, ds...)
 		steps = append(steps, step{nc, &plan})
 	}
@@ -366,12 +366,12 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 			msgs[i] = x.String()
 		}
 		return &SchemaError{Differences: diffs, msg: fmt.Sprintf("the collections of %s changed in ways that need steps in migrateData: %s",
-			plugin, strings.Join(msgs, "; "))}
+			app, strings.Join(msgs, "; "))}
 	}
 	if stored != nil && sameDefs(stored, defs) {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quote(Schema(plugin))); err != nil {
+	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quote(Schema(app))); err != nil {
 		return err
 	}
 	for _, s := range steps {
@@ -407,7 +407,7 @@ func (d *Data) apply(ctx context.Context, tx pgx.Tx, plugin string, defs []Colle
 			}
 		}
 	}
-	return saveStored(ctx, tx, plugin, defs)
+	return saveStored(ctx, tx, app, defs)
 }
 
 // SchemaError lists the changes Install cannot make without steps (Alter).
@@ -421,9 +421,9 @@ func (e *SchemaError) Error() string { return e.msg }
 // Unwrap makes it an api.ErrPrecondition.
 func (e *SchemaError) Unwrap() error { return api.ErrPrecondition }
 
-func loadStored(ctx context.Context, q pgx.Tx, plugin string) ([]CollectionDef, error) {
+func loadStored(ctx context.Context, q pgx.Tx, app string) ([]CollectionDef, error) {
 	var raw []byte
-	err := q.QueryRow(ctx, "SELECT collections FROM magpie.plugin_schemas WHERE plugin = $1", plugin).Scan(&raw)
+	err := q.QueryRow(ctx, "SELECT collections FROM magpie.app_schemas WHERE app = $1", app).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -437,7 +437,7 @@ func loadStored(ctx context.Context, q pgx.Tx, plugin string) ([]CollectionDef, 
 	return defs, err
 }
 
-func saveStored(ctx context.Context, tx pgx.Tx, plugin string, defs []CollectionDef) error {
+func saveStored(ctx context.Context, tx pgx.Tx, app string, defs []CollectionDef) error {
 	if defs == nil {
 		defs = []CollectionDef{}
 	}
@@ -445,8 +445,8 @@ func saveStored(ctx context.Context, tx pgx.Tx, plugin string, defs []Collection
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO magpie.plugin_schemas (plugin, collections) VALUES ($1, $2::jsonb)
-		ON CONFLICT (plugin) DO UPDATE SET collections = EXCLUDED.collections, updated_at = now()`, plugin, string(raw))
+	_, err = tx.Exec(ctx, `INSERT INTO magpie.app_schemas (app, collections) VALUES ($1, $2::jsonb)
+		ON CONFLICT (app) DO UPDATE SET collections = EXCLUDED.collections, updated_at = now()`, app, string(raw))
 	return err
 }
 
@@ -477,31 +477,31 @@ func reindexSearch(ctx context.Context, tx pgx.Tx, c *Collection) error {
 // Uninstall forgets an app's collections and space kinds. Its data
 // stays unless purge is set, which drops its schema with every table in
 // it.
-func (d *Data) Uninstall(ctx context.Context, plugin string, purge bool) error {
-	if err := ValidApp(plugin); err != nil {
+func (d *Data) Uninstall(ctx context.Context, app string, purge bool) error {
+	if err := ValidApp(app); err != nil {
 		return err
 	}
 	err := dbtx.Begin(ctx, d.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockApp(ctx, tx, plugin); err != nil {
+		if err := lockApp(ctx, tx, app); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE plugin = $1", plugin); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.space_kinds WHERE app = $1", app); err != nil {
 			return err
 		}
 		if !purge {
-			_, err := tx.Exec(ctx, "UPDATE magpie.plugin_schemas SET installed = false WHERE plugin = $1", plugin)
+			_, err := tx.Exec(ctx, "UPDATE magpie.app_schemas SET installed = false WHERE app = $1", app)
 			return err
 		}
 		for _, q := range []string{
-			"DROP SCHEMA IF EXISTS " + quote(Schema(plugin)) + " CASCADE",
-			"DELETE FROM magpie.plugin_schemas WHERE plugin = $1",
-			"DELETE FROM magpie.sequences WHERE plugin = $1",
-			"DELETE FROM magpie.history WHERE plugin = $1",
-			"DELETE FROM magpie.changes WHERE plugin = $1",
+			"DROP SCHEMA IF EXISTS " + quote(Schema(app)) + " CASCADE",
+			"DELETE FROM magpie.app_schemas WHERE app = $1",
+			"DELETE FROM magpie.sequences WHERE app = $1",
+			"DELETE FROM magpie.history WHERE app = $1",
+			"DELETE FROM magpie.changes WHERE app = $1",
 		} {
 			var err error
 			if strings.Contains(q, "$1") {
-				_, err = tx.Exec(ctx, q, plugin)
+				_, err = tx.Exec(ctx, q, app)
 			} else {
 				_, err = tx.Exec(ctx, q)
 			}

@@ -1233,12 +1233,8 @@ func checkPrincipal(p string) error {
 		return nil
 	}
 	kind, id, ok := strings.Cut(p, ":")
-	if ok && kind == "plugin" {
-		// A plugin acting on its own holds what it is granted, like a person.
-		return names.PluginID(id)
-	}
 	if !ok || id == "" || kind != "user" && kind != "group" && kind != "node" {
-		return fmt.Errorf("%q is not a principal such as user:<sub>, group:<name>, node:<id>, plugin:<id>, peer:<hub>/user:<sub> or *: %w", p, api.ErrInvalid)
+		return fmt.Errorf("%q is not a principal such as user:<sub>, group:<name>, node:<id>, peer:<hub>/user:<sub> or *: %w", p, api.ErrInvalid)
 	}
 	return nil
 }
@@ -1676,6 +1672,13 @@ func (x fakeUsers) SetProfile(_ context.Context, id [16]byte, ch api.ProfileChan
 	u := x.b.users[id]
 	if u == nil {
 		return api.User{}, api.ErrNotFound
+	}
+	if ch.Name != nil {
+		n, err := api.CheckName(*ch.Name)
+		if err != nil {
+			return api.User{}, err
+		}
+		u.Name = n
 	}
 	if ch.Handle != nil {
 		for _, o := range x.b.users {

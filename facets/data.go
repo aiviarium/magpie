@@ -20,8 +20,8 @@ import (
 // magpie.data: the collections apps declare (package data), read and
 // written as the call's actor. Rows of a space follow the caller's level
 // on space://<hex>, rows of a person are that person's, global rows follow
-// the grants on app://<id> and on each row. A plugin reaches its own
-// collections only; Magpie's own are not written here.
+// the grants on app://<id> and on each row. An app's node holds every row
+// of its own collections; Magpie's own are not written here.
 type dataFacet struct{ base }
 
 func buildData(d Deps) (*node.Facet, error) {
@@ -701,12 +701,6 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 		return nil, err
 	}
 	ns := sval.String(in, "namespace")
-	if c.Plugin != "" {
-		if ns != "" && ns != c.Plugin {
-			return []any{}, nil
-		}
-		ns = c.Plugin
-	}
 	cs, err := f.d.Data.Collections(ctx, ns)
 	if err != nil {
 		return nil, err
@@ -714,8 +708,7 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 	out := []any{}
 	for _, x := range cs {
 		info := x.Info()
-		ownSelf := c.Plugin == x.App && c.Principal == ""
-		if info.AdminOnly && !c.admin && !ownSelf {
+		if info.AdminOnly && !c.admin && c.Principal != "node:"+x.App {
 			continue
 		}
 		fields := make([]any, len(info.Fields))

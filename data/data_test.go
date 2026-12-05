@@ -48,7 +48,7 @@ type env struct {
 	st             *store.Store
 	d              *Data
 	root, ann, bob api.Actor
-	tasks, alone   api.Actor // the tasks plugin for ann, and serving no one
+	tasks, alone   api.Actor // the tasks app for ann, and serving no one
 	space          [16]byte  // ann's board
 	tasksRef       Ref
 }
@@ -79,7 +79,7 @@ func setup(t *testing.T) *env {
 	}
 	e := &env{ctx: ctx, st: st, d: d,
 		root: api.Actor{Principal: "user:root"}, ann: api.Actor{Principal: "user:ann"}, bob: api.Actor{Principal: "user:bob"},
-		tasks: api.Actor{Plugin: "tasks", Principal: "user:ann"}, alone: api.Actor{Plugin: "tasks"},
+		tasks: api.Actor{Principal: "user:ann"}, alone: api.Actor{Principal: "node:tasks"},
 		tasksRef: Ref{"tasks", "tasks"}}
 	s, err := d.CreateSpace(ctx, e.ann, NewSpace{Name: "Ann's board", Slug: "", Kind: "board"})
 	if err != nil {
@@ -304,7 +304,7 @@ func TestAccess(t *testing.T) {
 		}
 	}
 	_, err = e.d.Insert(ctx, e.alone, Insert{Collection: notes, Values: api.Values{"text": "x"}}, "")
-	is(t, err, api.ErrDenied, "a plugin serving no one writes a user row")
+	is(t, err, api.ErrDenied, "an app serving no one writes a user row")
 
 	// Global rows: everyone may use them; the maker owns theirs.
 	docs := Ref{"tasks", "docs"}
@@ -332,15 +332,19 @@ func TestAccess(t *testing.T) {
 	_, err = e.d.Update(ctx, e.bob, Update{Collection: docs, ID: doc.ID, Patch: api.Values{"title": "x"}}, "")
 	is(t, err, api.ErrDenied, "bob with view on a global row")
 
-	// Plugins: their own collections only; serving no one, all of them.
+	// An app's node holds every row of its own namespace; another node
+	// reaches what its grants give, here nothing.
 	if p := must[Page](t)(e.d.Find(ctx, e.alone, Query{Collection: e.tasksRef})); len(p.Rows) != 1 {
-		t.Fatal("the plugin serving no one does not read its rows")
+		t.Fatal("the app's node does not read its rows")
 	}
-	other := api.Actor{Plugin: "other"}
-	_, err = e.d.Find(ctx, other, Query{Collection: e.tasksRef})
-	is(t, err, api.ErrDenied, "another plugin reads tasks")
-	_, err = e.d.Insert(ctx, api.Actor{Plugin: "other", Principal: "user:ann"}, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
-	is(t, err, api.ErrDenied, "another plugin writes tasks for ann")
+	other := api.Actor{Principal: "node:other"}
+	if p := must[Page](t)(e.d.Find(ctx, other, Query{Collection: e.tasksRef})); len(p.Rows) != 0 {
+		t.Fatalf("another app's node reads tasks: %+v", p.Rows)
+	}
+	_, err = e.d.Insert(ctx, other, Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
+	if !errors.Is(err, api.ErrDenied) && !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("another app's node writes tasks: %v", err)
+	}
 
 	// Collections for administrators.
 	sec := Ref{"tasks", "secrets"}
@@ -349,7 +353,7 @@ func TestAccess(t *testing.T) {
 	must[Row](t)(e.d.Insert(ctx, e.root, Insert{Collection: sec, Values: api.Values{"v": "x"}}, ""))
 	must[Page](t)(e.d.Find(ctx, e.alone, Query{Collection: sec}))
 	_, err = e.d.Find(ctx, e.tasks, Query{Collection: sec})
-	is(t, err, api.ErrDenied, "the plugin for ann reads an administrators' collection")
+	is(t, err, api.ErrDenied, "the app for ann reads an administrators' collection")
 
 	// Magpie's own namespace is not written here.
 	_, err = e.d.Insert(ctx, e.root, Insert{Collection: Ref{Magpie, "anything"}, Values: api.Values{}}, "")
@@ -433,7 +437,7 @@ func TestBatchAndIdempotency(t *testing.T) {
 		{Publish: &Publish{Topic: "tasks.changed", Payload: map[string]any{"x": int64(1)}}},
 		{Enqueue: &Enqueue{Kind: "tasks.index", Params: api.Values{"a": "b"}}},
 	}
-	rs, err := e.d.Batch(ctx, e.tasks, ops, "")
+	rs, err := e.d.Batch(ctx, e.alone, ops, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,7 +584,7 @@ func TestLiveAndFeed(t *testing.T) {
 		t.Fatalf("removed %+v", ev)
 	}
 
-	// The feed: the plugin's own collections, from a position.
+	// The feed: the app's own collections, from a position.
 	err := e.d.Changes(ctx, e.ann, []Ref{e.tasksRef}, nil, func(FeedEvent) error { return nil })
 	is(t, err, api.ErrDenied, "a person follows the feed")
 	zero := uint64(0)

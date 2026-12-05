@@ -409,7 +409,7 @@ func (d *Data) CreateSpace(ctx context.Context, a api.Actor, n NewSpace) (Space,
 		return Space{}, err
 	}
 	if !known || kind == PersonalKind {
-		return Space{}, fmt.Errorf("no plugin contributes the space kind %q: %w", kind, api.ErrInvalid)
+		return Space{}, fmt.Errorf("no app contributes the space kind %q: %w", kind, api.ErrInvalid)
 	}
 	if n.Parent != nil {
 		if err := d.parentFor(ctx, a, *n.Parent); err != nil {
@@ -562,7 +562,7 @@ func (d *Data) UpdateSpace(ctx context.Context, a api.Actor, id [16]byte, ch Spa
 
 // SpaceKinds lists the kinds of space apps contribute.
 func (d *Data) SpaceKinds(ctx context.Context) ([]SpaceKind, error) {
-	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, plugin, label, coalesce(description, '') FROM magpie.space_kinds ORDER BY plugin, kind")
+	rows, err := dbtx.On(ctx, d.o.Pool).Query(ctx, "SELECT kind, app, label, coalesce(description, '') FROM magpie.space_kinds ORDER BY app, kind")
 	if err != nil {
 		return nil, err
 	}

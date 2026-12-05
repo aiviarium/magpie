@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,31 +28,17 @@ import (
 	"github.com/aiviarium/magpie/settings"
 )
 
-// The facilities' facets: settings, secrets and
-// blobs, on Postgres. A principal plugin:<id> is that plugin's host half
-// serving no one, and plugin:<id>@user:<sub> serving that person.
+// The facilities' facets: settings, secrets and blobs, on Postgres. An
+// app is its node, node:<id>, which owns its namespace.
 
-// testCaller reads the actor from the call's principal: plugin:<id>[@<person>]
-// is a plugin's host half with every permission, except the plugin bare,
-// which has none.
+// testCaller reads the actor from the call's principal, as a hub passes
+// it on.
 func testCaller(_ context.Context, call *session.ServerCall) api.Actor {
 	pr, _ := call.Principal()
-	if rest, ok := strings.CutPrefix(pr, "plugin:"); ok {
-		id, person, _ := strings.Cut(rest, "@")
-		a := api.Actor{Plugin: id, Principal: person}
-		if id != "bare" {
-			a.Permissions = append(a.Permissions, pluginPermissions...)
-		}
-		return a
-	}
 	return api.Actor{Principal: pr}
 }
 
-// pluginPermissions are the permissions of plugin.json the platform's
-// facets check.
-var pluginPermissions = []string{"data", "storage", "jobs", "secrets:read", "people:view", "hosts:view"}
-
-// notesDeclared are the settings the plugin notes declares.
+// notesDeclared are the settings the app notes declares.
 func notesDeclared() []settings.Declaration {
 	return []settings.Declaration{
 		{Key: "notes.fontSize", Title: "Font size", Type: "integer", Default: int64(14)},
@@ -62,9 +47,8 @@ func notesDeclared() []settings.Declaration {
 }
 
 const (
-	notes   = "plugin:notes"
-	notesMo = "plugin:notes@user:mo@login.example.test"
-	other   = "plugin:other@user:mo@login.example.test"
+	notes = "node:notes"
+	other = "node:other"
 )
 
 type facDeps struct {
@@ -191,11 +175,11 @@ func TestSettingsFacet(t *testing.T) {
 	}
 	// The default belongs to the namespace's owner; global to admins.
 	wantCode(t, "mo changing the default", set(mo, "default", nil, 15), status.PermissionDenied)
-	wantCode(t, "another plugin changing it", set(other, "default", nil, 15), status.PermissionDenied)
+	wantCode(t, "another app changing it", set(other, "default", nil, 15), status.PermissionDenied)
 	if err := set(notes, "default", nil, 15); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, "a plugin setting the global value", set(notes, "global", nil, 16), status.PermissionDenied)
+	wantCode(t, "an app setting the global value", set(notes, "global", nil, 16), status.PermissionDenied)
 	if err := set(ada, "global", nil, 16); err != nil {
 		t.Fatal(err)
 	}
@@ -230,13 +214,6 @@ func TestSettingsFacet(t *testing.T) {
 	if s := get(ada, nil); intOf(s) != int64(16) {
 		t.Fatalf("ada: %v", s)
 	}
-	// A plugin serving mo reads as mo, and only in its own namespace.
-	if s := get(notesMo, nil); intOf(s) != int64(18) {
-		t.Fatalf("notes for mo: %v", s)
-	}
-	_, err := e.call(other, fs, "Settings.get", st.MustStruct("SettingKey", map[string]any{"namespace": "notes", "key": "notes.fontSize"}))
-	wantCode(t, "another plugin's namespace", err, status.PermissionDenied)
-
 	// A secret setting never comes back.
 	if _, err := e.call(ada, fs, "Settings.set", st.MustStruct("SetSetting", map[string]any{"namespace": "notes", "key": "notes.apiToken",
 		"scope": st.Enum("Scope.global"), "value": text(st, "tok")})); err != nil {
@@ -252,7 +229,7 @@ func TestSettingsFacet(t *testing.T) {
 			t.Fatal("a secret setting's value came back")
 		}
 	}
-	_, err = e.call(mo, fs, "Settings.reset", st.MustStruct("ResetSetting", map[string]any{"namespace": "notes", "key": "notes.fontSize", "scope": st.Enum("Scope.global")}))
+	_, err := e.call(mo, fs, "Settings.reset", st.MustStruct("ResetSetting", map[string]any{"namespace": "notes", "key": "notes.fontSize", "scope": st.Enum("Scope.global")}))
 	wantCode(t, "mo resetting the global value", err, status.PermissionDenied)
 }
 
@@ -343,29 +320,6 @@ func TestClientValuesFacet(t *testing.T) {
 	}
 	wantCode(t, "mo resetting the shared one", reset(mo, "space", sp), status.PermissionDenied)
 	wantCode(t, "a global value", set(ada, "global", nil, "all"), status.InvalidArgument)
-	wantCode(t, "a plugin's host half", set("plugin:notes@user:mo@login.example.test", "user", nil, "x"), status.PermissionDenied)
-}
-
-// A plugin calls only the facets its manifest's permissions grant.
-func TestPluginPermissions(t *testing.T) {
-	e, _ := newFacEnv(t)
-	st := e.ty("magpie.secrets")
-	in := st.MustStruct("SetSecret", map[string]any{"key": st.MustStruct("SecretKey", map[string]any{"namespace": "bare", "name": "api",
-		"scope": st.Enum("SecretScope.global")}), "value": []byte("x")})
-	_, err := e.call("plugin:bare", "magpie.secrets", "Secrets.set", in)
-	wantCode(t, "a plugin without secrets:read", err, status.PermissionDenied)
-	if err == nil || !strings.Contains(err.Error(), "secrets:read") {
-		t.Fatalf("the refusal names the permission: %v", err)
-	}
-	if _, err := e.call("plugin:with", "magpie.secrets", "Secrets.set", in); code(err) == status.PermissionDenied && strings.Contains(err.Error(), "plugin.json") {
-		t.Fatalf("a plugin with the permission: %v", err)
-	}
-	// The people of the installation need people:view; the caller does not.
-	_, err = e.call("plugin:bare@user:mo@login.example.test", "magpie.users", "Users.list", e.ty("magpie.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
-	wantCode(t, "a plugin without people:view", err, status.PermissionDenied)
-	if _, err := e.call("plugin:bare@user:mo@login.example.test", "magpie.users", "Users.me", nil); code(err) == status.PermissionDenied {
-		t.Fatalf("Users.me: %v", err)
-	}
 }
 
 func TestSecretsFacet(t *testing.T) {
@@ -383,7 +337,6 @@ func TestSecretsFacet(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, "a person setting a namespace's secret", set(mo, key("notes", "api", "global"), "x"), status.PermissionDenied)
-	wantCode(t, "another plugin's namespace", set(other, key("notes", "api", "user"), "x"), status.PermissionDenied)
 	if err := set(mo, key("notes", "api", "user"), "mine"); err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +345,7 @@ func TestSecretsFacet(t *testing.T) {
 		k    value.Struct
 		want string
 	}{{notes, key("notes", "api", "global"), "g"}, {ada, key("notes", "api", "global"), "g"},
-		{mo, key("notes", "api", "user"), "mine"}, {notesMo, key("notes", "api", "user"), "mine"}} {
+		{mo, key("notes", "api", "user"), "mine"}} {
 		if v := e.must(c.as, fs, "Secrets.get", c.k); !bytes.Equal(v.([]byte), []byte(c.want)) {
 			t.Fatalf("%s: %q", c.as, v)
 		}
@@ -527,7 +480,8 @@ type readCtx struct {
 
 func (r readCtx) Read(p []byte) (int, error) { return r.r.ReadContext(r.ctx, p) }
 
-func TestPluginNotify(t *testing.T) {
+// A node sends notifications of its own namespace's kinds.
+func TestNodeNotify(t *testing.T) {
 	e, _ := newFacEnv(t)
 	if _, err := e.p.Users().Seen(e.ctx, ada); err != nil {
 		t.Fatal(err)
@@ -538,9 +492,9 @@ func TestPluginNotify(t *testing.T) {
 			"data": map[string]any{}, "actions": []any{}}))
 		return err
 	}
-	wantCode(t, "a plugin sending another's kind", plug("host.0a.x"), status.PermissionDenied)
+	wantCode(t, "a node sending another's kind", plug("tasks.due"), status.PermissionDenied)
 	if err := plug("notes.reminder"); err != nil {
-		t.Fatalf("a plugin sending its own kind: %v", err)
+		t.Fatalf("a node sending its own kind: %v", err)
 	}
 	pg, err := e.p.Notify().List(e.ctx, ada, api.NotifyQuery{})
 	if err != nil || len(pg.Notifications) != 1 || pg.Notifications[0].From != notes {

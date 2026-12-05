@@ -50,7 +50,7 @@ func TestEntities(t *testing.T) {
 	})
 	var space [16]byte
 	space[0] = 7
-	notes := entities.Viewer{Namespace: "notes", Principal: "plugin:notes"}
+	notes := entities.Viewer{Namespace: "notes", Principal: "node:notes"}
 	ann := entities.Viewer{Principal: "user:ann"}
 	bob := entities.Viewer{Principal: "user:bob"}
 

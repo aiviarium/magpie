@@ -105,7 +105,6 @@ func (d *Documents) SetLink(l Link) { d.link = l }
 // Document is a document's record.
 type Document struct {
 	ID        [16]byte
-	Plugin    string // the plugin that made it, or ""
 	Parent    string // the entity it is attached to
 	Space     *[16]byte
 	Title     string // its title: the one given, else its content's first line, else Untitled
@@ -124,8 +123,7 @@ type NewDocument struct {
 	Parent    string
 	Space     *[16]byte // the parent's when it is a space and this is nil
 	Title     string
-	Plugin    string
-	CreatedBy string // the owner: a person, or plugin:<id>
+	CreatedBy string // the owner: a person or a node
 	// Initial is the first Yjs state, or nil for none.
 	Initial []byte
 }
@@ -133,14 +131,14 @@ type NewDocument struct {
 // MaxTitle is the longest title kept, in bytes.
 const MaxTitle = 4096
 
-const docColumns = `id, coalesce(plugin, ''), parent, space_id,
+const docColumns = `id, parent, space_id,
 	CASE WHEN title <> '' THEN title WHEN content_title <> '' THEN content_title ELSE 'Untitled' END,
 	rank, created_at, created_by, updated_at, coalesce(updated_by, '')`
 
 func scanDoc(r pgx.Row) (Document, error) {
 	var doc Document
 	var space *[16]byte
-	err := r.Scan(&doc.ID, &doc.Plugin, &doc.Parent, &space, &doc.Title, &doc.Rank, &doc.CreatedAt, &doc.CreatedBy, &doc.UpdatedAt, &doc.UpdatedBy)
+	err := r.Scan(&doc.ID, &doc.Parent, &space, &doc.Title, &doc.Rank, &doc.CreatedAt, &doc.CreatedBy, &doc.UpdatedAt, &doc.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return doc, fmt.Errorf("no such document: %w", api.ErrNotFound)
 	}
@@ -183,10 +181,6 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 		}
 	}
 	id := ids.New()
-	var plugin *string
-	if n.Plugin != "" {
-		plugin = &n.Plugin
-	}
 	var space any
 	if n.Space != nil {
 		space = *n.Space
@@ -197,9 +191,9 @@ func (d *Documents) Create(ctx context.Context, n NewDocument) (Document, error)
 		if err != nil {
 			return err
 		}
-		doc, err = scanDoc(tx.QueryRow(ctx, `INSERT INTO magpie.documents (id, plugin, parent, space_id, title, rank, created_by, updated_by, snapshot)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING `+docColumns,
-			id, plugin, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), rank.Between(last, ""), n.CreatedBy, n.Initial))
+		doc, err = scanDoc(tx.QueryRow(ctx, `INSERT INTO magpie.documents (id, parent, space_id, title, rank, created_by, updated_by, snapshot)
+			VALUES ($1, $2, $3, $4, $5, $6, $6, $7) RETURNING `+docColumns,
+			id, n.Parent, space, truncate(strings.TrimSpace(n.Title), MaxTitle), rank.Between(last, ""), n.CreatedBy, n.Initial))
 		return err
 	})
 	if err != nil {

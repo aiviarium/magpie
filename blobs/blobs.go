@@ -53,8 +53,6 @@ type Blob struct {
 	SHA256      []byte
 	CreatedAt   time.Time
 	CreatedBy   string
-	// Plugin is the plugin whose host half put it, or "".
-	Plugin string
 }
 
 // Put is a blob to keep.
@@ -64,7 +62,6 @@ type Put struct {
 	Size        *uint64 // when known: refused at once when over the limit, checked at the end
 	SHA256      []byte  // when known: checked at the end
 	By          string
-	Plugin      string
 }
 
 // Options configure Blobs.
@@ -137,15 +134,15 @@ func (b *Blobs) Put(ctx context.Context, p Put, r io.Reader) (Blob, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return Blob{}, err
 	}
-	out := Blob{ID: ids.New(), Name: p.Name, ContentType: p.ContentType, Size: uint64(n), SHA256: sum, CreatedBy: p.By, Plugin: p.Plugin}
+	out := Blob{ID: ids.New(), Name: p.Name, ContentType: p.ContentType, Size: uint64(n), SHA256: sum, CreatedBy: p.By}
 	// Under the hash's lock, so a delete of another blob with the same
 	// bytes never removes the file this one needs.
 	err = dbtx.Begin(ctx, b.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", hex.EncodeToString(sum)); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO magpie.blobs (id, sha256, size, content_type, name, created_by, plugin)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`, out.ID, sum, n, out.ContentType, out.Name, out.CreatedBy, out.Plugin).Scan(&out.CreatedAt); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO magpie.blobs (id, sha256, size, content_type, name, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`, out.ID, sum, n, out.ContentType, out.Name, out.CreatedBy).Scan(&out.CreatedAt); err != nil {
 			return err
 		}
 		// The same bytes, so replacing a file that is there changes nothing.
@@ -170,8 +167,8 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (b *Blobs) Get(ctx context.Context, id [16]byte) (Blob, error) {
 	out := Blob{ID: id}
 	var size int64
-	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, plugin, created_at FROM magpie.blobs WHERE id = $1", id).
-		Scan(&out.SHA256, &size, &out.ContentType, &out.Name, &out.CreatedBy, &out.Plugin, &out.CreatedAt)
+	err := dbtx.On(ctx, b.o.Pool).QueryRow(ctx, "SELECT sha256, size, content_type, name, created_by, created_at FROM magpie.blobs WHERE id = $1", id).
+		Scan(&out.SHA256, &size, &out.ContentType, &out.Name, &out.CreatedBy, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, fmt.Errorf("%w: no blob %s", api.ErrNotFound, ids.Hex(id))
 	}

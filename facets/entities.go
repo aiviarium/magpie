@@ -17,8 +17,7 @@ import (
 // magpie.entities: entities of the schemes a caller declares (its
 // namespace, and namespace.*), visible as Access says: through their
 // parent, or their space unless private, and to their owner, the person
-// who registered them. A plugin serving no one, or a node, always sees
-// its own namespace's.
+// who registered them. A node always sees its own namespace's.
 type entitiesFacet struct{ base }
 
 func buildEntities(d Deps) (*node.Facet, error) {
@@ -42,9 +41,7 @@ func (c caller) viewer() entities.Viewer {
 	switch {
 	case c.admin:
 		return entities.Viewer{Admin: true, Principal: c.Principal}
-	case c.Plugin != "" && c.Principal == "":
-		return entities.Viewer{Principal: "plugin:" + c.Plugin, Namespace: c.Plugin}
-	case c.Plugin == "" && strings.HasPrefix(c.Principal, "node:"):
+	case strings.HasPrefix(c.Principal, "node:"):
 		return entities.Viewer{Principal: c.Principal, Namespace: c.namespace()}
 	}
 	return entities.Viewer{Principal: c.Principal}

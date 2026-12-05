@@ -43,7 +43,7 @@ func TestDefinitionsAreValidated(t *testing.T) {
 		}
 	}
 	if err := ValidApp("Bad"); err == nil {
-		t.Error("a bad plugin id")
+		t.Error("a bad app id")
 	}
 }
 
@@ -93,13 +93,13 @@ func TestSchemaChanges(t *testing.T) {
 			t.Errorf("%s: %v", c.names, err)
 		}
 	}
-	// Schemes are unique across plugins.
+	// Schemes are unique across apps.
 	ent := `[{"name": "things", "entity": {"scheme": "thing", "title": "t"}, "fields": [{"name": "t", "type": "text"}]}]`
 	if err := d.Install(ctx, "one", manifestOf(ent)); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Install(ctx, "two", manifestOf(ent)); !errors.Is(err, api.ErrExists) {
-		t.Fatalf("a second plugin takes a scheme: %v", err)
+		t.Fatalf("a second app takes a scheme: %v", err)
 	}
 	if err := d.Install(ctx, Magpie, manifestOf(v1)); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("installing as magpie: %v", err)

@@ -52,7 +52,7 @@ type Options struct {
 	Platform api.Facilities
 	// Text, if set, is asked first for an entity's text.
 	Text TextFunc
-	// Schemes, if set, are the schemes a namespace declares (a plugin's
+	// Schemes, if set, are the schemes a namespace declares (an app's
 	// manifest), which it may register beside its own (see SchemeOf).
 	Schemes func(ctx context.Context, namespace string) ([]string, error)
 	Log     *slog.Logger
@@ -107,8 +107,7 @@ type Record struct {
 
 // Viewer is who reads the index.
 type Viewer struct {
-	// Principal is checked against Access: user:…, node:…, or
-	// plugin:<id> for a plugin serving no one.
+	// Principal is checked against Access: user:… or node:….
 	Principal string
 	// Admin sees everything.
 	Admin bool

@@ -2,7 +2,7 @@
   {
     "interface": "magpie.access@1",
     "version": "1.0.0",
-    "hash": "017ee71ebdcc3ac33136b29418a58e3dda7a25294302ce0fb25c2091c829fe7562",
+    "hash": "0161ef5c115c00b8f759a73add5e0952ab4d0b6f79f30d5a4296c6507e93a1da6f",
     "implementers": "magpie.access on node magpie",
     "vectors": "vectors/magpie.access@1.json",
     "docs": "docs/magpie.access@1.md",
@@ -86,13 +86,13 @@
   {
     "interface": "magpie.sources@1",
     "version": "1.0.0",
-    "hash": "01a0d9253dcbbd20aa5f2d484967f2d4b2bd971e37d1438cdb798edf39444dcbe5",
+    "hash": "01a9dc71d70d7fb8f3338d27d1827877be30eba57a7dd7c0b17a43649ed37f0924",
     "implementers": "magpie.sources on node magpie",
     "vectors": "vectors/magpie.sources@1.json",
     "docs": "docs/magpie.sources@1.md",
-    "types": 50,
+    "types": 48,
     "services": 6,
-    "methods": 29,
+    "methods": 28,
     "sigils": 34
   },
   {
@@ -206,13 +206,13 @@
   {
     "interface": "magpie.users@1",
     "version": "1.0.0",
-    "hash": "01b3d34819286f341a554be410f7cc4a1025a57509218d8c9597ff6f11f12f74b2",
+    "hash": "0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18",
     "implementers": "magpie.users on node magpie",
     "vectors": "vectors/magpie.users@1.json",
     "docs": "docs/magpie.users@1.md",
-    "types": 26,
-    "services": 3,
-    "methods": 18,
-    "sigils": 4
+    "types": 16,
+    "services": 2,
+    "methods": 12,
+    "sigils": 0
   }
 ]

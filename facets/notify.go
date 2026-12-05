@@ -49,10 +49,8 @@ func (f *notifyFacet) out(n api.Notification) value.Struct {
 // send is for nodes, Magpie's own parts and administrators: people
 // reach each other through what those offer, not directly.
 func (f *notifyFacet) send(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
-	// Plugins send too, of kinds in their own namespace, and are named as
-	// the sender: an answer comes back to plugin:<id>.
-	if !c.admin && !strings.HasPrefix(c.Principal, "node:") && c.Plugin == "" {
-		return nil, session.Errorf(status.PermissionDenied, "only nodes, plugins and administrators send notifications")
+	if !c.admin && !strings.HasPrefix(c.Principal, "node:") {
+		return nil, session.Errorf(status.PermissionDenied, "only nodes and administrators send notifications")
 	}
 	in, err := f.input(call, "Send")
 	if err != nil {
@@ -60,11 +58,11 @@ func (f *notifyFacet) send(ctx context.Context, call *session.ServerCall, c call
 	}
 	n := api.Notification{To: sval.String(in, "to"), Kind: sval.String(in, "kind"), Title: sval.String(in, "title"),
 		Body: sval.String(in, "body"), Link: sval.String(in, "link"), From: c.Principal}
-	if c.Plugin != "" {
+	if !c.admin {
+		// A node sends kinds of its own namespace.
 		if err := c.own("notification kind", n.Kind); err != nil {
 			return nil, err
 		}
-		n.From = "plugin:" + c.Plugin
 	}
 	if !strings.HasPrefix(n.To, "user:") {
 		return nil, invalid("a notification goes to a person, user:<sub>")

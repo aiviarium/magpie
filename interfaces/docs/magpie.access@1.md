@@ -6,7 +6,7 @@ Grants of view, use and manage on resources and records, with inheritance, and t
 
 - Version: 1.0.0
 - Implemented by: magpie.access on node magpie
-- Hash: `017ee71ebdcc3ac33136b29418a58e3dda7a25294302ce0fb25c2091c829fe7562`
+- Hash: `0161ef5c115c00b8f759a73add5e0952ab4d0b6f79f30d5a4296c6507e93a1da6f`
 - Vectors: [vectors/magpie.access@1.json](../vectors/magpie.access@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -67,7 +67,7 @@ struct 128. A level to grant.
 | Tag | Field | Type | |
 |---|---|---|---|
 | 0 | `resource` | [Uri](#uri) | The resource, such as space://<id> or blob://<id>. |
-| 1 | `principal` | [Principal](#principal) | Who gets it: a user, a group, a node, a plugin as plugin:<id>, or * for everyone signed in. |
+| 1 | `principal` | [Principal](#principal) | Who gets it: a user, a group, a node, or * for everyone signed in. |
 | 2 | `level` | [Level](#level) | The level. It replaces a level the principal held there. |
 
 ### RevokeRequest

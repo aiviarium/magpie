@@ -31,8 +31,9 @@ const (
 	MaxPath    = 4096
 )
 
-// Source is something a space works from: a repository, a folder on a
-// host, or a document, which is any entity.
+// Source is something a space works from: a repository, a folder at a
+// facet that serves files, or a document, which is any entity. Magpie
+// never resolves a folder's facet: a client calls it.
 type Source struct {
 	ID    [16]byte
 	Space [16]byte
@@ -40,7 +41,7 @@ type Source struct {
 	// Label is what a member named it for the space, or "".
 	Label      string
 	Repository *[16]byte
-	Host       *[16]byte
+	Facet      string
 	Path       string
 	URI        string
 	Position   int
@@ -55,7 +56,7 @@ type NewSource struct {
 	Kind       string
 	Label      string
 	Repository *[16]byte
-	Host       *[16]byte
+	Facet      string
 	Path       string
 	URI        string
 	By         string
@@ -69,18 +70,21 @@ func (n NewSource) check() (NewSource, error) {
 	n.Label = label
 	switch n.Kind {
 	case KindRepository:
-		if n.Repository == nil || n.Host != nil || n.Path != "" || n.URI != "" {
+		if n.Repository == nil || n.Facet != "" || n.Path != "" || n.URI != "" {
 			return n, fmt.Errorf("a repository source names a repository, and only that: %w", api.ErrInvalid)
 		}
 	case KindFolder:
-		if n.Host == nil || n.Repository != nil || n.URI != "" {
-			return n, fmt.Errorf("a folder source names a host and a path, and only those: %w", api.ErrInvalid)
+		if n.Facet == "" || n.Repository != nil || n.URI != "" {
+			return n, fmt.Errorf("a folder source names a facet and a path, and only those: %w", api.ErrInvalid)
+		}
+		if !facetName.MatchString(n.Facet) || len(n.Facet) > 200 {
+			return n, fmt.Errorf("a folder's facet %q is not a facet's name: %w", n.Facet, api.ErrInvalid)
 		}
 		if !strings.HasPrefix(n.Path, "/") || path.Clean(n.Path) != n.Path || strings.ContainsRune(n.Path, 0) || len(n.Path) > MaxPath {
 			return n, fmt.Errorf("a folder's path is absolute and clean, such as /srv/assets: %w", api.ErrInvalid)
 		}
 	case KindDocument:
-		if n.Repository != nil || n.Host != nil || n.Path != "" {
+		if n.Repository != nil || n.Facet != "" || n.Path != "" {
 			return n, fmt.Errorf("a document source names an entity's URI, and only that: %w", api.ErrInvalid)
 		}
 		if _, _, err := entities.ParseURI(n.URI); err != nil {
@@ -92,11 +96,11 @@ func (n NewSource) check() (NewSource, error) {
 	return n, nil
 }
 
-const sourceColumns = "id, space_id, kind, coalesce(label, ''), repository_id, host_id, coalesce(path, ''), coalesce(uri, ''), position, created_at, created_by"
+const sourceColumns = "id, space_id, kind, coalesce(label, ''), repository_id, coalesce(facet, ''), coalesce(path, ''), coalesce(uri, ''), position, created_at, created_by"
 
 func scanSource(row pgx.Row) (Source, error) {
 	var x Source
-	err := row.Scan(&x.ID, &x.Space, &x.Kind, &x.Label, &x.Repository, &x.Host, &x.Path, &x.URI, &x.Position, &x.CreatedAt, &x.CreatedBy)
+	err := row.Scan(&x.ID, &x.Space, &x.Kind, &x.Label, &x.Repository, &x.Facet, &x.Path, &x.URI, &x.Position, &x.CreatedAt, &x.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return x, fmt.Errorf("no such source: %w", api.ErrNotFound)
 	}
@@ -128,9 +132,9 @@ func (s *Sources) AddSource(ctx context.Context, n NewSource) (Source, error) {
 		if count >= MaxSources {
 			return fmt.Errorf("a space holds at most %d sources: %w", MaxSources, api.ErrInvalid)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO magpie.space_sources (id, space_id, kind, label, repository_id, host_id, path, uri, position, created_by)
-			VALUES ($1, $2, $3, nullif($4, ''), $5, $6, nullif($7, ''), nullif($8, ''), $9, $10)`,
-			id, n.Space, n.Kind, n.Label, n.Repository, n.Host, n.Path, n.URI, next, n.By)
+		_, err = tx.Exec(ctx, `INSERT INTO magpie.space_sources (id, space_id, kind, label, repository_id, facet, path, uri, position, created_by)
+			VALUES ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), nullif($7, ''), nullif($8, ''), $9, $10)`,
+			id, n.Space, n.Kind, n.Label, n.Repository, n.Facet, n.Path, n.URI, next, n.By)
 		var pe *pgconn.PgError
 		switch {
 		case isUnique(err):
@@ -214,32 +218,4 @@ func (s *Sources) UpdateSource(ctx context.Context, id [16]byte, label *string, 
 func (s *Sources) RemoveSource(ctx context.Context, id [16]byte) error {
 	_, err := s.q(ctx).Exec(ctx, "DELETE FROM magpie.space_sources WHERE id = $1", id)
 	return err
-}
-
-// Host is a host, as far as a provider list needs it.
-type Host struct {
-	ID   [16]byte
-	Name string
-}
-
-// Hosts are the hosts Options.Hosts supplies, by name; none without it.
-func (s *Sources) Hosts(ctx context.Context) ([]Host, error) {
-	if s.o.Hosts == nil {
-		return nil, nil
-	}
-	return s.o.Hosts(ctx)
-}
-
-// HostName is a host's name, for a folder's title.
-func (s *Sources) HostName(ctx context.Context, id [16]byte) (string, error) {
-	hs, err := s.Hosts(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, h := range hs {
-		if h.ID == id {
-			return h.Name, nil
-		}
-	}
-	return "", fmt.Errorf("no such host: %w", api.ErrNotFound)
 }

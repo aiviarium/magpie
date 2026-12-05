@@ -66,3 +66,9 @@ func (b base) indexPerson(ctx context.Context, u api.User) {
 	ix.seen[u.ID] = sum
 	ix.mu.Unlock()
 }
+
+// subjectOf is a person's subject, what their principal names them by.
+func subjectOf(principal string) string {
+	sub, _ := api.PersonSubject(principal)
+	return sub
+}

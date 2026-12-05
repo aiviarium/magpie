@@ -12,8 +12,7 @@
 // access and the rest called inside a write then run on that write's
 // transaction, and see what it has written so far.
 //
-// A transaction belongs to one pool: On for another pool (a plugin's SQL
-// role, say) ignores it. A pgx.Tx is not safe for concurrent use, so a
+// A transaction belongs to one pool: On for another pool ignores it. A pgx.Tx is not safe for concurrent use, so a
 // context that carries one is not handed to another goroutine.
 package dbtx
 

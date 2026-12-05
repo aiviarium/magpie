@@ -124,9 +124,6 @@ func (f *issuesFacet) viewable(ctx context.Context, c caller, want [][16]byte) (
 		return all, nil
 	}
 	principal := c.Principal
-	if c.Plugin != "" && c.Principal == "" {
-		principal = "plugin:" + c.Plugin
-	}
 	uris := make([]string, len(all))
 	for n, id := range all {
 		uris[n] = issues.SpaceURI(id)

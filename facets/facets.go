@@ -70,16 +70,11 @@ type Deps struct {
 	Messages *messages.Messages
 	// Sources serves magpie.sources.
 	Sources *sources.Sources
-	// Identity manages the identity provider's accounts (Directory of
-	// magpie.users) and gives people's records their names; nil when the
-	// provider is one Magpie does not set up.
-	Identity api.IdentityProvider
 	// IssuerID is the identity provider's ID at the hub, which qualifies
 	// its people's principals: user:<subject>@<IssuerID>.
 	IssuerID string
 
-	profiles *profiles
-	people   *people
+	people *people
 }
 
 // Names of the facilities' facets Build always makes, in its order.
@@ -119,9 +114,6 @@ func Build(d Deps) ([]*node.Facet, error) {
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
-	}
-	if d.Identity != nil {
-		d.profiles = &profiles{idp: d.Identity, failed: map[string]time.Time{}}
 	}
 	d.people = &people{seen: map[[16]byte]string{}}
 	out := make([]*node.Facet, 0, len(builders))
@@ -172,65 +164,6 @@ var guestMethods = map[string]bool{
 	"magpie.settings/Settings.namespaces": true,
 }
 
-// pluginNeeds is the permission of plugin.json a plugin's host half
-// needs to call a facet, or one of its services (facet/Service). A facet
-// that is not here is refused to plugins, except those of pluginFree.
-var pluginNeeds = map[string]string{
-	"magpie.data":      "data",
-	"magpie.spaces":    "data",
-	"magpie.entities":  "data",
-	"magpie.documents": "data",
-	"magpie.issues":    "data",
-	"magpie.messages":  "data",
-	"magpie.sources":   "data",
-	"magpie.storage":   "storage",
-	"magpie.blobs":     "storage",
-	"magpie.jobs":      "jobs",
-	"magpie.secrets":   "secrets:read",
-	"magpie.users":     "people:view",
-	"magpie.hosts":     "hosts:view",
-}
-
-// pluginFreeMethods are methods (facet/Service.method) every plugin may
-// call on a facet that otherwise needs a permission.
-var pluginFreeMethods = map[string]bool{"magpie.users/Users.me": true}
-
-// pluginFree are the facets every plugin may call: what they hold is the
-// plugin's own (its settings, its topics and
-// events, its audit entries).
-var pluginFree = map[string]bool{"magpie.settings": true, "magpie.topics": true,
-	"magpie.events": true, "magpie.notify": true, "magpie.audit": true}
-
-// PluginMay checks that a plugin's manifest asks for the permission a
-// method (Service.method) of a facet needs, for facets served outside this
-// package on the extension host's pipe.
-func PluginMay(a api.Actor, facet, method string) error { return pluginMay(a, facet, method) }
-
-// pluginMay checks that a plugin's manifest asks for the permission a
-// method (Service.method) of a facet needs.
-func pluginMay(a api.Actor, facet, method string) error {
-	if pluginFreeMethods[facet+"/"+method] {
-		return nil
-	}
-	service, _, _ := strings.Cut(method, ".")
-	need, ok := pluginNeeds[facet+"/"+service]
-	if !ok {
-		need, ok = pluginNeeds[facet]
-	}
-	if !ok {
-		if pluginFree[facet] {
-			return nil
-		}
-		return session.Errorf(status.PermissionDenied, "a plugin does not call %s", facet)
-	}
-	for _, p := range a.Permissions {
-		if p == need {
-			return nil
-		}
-	}
-	return session.Errorf(status.PermissionDenied, "plugin %s calls %s %s, which needs the permission %s in its plugin.json", a.Plugin, facet, method, need)
-}
-
 func (b base) bind(def *interfaces.Def, name string, hs map[string]handler) (*node.Facet, error) {
 	m := make(map[string]session.Handler, len(hs))
 	for n, h := range hs {
@@ -241,11 +174,6 @@ func (b base) bind(def *interfaces.Def, name string, hs map[string]handler) (*no
 			}
 			if who.guest && !guestMethods[name+"/"+n] {
 				return nil, session.Errorf(status.PermissionDenied, "a guest from another hub does not call %s %s", name, n)
-			}
-			if who.ForPlugin() {
-				if err := pluginMay(who.Actor, name, n); err != nil {
-					return nil, err
-				}
 			}
 			out, err := h(ctx, call, who)
 			return out, wire(err)
@@ -261,11 +189,6 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 	if a.Trusted() {
 		return caller{Actor: a, admin: true}, nil
 	}
-	if a.ForPlugin() && a.Principal == "" {
-		// A plugin serving no one: its own namespace, and what its
-		// grants give plugin:<id>.
-		return caller{Actor: a}, nil
-	}
 	switch {
 	case strings.HasPrefix(a.Principal, "user:"):
 		u, err := b.d.Platform.Users().Seen(ctx, a.Principal)
@@ -275,21 +198,15 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 		if u.Disabled {
 			return caller{}, session.Errorf(status.PermissionDenied, "%s is disabled", a.Principal)
 		}
-		b.indexPerson(ctx, b.fill(ctx, u))
+		b.indexPerson(ctx, u)
 	case strings.HasPrefix(a.Principal, "node:"):
 	default:
-		if _, _, ok := api.GuestOf(a.Principal); ok && !a.ForPlugin() {
+		if _, _, ok := api.GuestOf(a.Principal); ok {
 			// The peer hub's groups mean nothing here.
 			a.Groups = nil
 			return caller{Actor: a, guest: true}, nil
 		}
 		return caller{}, session.Errorf(status.Unauthenticated, "the call names no principal")
-	}
-	if a.ForPlugin() {
-		// A plugin acting for a person is never an administrator, even
-		// for one who is: it reaches what the person may, in its own
-		// namespace.
-		return caller{Actor: a}, nil
 	}
 	admin, err := api.IsAdmin(ctx, b.d.Platform.Users(), a)
 	return caller{Actor: a, admin: admin}, err
@@ -300,9 +217,6 @@ func (b base) who(ctx context.Context, call *session.ServerCall) (caller, error)
 func (c caller) namespace() string {
 	if c.admin {
 		return ""
-	}
-	if c.Plugin != "" {
-		return c.Plugin
 	}
 	if id, ok := strings.CutPrefix(c.Principal, "node:"); ok {
 		return id
@@ -334,9 +248,6 @@ func (c caller) person() (string, error) {
 func (b base) level(ctx context.Context, c caller, resource string) (api.Level, error) {
 	if c.admin {
 		return api.LevelManage, nil
-	}
-	if c.Plugin != "" && c.Principal == "" {
-		return b.d.Platform.Access().Level(ctx, "plugin:"+c.Plugin, resource)
 	}
 	return b.d.Platform.Access().Level(ctx, c.Principal, resource)
 }

@@ -6,7 +6,7 @@ The people who sign in, and the groups grants can name.
 
 - Version: 1.0.0
 - Implemented by: magpie.users on node magpie
-- Hash: `01b3d34819286f341a554be410f7cc4a1025a57509218d8c9597ff6f11f12f74b2`
+- Hash: `0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18`
 - Vectors: [vectors/magpie.users@1.json](../vectors/magpie.users@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -22,7 +22,7 @@ People.
 | 2 | `get` | [UserId](#userid) | [User](#user) | use | not_found | One person. (idempotent) |
 | 3 | `search` | [UserSearch](#usersearch) | list<[User](#user)> | use |  | People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view. (idempotent) |
 | 4 | `setDisabled` | [SetDisabled](#setdisabled) | [User](#user) | manage | not_found, failed_precondition | Lets a person sign in, or stops them and ends their sessions. (idempotent) |
-| 5 | `updateMe` | [ProfileUpdate](#profileupdate) | [User](#user) | use | invalid_argument, already_exists | Changes the caller's own handle, pronouns or picture. (idempotent) |
+| 5 | `updateMe` | [ProfileUpdate](#profileupdate) | [User](#user) | use | invalid_argument, already_exists | Changes the caller's own name, handle, pronouns or picture. (idempotent) |
 
 ## Service 1: Groups
 
@@ -36,19 +36,6 @@ Groups of people.
 | 13 | `addMember` | [Membership](#membership) | unit | manage | not_found | Puts a person in a group. (idempotent) |
 | 14 | `removeMember` | [Membership](#membership) | unit | manage | failed_precondition | Takes a person out of a group. The last administrator stays. (idempotent) |
 | 15 | `members` | [GroupId](#groupid) | list<[User](#user)> | use | not_found | The people in a group. (idempotent) |
-
-## Service 2: Directory
-
-The accounts at the identity provider, for administrators.
-
-| ID | Method | Input | Output | Level | Errors | |
-|---|---|---|---|---|---|---|
-| 20 | `directory` | unit | [Directory](#directory) | manage |  | Whether Magpie manages the provider's accounts, and which provider. (idempotent) |
-| 21 | `accounts` | [AccountQuery](#accountquery) | [AccountPage](#accountpage) | manage | unavailable | The provider's accounts, those who never signed in too, with Magpie's record of each. (idempotent) |
-| 22 | `invite` | [Invite](#invite) | [Invited](#invited) | manage | invalid_argument, not_found, already_exists, unavailable | Adds a person at the provider, and to Magpie with their groups. |
-| 23 | `setActive` | [SetActive](#setactive) | [Account](#account) | manage | not_found, failed_precondition, unavailable | Deactivates an account, which also stops them in Magpie, or reactivates it. (idempotent) |
-| 24 | `remove` | string | unit | manage | not_found, failed_precondition, unavailable | Removes an account at the provider; Magpie's record stays, disabled. (idempotent) |
-| 25 | `resetPassword` | [PasswordReset](#passwordreset) | [ResetStarted](#resetstarted) | manage | not_found, failed_precondition, unavailable | Starts a password reset. |
 
 ## Types
 
@@ -186,114 +173,15 @@ struct 137. A person in a group.
 | 0 | `group` | [GroupId](#groupid) | The group. |
 | 1 | `user` | [UserId](#userid) | The person. |
 
-### AccountState
-
-enum 138. Where an account at the identity provider is. Readers treat values they don't know as inactive.
-
-| Sigil | Value | |
-|---|---|---|
-| 128 | `active` | May sign in. |
-| 129 | `inactive` | Deactivated: may not sign in. |
-| 130 | `initial` | Invited, and has not set up a password yet. |
-| 131 | `locked` | Locked by too many wrong passwords. |
-
-### Account
-
-struct 139. A person or service account at the identity provider.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `subject` | string | Their id there, the subject of their tokens. |
-| 1 | `principal` | [Principal](#principal) | Their principal, user:<subject>. |
-| 2 | `name` | string | Their display name. |
-| 3 | `login` | string | How they sign in, such as ada@example.com. |
-| 4 | `email` | string, optional | Their email address. |
-| 5 | `state` | [AccountState](#accountstate) | Where the account is. |
-| 6 | `machine` | bool | A service account, not a person. |
-| 7 | `user` | [User](#user), optional | Magpie's record of them, once they signed in or were invited. |
-
-### Directory
-
-struct 140. Whether people can be managed here.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `available` | bool | Whether Magpie manages the identity provider's accounts. |
-| 1 | `provider` | string, optional | The provider, such as Zitadel. |
-| 2 | `reason` | string, optional | Why not, when it does not. |
-
-### AccountQuery
-
-struct 141. Which accounts.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `limit` | uint, optional | At most this many items. The callee may give fewer, and caps it. |
-| 1 | `after` | [Cursor](#cursor), optional | Go on after this position, from next of the previous page. |
-
-### AccountPage
-
-struct 142. A page of accounts.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `accounts` | list<[Account](#account)> | The accounts. |
-| 1 | `next` | [Cursor](#cursor), optional | Where the next page starts. Absent on the last page. |
-
-### Invite
-
-struct 143. A person to add.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `email` | string | Their email address, which is also how they sign in. |
-| 1 | `name` | string | Their name. |
-| 2 | `groups` | list<[GroupId](#groupid)> | Magpie groups to put them in. |
-| 3 | `mail` | bool | Have the provider email the invitation; it needs mail set up there. Otherwise the answer holds a link to pass on. |
-
-### Invited
-
-struct 144. A person added.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `account` | [Account](#account) | Their account. |
-| 1 | `link` | string, optional | A one-time link that sets the account up, to pass on; absent when it was mailed. |
-
-### SetActive
-
-struct 145. Deactivating an account, or reactivating it.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `subject` | string | The account. |
-| 1 | `active` | bool | Whether it may sign in. |
-
-### PasswordReset
-
-struct 146. A password reset to start.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `subject` | string | The account. |
-| 1 | `mail` | bool | Have the provider email the link. Otherwise the answer holds it. |
-
-### ResetStarted
-
-struct 147. A password reset started.
-
-| Tag | Field | Type | |
-|---|---|---|---|
-| 0 | `link` | string, optional | A one-time link that sets a new password, to pass on; absent when it was mailed. |
-
 ### ProfileUpdate
 
 struct 148. Changes to the caller's own profile. Absent fields stay.
 
 | Tag | Field | Type | |
 |---|---|---|---|
-| 0 | `handle` | string, optional | A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away. |
-| 1 | `pronouns` | string, optional | New pronouns. Empty takes them away. |
-| 2 | `avatar` | [BlobId](#blobid), optional | A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture. |
-| 3 | `removeAvatar` | bool, optional | Take the picture away. |
+| 0 | `name` | string, optional | A new name: 1 to 200 characters, not only spaces. |
+| 1 | `handle` | string, optional | A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away. |
+| 2 | `pronouns` | string, optional | New pronouns. Empty takes them away. |
+| 3 | `avatar` | [BlobId](#blobid), optional | A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture. |
+| 4 | `removeAvatar` | bool, optional | Take the picture away. |
 

@@ -134,7 +134,7 @@ func ValidApp(id string) error {
 		}
 	}
 	if !ok {
-		return fmt.Errorf("bad plugin id %q: lowercase letters, digits and -, starting with a letter: %w", id, api.ErrInvalid)
+		return fmt.Errorf("bad app id %q: lowercase letters, digits and -, starting with a letter: %w", id, api.ErrInvalid)
 	}
 	return nil
 }
@@ -144,7 +144,7 @@ func ValidApp(id string) error {
 const Magpie = "magpie"
 
 // Schema is the Postgres schema of an app's collections.
-func Schema(plugin string) string { return "p_" + strings.ReplaceAll(plugin, "-", "_") }
+func Schema(app string) string { return "p_" + strings.ReplaceAll(app, "-", "_") }
 
 // IsLog reports whether the collection is a log.
 func (d *CollectionDef) IsLog() bool { return d.Kind == "log" }
@@ -265,7 +265,7 @@ func checkCollections(defs []CollectionDef) error {
 
 // reservedSchemes are the kernel's own URI schemes, which no collection
 // may take.
-var reservedSchemes = map[string]bool{"space": true, "user": true, "group": true, "host": true, "plugin": true,
+var reservedSchemes = map[string]bool{"space": true, "user": true, "group": true, "host": true, "app": true,
 	"row": true, "job": true, "doc": true, "blob": true, "magpie": true, "node": true}
 
 func (d *CollectionDef) validate() error {

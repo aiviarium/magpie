@@ -52,9 +52,6 @@ export type Uri = string
 /** An opaque position in a list or a stream. Pass it back as it is. */
 export type Cursor = Uint8Array
 
-/** A host's id, a UUIDv7. Its 32 hex digits name the host's node, host.<hex>. */
-export type HostId = string
-
 /** A job's id, a UUIDv7. */
 export type JobId = string
 
@@ -222,7 +219,7 @@ export namespace access {
   export interface GrantRequest {
     /** The resource, such as space://<id> or blob://<id>. */
     resource: Uri
-    /** Who gets it: a user, a group, a node, a plugin as plugin:<id>, or * for everyone signed in. */
+    /** Who gets it: a user, a group, a node, or * for everyone signed in. */
     principal: Principal
     /** The level. It replaces a level the principal held there. */
     level: Level
@@ -2547,17 +2544,15 @@ export namespace sources {
     label?: string
     /** A repository's id, when visible. */
     repository?: RepositoryId
-    /** A folder's host, when visible. */
-    host?: HostId
-    /** A folder's host's node, host.<hex>, whose Files methods serve it, when visible. */
-    node?: string
-    /** A folder's absolute path on its host, when visible. */
+    /** A folder's facet, whose file methods serve it, when visible. */
+    facet?: string
+    /** A folder's absolute path at its facet, when visible. */
     path?: string
     /** A document's entity URI, or a repository's, when visible. */
     uri?: Uri
     /** The source's own name, when visible. */
     title?: string
-    /** Whether the caller may reach the source itself, not only the space: view on a repository or an entity, use on a folder's host. A source that isn't visible shows only its kind and label. */
+    /** Whether the caller may reach the source itself, not only the space: view on a repository or an entity. A folder is visible to whoever views the space; the hub checks access to its facet. A source that isn't visible shows only its kind and label. */
     visible: boolean
     /** When it was added. */
     createdAt: Date
@@ -2575,9 +2570,9 @@ export namespace sources {
     label?: string
     /** A repository, which the caller may view. */
     repository?: RepositoryId
-    /** A folder's host, which the caller may use. */
-    host?: HostId
-    /** A folder's absolute path on its host. */
+    /** A folder's facet, a facet name that the client chose by its interface. */
+    facet?: string
+    /** A folder's absolute path at its facet. */
     path?: string
     /** A document's entity URI, which the caller may view. */
     uri?: Uri
@@ -2593,18 +2588,6 @@ export namespace sources {
     position?: number
   }
 
-  /** A version control provider a repository can be registered with. */
-  export interface Provider {
-    /** Its version-control facet, which RegisterRepository takes as provider. */
-    id: string
-    /** What people call it, such as a host's name. */
-    label: string
-    /** What it holds, and where. */
-    help?: string
-    /** What its locators are, as a label for the field that takes one, such as Folder. */
-    locator: string
-  }
-
   /** Every method, by Service.method. */
   export interface Methods {
     /** Registers a repository. Needs use on its space. */
@@ -2617,8 +2600,6 @@ export namespace sources {
     "Repositories.updateRepository": { input: UpdateRepository; output: Repository; kind: "unary" }
     /** Forgets a repository, with its change requests, statuses and timeline. The provider keeps the repository. Needs manage on it. */
     "Repositories.removeRepository": { input: RepositoryId; output: null; kind: "unary" }
-    /** The providers the caller may register a repository with: each host whose version control the caller may use, by name. */
-    "Repositories.providers": { input: null; output: Provider[]; kind: "unary" }
     /** Proposes a change, or updates the one mirrored from the same external place. Needs use. */
     "Changes.createChange": { input: CreateChange; output: Change; kind: "unary" }
     /** One change request. */
@@ -3746,99 +3727,10 @@ export namespace users {
     user: UserId
   }
 
-  /** Where an account at the identity provider is. Readers treat values they don't know as inactive. */
-  export type AccountState = "active" | "inactive" | "initial" | "locked"
-
-  /** A person or service account at the identity provider. */
-  export interface Account {
-    /** Their id there, the subject of their tokens. */
-    subject: string
-    /** Their principal, user:<subject>. */
-    principal: Principal
-    /** Their display name. */
-    name: string
-    /** How they sign in, such as ada@example.com. */
-    login: string
-    /** Their email address. */
-    email?: string
-    /** Where the account is. */
-    state: AccountState
-    /** A service account, not a person. */
-    machine: boolean
-    /** Magpie's record of them, once they signed in or were invited. */
-    user?: User
-  }
-
-  /** Whether people can be managed here. */
-  export interface Directory {
-    /** Whether Magpie manages the identity provider's accounts. */
-    available: boolean
-    /** The provider, such as Zitadel. */
-    provider?: string
-    /** Why not, when it does not. */
-    reason?: string
-  }
-
-  /** Which accounts. */
-  export interface AccountQuery {
-    /** At most this many items. The callee may give fewer, and caps it. */
-    limit?: number
-    /** Go on after this position, from next of the previous page. */
-    after?: Cursor
-  }
-
-  /** A page of accounts. */
-  export interface AccountPage {
-    /** The accounts. */
-    accounts: Account[]
-    /** Where the next page starts. Absent on the last page. */
-    next?: Cursor
-  }
-
-  /** A person to add. */
-  export interface Invite {
-    /** Their email address, which is also how they sign in. */
-    email: string
-    /** Their name. */
-    name: string
-    /** Magpie groups to put them in. */
-    groups: GroupId[]
-    /** Have the provider email the invitation; it needs mail set up there. Otherwise the answer holds a link to pass on. */
-    mail: boolean
-  }
-
-  /** A person added. */
-  export interface Invited {
-    /** Their account. */
-    account: Account
-    /** A one-time link that sets the account up, to pass on; absent when it was mailed. */
-    link?: string
-  }
-
-  /** Deactivating an account, or reactivating it. */
-  export interface SetActive {
-    /** The account. */
-    subject: string
-    /** Whether it may sign in. */
-    active: boolean
-  }
-
-  /** A password reset to start. */
-  export interface PasswordReset {
-    /** The account. */
-    subject: string
-    /** Have the provider email the link. Otherwise the answer holds it. */
-    mail: boolean
-  }
-
-  /** A password reset started. */
-  export interface ResetStarted {
-    /** A one-time link that sets a new password, to pass on; absent when it was mailed. */
-    link?: string
-  }
-
   /** Changes to the caller's own profile. Absent fields stay. */
   export interface ProfileUpdate {
+    /** A new name: 1 to 200 characters, not only spaces. */
+    name?: string
     /** A new handle: 2 to 32 lowercase letters, digits, dots, dashes and underscores. Empty takes it away. */
     handle?: string
     /** New pronouns. Empty takes them away. */
@@ -3861,7 +3753,7 @@ export namespace users {
     "Users.search": { input: UserSearch; output: User[]; kind: "unary" }
     /** Lets a person sign in, or stops them and ends their sessions. */
     "Users.setDisabled": { input: SetDisabled; output: User; kind: "unary" }
-    /** Changes the caller's own handle, pronouns or picture. */
+    /** Changes the caller's own name, handle, pronouns or picture. */
     "Users.updateMe": { input: ProfileUpdate; output: User; kind: "unary" }
     /** The groups. */
     "Groups.groups": { input: null; output: Group[]; kind: "unary" }
@@ -3875,18 +3767,6 @@ export namespace users {
     "Groups.removeMember": { input: Membership; output: null; kind: "unary" }
     /** The people in a group. */
     "Groups.members": { input: GroupId; output: User[]; kind: "unary" }
-    /** Whether Magpie manages the provider's accounts, and which provider. */
-    "Directory.directory": { input: null; output: Directory; kind: "unary" }
-    /** The provider's accounts, those who never signed in too, with Magpie's record of each. */
-    "Directory.accounts": { input: AccountQuery; output: AccountPage; kind: "unary" }
-    /** Adds a person at the provider, and to Magpie with their groups. */
-    "Directory.invite": { input: Invite; output: Invited; kind: "unary" }
-    /** Deactivates an account, which also stops them in Magpie, or reactivates it. */
-    "Directory.setActive": { input: SetActive; output: Account; kind: "unary" }
-    /** Removes an account at the provider; Magpie's record stays, disabled. */
-    "Directory.remove": { input: string; output: null; kind: "unary" }
-    /** Starts a password reset. */
-    "Directory.resetPassword": { input: PasswordReset; output: ResetStarted; kind: "unary" }
   }
 }
 
@@ -3931,7 +3811,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.access": {
     name: "magpie.access",
     version: "1.0.0",
-    hash: "017ee71ebdcc3ac33136b29418a58e3dda7a25294302ce0fb25c2091c829fe7562",
+    hash: "0161ef5c115c00b8f759a73add5e0952ab4d0b6f79f30d5a4296c6507e93a1da6f",
     methods: {
       "Access.grant": { kind: "unary", level: "use", idempotent: false },
       "Access.revoke": { kind: "unary", level: "use", idempotent: true },
@@ -4071,14 +3951,13 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.sources": {
     name: "magpie.sources",
     version: "1.0.0",
-    hash: "01a0d9253dcbbd20aa5f2d484967f2d4b2bd971e37d1438cdb798edf39444dcbe5",
+    hash: "01a9dc71d70d7fb8f3338d27d1827877be30eba57a7dd7c0b17a43649ed37f0924",
     methods: {
       "Repositories.register": { kind: "unary", level: "use", idempotent: false },
       "Repositories.repository": { kind: "unary", level: "use", idempotent: true },
       "Repositories.repositories": { kind: "unary", level: "use", idempotent: true },
       "Repositories.updateRepository": { kind: "unary", level: "use", idempotent: false },
       "Repositories.removeRepository": { kind: "unary", level: "use", idempotent: true },
-      "Repositories.providers": { kind: "unary", level: "use", idempotent: true },
       "Changes.createChange": { kind: "unary", level: "use", idempotent: false },
       "Changes.change": { kind: "unary", level: "use", idempotent: true },
       "Changes.changes": { kind: "unary", level: "use", idempotent: true },
@@ -4217,7 +4096,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.users": {
     name: "magpie.users",
     version: "1.0.0",
-    hash: "01b3d34819286f341a554be410f7cc4a1025a57509218d8c9597ff6f11f12f74b2",
+    hash: "0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18",
     methods: {
       "Users.me": { kind: "unary", level: "use", idempotent: true },
       "Users.list": { kind: "unary", level: "use", idempotent: true },
@@ -4231,12 +4110,6 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Groups.addMember": { kind: "unary", level: "manage", idempotent: true },
       "Groups.removeMember": { kind: "unary", level: "manage", idempotent: true },
       "Groups.members": { kind: "unary", level: "use", idempotent: true },
-      "Directory.directory": { kind: "unary", level: "manage", idempotent: true },
-      "Directory.accounts": { kind: "unary", level: "manage", idempotent: true },
-      "Directory.invite": { kind: "unary", level: "manage", idempotent: false },
-      "Directory.setActive": { kind: "unary", level: "manage", idempotent: true },
-      "Directory.remove": { kind: "unary", level: "manage", idempotent: true },
-      "Directory.resetPassword": { kind: "unary", level: "manage", idempotent: false },
     },
   },
 }

@@ -92,7 +92,7 @@ func (r *replica) str(typ string, fields map[string]any) (any, error) {
 // Who is who acts on a document's content: recorded with its updates and
 // versions, and shown to the people in the document.
 type Who struct {
-	Principal string // user:<sub>, plugin:<id> or node:<id>
+	Principal string // user:<sub> or node:<id>
 	Name      string
 }
 

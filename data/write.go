@@ -179,7 +179,7 @@ func (d *Data) write(ctx context.Context, a api.Actor, key, method string, reque
 			if len(key) > 200 {
 				return fmt.Errorf("an idempotency key is at most 200 bytes: %w", api.ErrInvalid)
 			}
-			scope = a.Principal + "\n" + a.Plugin
+			scope = a.Principal
 			raw, err := json.Marshal(request)
 			if err != nil {
 				return err
@@ -310,7 +310,7 @@ func (t *wtx) flush(ctx context.Context) error {
 	b := &pgx.Batch{}
 	for i, ch := range t.changes {
 		by := t.whos[ch.c.App].by()
-		b.Queue(`INSERT INTO magpie.changes (seq, plugin, collection, id, op, rev, space_id, user_id, by)
+		b.Queue(`INSERT INTO magpie.changes (seq, app, collection, id, op, rev, space_id, user_id, by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			first+int64(i), ch.c.App, ch.c.Def.Name, ch.id, ch.op, int64(ch.rev), ch.space, ch.user, by)
 	}
@@ -330,7 +330,7 @@ func (t *wtx) history(ctx context.Context, c *Collection, w who, op string, rev 
 	if err != nil {
 		return err
 	}
-	_, err = t.tx.Exec(ctx, `INSERT INTO magpie.history (plugin, collection, row_id, rev, op, changes, principal)
+	_, err = t.tx.Exec(ctx, `INSERT INTO magpie.history (app, collection, row_id, rev, op, changes, principal)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`, c.App, c.Def.Name, id, int64(rev), op, string(raw), w.by())
 	return err
 }
@@ -404,7 +404,7 @@ func one(rs []Result, err error) (Row, error) {
 }
 
 // Batch runs writes, topic messages and jobs in one transaction: all of
-// them or none. Only a plugin publishes and enqueues in a batch.
+// them or none. Only an app publishes and enqueues in a batch.
 func (d *Data) Batch(ctx context.Context, a api.Actor, ops []Op, key string) ([]Result, error) {
 	if len(ops) == 0 || len(ops) > MaxBatch {
 		return nil, fmt.Errorf("a batch has 1 to %d ops: %w", MaxBatch, api.ErrInvalid)
@@ -440,8 +440,8 @@ func (d *Data) Batch(ctx context.Context, a api.Actor, ops []Op, key string) ([]
 }
 
 func (t *wtx) publish(ctx context.Context, p Publish) (Result, error) {
-	if t.actor.Plugin == "" && !t.actor.Trusted() {
-		return Result{}, fmt.Errorf("only a plugin publishes in a batch: %w", api.ErrDenied)
+	if !t.node() {
+		return Result{}, fmt.Errorf("only an app's node publishes in a batch: %w", api.ErrDenied)
 	}
 	if p.Topic == "" || len(p.Topic) > 200 {
 		return Result{}, fmt.Errorf("a topic is 1 to 200 bytes: %w", api.ErrInvalid)
@@ -459,16 +459,15 @@ func (t *wtx) publish(ctx context.Context, p Publish) (Result, error) {
 	return Result{Published: uint64(seq)}, err
 }
 
-func (t *wtx) by() string {
-	if t.actor.Plugin != "" {
-		return "plugin:" + t.actor.Plugin
-	}
-	return t.actor.Principal
-}
+func (t *wtx) by() string { return t.actor.Principal }
+
+// node reports whether a node, or Magpie itself, writes: people's batches
+// neither publish nor enqueue.
+func (t *wtx) node() bool { return t.actor.Trusted() || strings.HasPrefix(t.actor.Principal, "node:") }
 
 func (t *wtx) enqueue(ctx context.Context, e Enqueue) (Result, error) {
-	if t.actor.Plugin == "" && !t.actor.Trusted() {
-		return Result{}, fmt.Errorf("only a plugin enqueues in a batch: %w", api.ErrDenied)
+	if !t.node() {
+		return Result{}, fmt.Errorf("only an app's node enqueues in a batch: %w", api.ErrDenied)
 	}
 	if err := jobs.CheckKind(e.Kind); err != nil {
 		return Result{}, err
@@ -590,8 +589,8 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 			}
 			per := seqPer(f, &c.Def)
 			var n int64
-			if err := t.tx.QueryRow(ctx, `INSERT INTO magpie.sequences (plugin, collection, field, scope_key, value) VALUES ($1, $2, $3, $4, 1)
-				ON CONFLICT (plugin, collection, field, scope_key) DO UPDATE SET value = magpie.sequences.value + 1 RETURNING value`,
+			if err := t.tx.QueryRow(ctx, `INSERT INTO magpie.sequences (app, collection, field, scope_key, value) VALUES ($1, $2, $3, $4, 1)
+				ON CONFLICT (app, collection, field, scope_key) DO UPDATE SET value = magpie.sequences.value + 1 RETURNING value`,
 				c.App, c.Def.Name, f.Name, scopeKey(per, space, user)).Scan(&n); err != nil {
 				return nil, err
 			}
