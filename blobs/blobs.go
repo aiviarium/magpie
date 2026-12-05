@@ -254,3 +254,12 @@ func (b *Blobs) Run(ctx context.Context) error {
 		}
 	}
 }
+
+// WithSHA256 returns the blobs whose bytes have this SHA-256, oldest first.
+func (b *Blobs) WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error) {
+	rows, err := dbtx.On(ctx, b.o.Pool).Query(ctx, "SELECT id FROM magpie.blobs WHERE sha256 = $1 ORDER BY created_at, id", sum)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+}

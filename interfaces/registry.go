@@ -112,6 +112,18 @@ func Docs(defs ...*Def) []*schema.Interface {
 	return out
 }
 
+// Foreign wraps an interface another project defines, such as Sparrow's
+// sparrow.directory, so a facet can implement it with conform. It is not
+// one of All: its vectors and reference are its own project's.
+func Foreign(iface *schema.Interface, implementers, summary string) *Def {
+	d := &Def{Name: iface.Name, Version: iface.Version, Implementers: implementers, Summary: summary}
+	d.once.Do(func() {
+		d.iface = iface.Clone()
+		d.hash, d.err = d.iface.Hash()
+	})
+	return d
+}
+
 // All returns every published interface, in the order of the reference.
 func All() []*Def { return append([]*Def{}, registry...) }
 

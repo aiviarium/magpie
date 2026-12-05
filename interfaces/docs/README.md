@@ -7,6 +7,7 @@ The reference of every interface, generated from the definitions. See [../README
 | Interface | Version | Implemented by | Covers |
 |---|---|---|---|
 | [magpie.access@1](magpie.access@1.md) | 1.0.0 | magpie.access on node magpie | Grants of view, use and manage on resources and records, with inheritance, and the caller's own levels. |
+| [magpie.apps@1](magpie.apps@1.md) | 1.0.0 | magpie.apps on node magpie | What apps declare about themselves: their collections, kinds of space and settings, in one idempotent declaration with a version. |
 | [magpie.data@1](magpie.data@1.md) | 1.0.0 | magpie.data on node magpie | Rows of the collections apps declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams. |
 | [magpie.spaces@1](magpie.spaces@1.md) | 1.0.0 | magpie.spaces on node magpie | Spaces, the shared places rows, documents and entities live in, and the kinds apps contribute. |
 | [magpie.entities@1](magpie.entities@1.md) | 1.0.0 | magpie.entities on node magpie | The things apps register by URI so others can resolve, search, read and reference them. |

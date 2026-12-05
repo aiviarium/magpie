@@ -1,11 +1,17 @@
 package interfaces
 
+import "github.com/aiviarium/sparrow/go/directoryiface"
+
 // The interfaces, in the order of the reference.
 var (
 	// Access is grants on resources.
 	Access = define("magpie.access", "1.0.0", "magpie.access on node magpie",
 		"Grants of view, use and manage on resources and records, with inheritance, and the caller's own levels.",
 		accessDef)
+	// Apps is what apps declare.
+	Apps = define("magpie.apps", "1.0.0", "magpie.apps on node magpie",
+		"What apps declare about themselves: their collections, kinds of space and settings, in one idempotent declaration with a version.",
+		appsDef)
 	// Data is rows of collections and live queries.
 	Data = define("magpie.data", "1.0.0", "magpie.data on node magpie",
 		"Rows of the collections apps declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams.",
@@ -80,3 +86,8 @@ var (
 // Local is what only the local socket publishes.
 var Local = defineInternal("magpie.local", "1.0.0", "magpie.local on the local socket",
 	"This server's own state, for the command line on the server itself.", localDef)
+
+// Directory is Sparrow's directory interface, which Magpie serves from its
+// people records as facet magpie.directory.
+var Directory = Foreign(directoryiface.Interface(), "magpie.directory on node magpie",
+	"The names, pictures and groups of the people and groups Magpie knows.")

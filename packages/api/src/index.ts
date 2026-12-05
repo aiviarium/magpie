@@ -286,6 +286,75 @@ export namespace access {
   }
 }
 
+// ---- magpie.apps@1
+
+/** What apps declare about themselves: their collections, kinds of space and settings, in one idempotent declaration with a version. */
+export namespace apps {
+  /** A kind of space an app brings. */
+  export interface AppSpaceKind {
+    /** Its id, unique within the app. */
+    id: string
+    /** Its name for people. */
+    title: string
+    /** What it is for. */
+    description?: string
+  }
+
+  /** An app as it declared itself. */
+  export interface App {
+    /** Its namespace, the app's id. */
+    namespace: string
+    /** The version it declared. */
+    version: string
+    /** Who declared it last. */
+    declaredBy: Principal
+    /** When. */
+    declaredAt: Date
+    /** Its collections, by name. */
+    collections: string[]
+    /** The kinds of space it brings, by id. */
+    spaceKinds: string[]
+    /** Its settings, by key. */
+    settings: string[]
+  }
+
+  /** What an app declares. */
+  export interface AppDeclaration {
+    /** The app. Absent: the caller's own, node:<id> declaring <id>. */
+    namespace?: string
+    /** Its version, such as 1.4.0: 1 to 100 characters. */
+    version: string
+    /** Its collections, as a JSON list of collection definitions (magpie.data's reference). */
+    collections?: Uint8Array
+    /** The kinds of space it brings. Absent: none. */
+    spaceKinds?: AppSpaceKind[]
+    /** Its settings, as a JSON list of declarations: key <app>.<name>, title, type, and optionally description, default, enum, scopes, category, unit, minimum and maximum. */
+    settings?: Uint8Array
+    /** Also remove the collections and settings it no longer lists. A collection that still holds rows fails the declaration with failed_precondition. */
+    prune?: boolean
+  }
+
+  /** An app to remove. */
+  export interface RemoveApp {
+    /** The app. */
+    namespace: string
+    /** Also drop its rows and setting values. Absent: they stay, and declaring it again brings them back. */
+    purge?: boolean
+  }
+
+  /** Every method, by Service.method. */
+  export interface Methods {
+    /** Applies a declaration: new collections, fields, indexes and settings are added, and a change that would lose data fails with failed_precondition naming it. Running it again changes nothing. */
+    "Apps.declare": { input: AppDeclaration; output: App; kind: "unary" }
+    /** Every app that declared itself. */
+    "Apps.list": { input: null; output: App[]; kind: "unary" }
+    /** One app, by namespace. */
+    "Apps.get": { input: string; output: App; kind: "unary" }
+    /** Removes an app: its collections stop being served and its settings declared. */
+    "Apps.remove": { input: RemoveApp; output: null; kind: "unary" }
+  }
+}
+
 // ---- magpie.data@1
 
 /** Rows of the collections apps declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams. */
@@ -3763,6 +3832,7 @@ export namespace users {
 /** The methods of every interface here, by interface name. */
 export interface Interfaces {
   "magpie.access": access.Methods
+  "magpie.apps": apps.Methods
   "magpie.data": data.Methods
   "magpie.spaces": spaces.Methods
   "magpie.entities": entities.Methods
@@ -3809,6 +3879,17 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Access.level": { kind: "unary", level: "use", idempotent: true },
       "Access.filter": { kind: "unary", level: "use", idempotent: true },
       "Access.levelOf": { kind: "unary", level: "use", idempotent: true },
+    },
+  },
+  "magpie.apps": {
+    name: "magpie.apps",
+    version: "1.0.0",
+    hash: "01216293a449cc80d9fe730b3377110cd7b33a0f3b704b0661dd9630c1183db4cb",
+    methods: {
+      "Apps.declare": { kind: "unary", level: "use", idempotent: true },
+      "Apps.list": { kind: "unary", level: "use", idempotent: true },
+      "Apps.get": { kind: "unary", level: "use", idempotent: true },
+      "Apps.remove": { kind: "unary", level: "manage", idempotent: true },
     },
   },
   "magpie.data": {

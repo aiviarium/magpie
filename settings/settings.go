@@ -383,6 +383,30 @@ func number(v any) (float64, bool) {
 // settings it no longer declares are kept, so declaring them again
 // brings them back.
 func (s *Settings) Declare(ctx context.Context, app string, ds []Declaration) error {
+	if err := CheckDeclarations(app, ds); err != nil {
+		return err
+	}
+	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
+			return err
+		}
+		for _, d := range ds {
+			d.Namespace = app
+			b, err := json.Marshal(d)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", app, d.Key, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CheckDeclarations checks what an app would declare, as Declare does
+// before it writes anything.
+func CheckDeclarations(app string, ds []Declaration) error {
 	seen := map[string]bool{}
 	for i := range ds {
 		d := &ds[i]
@@ -398,21 +422,7 @@ func (s *Settings) Declare(ctx context.Context, app string, ds []Declaration) er
 			return err
 		}
 	}
-	return dbtx.Begin(ctx, s.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.setting_decls WHERE namespace = $1", app); err != nil {
-			return err
-		}
-		for _, d := range ds {
-			b, err := json.Marshal(d)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "INSERT INTO magpie.setting_decls (namespace, key, decl) VALUES ($1, $2, $3)", app, d.Key, b); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return nil
 }
 
 // Forget removes an app's declarations, as when it is uninstalled. With
@@ -447,14 +457,9 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 		return nil, err
 	}
 	for _, raw := range raws {
-		var d Declaration
-		if err := json.Unmarshal(raw, &d); err != nil {
+		d, err := decodeDecl(raw)
+		if err != nil {
 			return nil, fmt.Errorf("settings: a stored declaration of %s: %w", namespace, err)
-		}
-		if d.Default != nil {
-			if v, err := dyn.Unmarshal(mustJSON(d.Default)); err == nil {
-				d.Default = v
-			}
 		}
 		out = append(out, d)
 	}
@@ -463,6 +468,71 @@ func (s *Settings) Declarations(ctx context.Context, namespace string) ([]Declar
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+// decodeDecl reads one declaration written as JSON, with its default as
+// the value types settings use.
+func decodeDecl(raw []byte) (Declaration, error) {
+	var d Declaration
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return d, err
+	}
+	if d.Default != nil {
+		v, err := dyn.Unmarshal(mustJSON(d.Default))
+		if err != nil {
+			return d, err
+		}
+		d.Default = v
+	}
+	return d, nil
+}
+
+// ParseDeclarations reads a list of declarations written as JSON, as an
+// app declares them (magpie.apps). Declare checks them.
+func ParseDeclarations(b []byte) ([]Declaration, error) {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(b, &raws); err != nil {
+		return nil, fmt.Errorf("%w: the settings are a JSON list: %v", api.ErrInvalid, err)
+	}
+	out := make([]Declaration, 0, len(raws))
+	for i, raw := range raws {
+		d, err := decodeDecl(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%w: setting %d: %v", api.ErrInvalid, i, err)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// Declared returns what an app declared through Declare, by key, without
+// the built-in declarations: none when it declared nothing.
+func (s *Settings) Declared(ctx context.Context, app string) ([]Declaration, error) {
+	rows, err := dbtx.On(ctx, s.o.Pool).Query(ctx, "SELECT decl FROM magpie.setting_decls WHERE namespace = $1 ORDER BY key", app)
+	if err != nil {
+		return nil, err
+	}
+	raws, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Declaration, 0, len(raws))
+	for _, raw := range raws {
+		d, err := decodeDecl(raw)
+		if err != nil {
+			return nil, fmt.Errorf("settings: a stored declaration of %s: %w", app, err)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// Builtin reports whether a namespace's settings are built in, so no app
+// declares them.
+func (s *Settings) Builtin(namespace string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.builtin[namespace]) > 0
 }
 
 func mustJSON(v any) []byte {
