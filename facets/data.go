@@ -3,7 +3,6 @@ package facets
 import (
 	"context"
 	"errors"
-	"maps"
 	"strconv"
 
 	"github.com/aiviarium/sparrow/go/node"
@@ -22,8 +21,7 @@ import (
 // written as the call's actor. Rows of a space follow the caller's level
 // on space://<hex>, rows of a person are that person's, global rows follow
 // the grants on plugin://<id> and on each row. A plugin reaches its own
-// collections only; Rookery's own are not written here. The Sql service
-// is rawsql's (sql.go), merged in when Deps.SQL is set.
+// collections only; Rookery's own are not written here.
 type dataFacet struct{ base }
 
 func buildData(d Deps) (*node.Facet, error) {
@@ -48,7 +46,6 @@ func buildData(d Deps) (*node.Facet, error) {
 		"Live.live":        f.live,
 		"Live.changes":     f.changes,
 	}
-	maps.Copy(hs, f.sqlHandlers())
 	return f.bind(interfaces.Data, "rookery.data", hs)
 }
 

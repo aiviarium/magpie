@@ -2,10 +2,9 @@ package interfaces
 
 import . "github.com/aiviarium/rookery/interfaces/idl"
 
-// rookery.data@1: collections that plugins and applications declare, with
+// rookery.data@2: collections that plugins and applications declare, with
 // the structured filter of FILTER.md, live queries and the change feed as
-// streams, batches in one transaction, history, and raw SQL in the
-// caller's own schema.
+// streams, batches in one transaction, and history.
 //
 // Rookery checks every row against the acting principal of the call: rows
 // of a space by the caller's level on the space, rows of a person by who
@@ -254,41 +253,8 @@ func dataDef(b *Builder) {
 		Method(20, "live", query, Stream(liveEvent), "A query whose result stays current: its first page, then each change, until the caller ends the call.", errs(invalid, notFound)).
 		Method(21, "changes", feedReq, Stream(feedEvent), "Every change of the caller's own collections, from a position, until the caller ends the call.", errs(denied, outOfRange))
 
-	sqlStatement := b.Struct(174, "SqlStatement", "A SQL statement with its parameters, $1 and on.",
-		F("sql", String, "The statement."),
-		F("params", List(ValueT), "Its parameters."))
-	sqlRows := b.Struct(175, "SqlRows", "Rows of a statement.",
-		F("columns", List(String), "The columns."),
-		F("rows", List(List(ValueT)), "The rows, at most 10,000."),
-		F("truncated", Bool, "Whether there were more."))
-	sqlItem := b.Union(176, "SqlItem", "One item of a streamed query.",
-		V("columns", List(String), "The columns. Always the first item."),
-		V("row", List(ValueT), "A row."))
-	leaseFence := b.Struct(177, "LeaseFence", "A lease a transaction commits under.",
-		F("name", String, "The lease, from rookery.jobs Leases."),
-		F("fence", Uint, "Its fence. The commit fails with aborted once the lease moved on."))
-	txBegin := b.Struct(178, "TxBegin", "How a transaction starts.",
-		O("lease", leaseFence, "Commit only while this lease is held."))
-	txStep := b.Union(179, "TxStep", "One step of a transaction.",
-		V("begin", txBegin, "Start it. Always the first step."),
-		V("query", sqlStatement, "Run a statement and give its rows."),
-		V("execute", sqlStatement, "Run a statement and give how many rows it touched."),
-		V("publish", topicPublish, "Publish a message if the transaction commits."),
-		V("commit", Unit, "Commit. Ending the input without it rolls back."))
-	txResult := b.Union(180, "TxResult", "What one step of a transaction gave, in the order of the steps.",
-		V("begun", Unit, "It started."),
-		V("rows", sqlRows, "The rows of a query."),
-		V("affected", Uint, "Rows an execute touched."),
-		V("published", Unit, "The message will be published on commit."),
-		V("committed", Unit, "It committed."))
-	sqlCredential := b.Struct(181, "SqlCredential", "A connection string for a plugin's direct connections.",
-		F("url", String, "The connection string. A secret."),
-		F("role", String, "The database role."))
-	b.Service(2, "Sql", "Raw SQL in the caller's own schema and over the views it may read.").
-		Method(30, "query", sqlStatement, sqlRows, "Rows of a statement.", errs(invalid, denied)).
-		Method(31, "execute", sqlStatement, Uint, "Runs a statement and answers how many rows it touched.", errs(invalid, denied)).
-		Method(32, "stream", sqlStatement, Stream(sqlItem), "The rows of a statement, as they come.", errs(invalid, denied)).
-		Method(33, "transact", Stream(txStep), Stream(txResult), "A transaction as one call: steps in, results out. Cancelling or ending without commit rolls back.", errs(invalid, denied, aborted, exhausted)).
-		Method(34, "credential", PluginId, sqlCredential, "The connection string of a plugin with direct connections.", manage, errs(notFound, precondition)).
-		Method(35, "rotateCredential", PluginId, sqlCredential, "Gives a plugin's role a new password, which ends its connections.", manage, errs(notFound, precondition))
+	// Raw SQL for plugins is gone: plugins never see the database.
+	b.Retire(SpaceService, 2)
+	b.Retire(SpaceMethod, 30, 31, 32, 33, 34, 35)
+	b.Retire(SpaceType, 174, 175, 176, 177, 178, 179, 180, 181)
 }

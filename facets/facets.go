@@ -43,7 +43,6 @@ import (
 	"github.com/aiviarium/rookery/platform/internal/codes"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/messages"
-	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/settings"
 	"github.com/aiviarium/rookery/platform/sources"
@@ -60,11 +59,10 @@ type Deps struct {
 	// nil is not built, so a server or a test can publish a subset.
 	// Data serves rookery.data (Rows, Live) and rookery.spaces.
 	Data *data.Data
-	// Entities, Schedules and SQL serve rookery.entities,
-	// rookery.schedules and the Sql service of rookery.data (SqlHandlers).
+	// Entities and Schedules serve rookery.entities and
+	// rookery.schedules.
 	Entities  *entities.Entities
 	Schedules *schedules.Schedules
-	SQL       *rawsql.SQL
 	// Settings, Connections and Blobs serve rookery.settings,
 	// rookery.connections and rookery.blobs.
 	Settings    *settings.Settings
@@ -184,7 +182,6 @@ var guestMethods = map[string]bool{
 // that is not here is refused to plugins, except those of pluginFree.
 var pluginNeeds = map[string]string{
 	"rookery.data":      "data",
-	"rookery.data/Sql":  "sql",
 	"rookery.spaces":    "data",
 	"rookery.entities":  "data",
 	"rookery.documents": "data",

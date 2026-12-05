@@ -23,7 +23,6 @@ import (
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/messages"
 	"github.com/aiviarium/rookery/platform/plugins"
-	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
@@ -52,7 +51,6 @@ type PartsOptions struct {
 // once per process and shared by every published node.
 type Parts struct {
 	Data        *data.Data
-	SQL         *rawsql.SQL
 	Entities    *entities.Entities
 	Schedules   *schedules.Schedules
 	Hooks       *hooks.Hooks
@@ -90,22 +88,6 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 	step("data", func() (e error) {
 		p.Data, e = data.New(data.Options{Pool: o.Pool, Platform: o.Platform, Signals: o.Signals, Log: log.With("part", "data")})
 		return
-	})
-	step("raw SQL", func() (e error) {
-		p.SQL, e = rawsql.New(rawsql.Options{Pool: o.Pool, Platform: o.Platform, Key: o.Key, Log: log.With("part", "sql")})
-		return
-	})
-	// An unsealed database turns raw SQL off, not the server: Enable and
-	// every new plugin pool check again, and fail with what to run.
-	step("raw SQL's advisory locks", func() error {
-		if e := p.SQL.SealAdvisoryLocks(ctx); e != nil {
-			var f *api.FailureError
-			if !errors.As(e, &f) || f.Failure.Reason != "rookery.sql.unsealed" {
-				return e
-			}
-			log.Warn("raw SQL for plugins is off", "err", e)
-		}
-		return nil
 	})
 	step("entities", func() (e error) {
 		// A document's text is its whole plain text, not the part of it
@@ -171,7 +153,7 @@ func OpenParts(ctx context.Context, o PartsOptions) (*Parts, error) {
 
 // Deps fills the parts into the facets' dependencies.
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
-	d.Data, d.SQL, d.Entities, d.Schedules = p.Data, p.SQL, p.Entities, p.Schedules
+	d.Data, d.Entities, d.Schedules = p.Data, p.Entities, p.Schedules
 	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
 	d.Documents, d.Issues, d.Messages, d.Sources = p.Documents, p.Issues, p.Messages, p.Sources
 	return d
@@ -182,7 +164,7 @@ func (p *Parts) Deps(d facets.Deps) facets.Deps {
 // its webhooks, settings and types of connection, then its schedules.
 // Uninstall runs them backwards.
 func (p *Parts) Install() []plugins.Part {
-	return []plugins.Part{DataPart{p.Data}, SQLPart{p.SQL}, HooksPart{p.Hooks}, SettingsPart{p.Settings},
+	return []plugins.Part{DataPart{p.Data}, HooksPart{p.Hooks}, SettingsPart{p.Settings},
 		ConnectionsPart{p.Connections}, SchedulesPart{p.Schedules}}
 }
 

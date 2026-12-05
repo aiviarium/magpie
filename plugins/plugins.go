@@ -42,7 +42,7 @@ type Installing struct {
 }
 
 // Part is a piece of the platform a plugin installs into: its data
-// (data.Data), its raw SQL (rawsql.SQL) and its webhooks. Runtime adapts
+// (data.Data) and its webhooks. Runtime adapts
 // each to this.
 type Part interface {
 	Install(ctx context.Context, p Installing) error

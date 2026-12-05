@@ -3,14 +3,8 @@ package facets_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
-	"errors"
-	"io"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/status"
@@ -24,15 +18,13 @@ import (
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/store"
 )
 
-// sqlentEnv serves rookery.entities, rookery.schedules and the Sql
-// service of rookery.data over a store.
-func newSqlentEnv(t *testing.T) (*env, *store.Store, *rawsql.SQL) {
+// newEntEnv serves rookery.entities and rookery.schedules over a store.
+func newEntEnv(t *testing.T) (*env, *store.Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
@@ -43,28 +35,7 @@ func newSqlentEnv(t *testing.T) (*env, *store.Store, *rawsql.SQL) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tb := make([]byte, 4)
-	_, _ = rand.Read(tb)
-	tag := "t" + hex.EncodeToString(tb)
-	sq, err := rawsql.New(rawsql.Options{Pool: st.Pool(), Platform: st, Key: key, RoleTag: tag,
-		Limits: rawsql.Limits{Statement: time.Second, TxTotal: 3 * time.Second, TxIdle: time.Second}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		sq.Close()
-		c := context.Background()
-		rows, err := st.Pool().Query(c, "SELECT rolname FROM pg_roles WHERE rolname LIKE $1", "rookery_"+tag+"_x_%")
-		if err == nil {
-			roles, _ := pgx.CollectRows(rows, pgx.RowTo[string])
-			for _, r := range roles {
-				_, _ = st.Pool().Exec(c, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", r)
-				_, _ = st.Pool().Exec(c, "DROP OWNED BY "+rawsql.QuoteIdent(r)+" CASCADE")
-				_, _ = st.Pool().Exec(c, "DROP ROLE IF EXISTS "+rawsql.QuoteIdent(r))
-			}
-		}
-		st.Close()
-	})
+	t.Cleanup(st.Close)
 	en, err := entities.New(entities.Options{Pool: st.Pool(), Platform: st})
 	if err != nil {
 		t.Fatal(err)
@@ -73,23 +44,11 @@ func newSqlentEnv(t *testing.T) (*env, *store.Store, *rawsql.SQL) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := facets.Deps{Platform: st, Entities: en, Schedules: sc, SQL: sq,
-		Caller: testCaller}
+	d := facets.Deps{Platform: st, Entities: en, Schedules: sc, Caller: testCaller}
 	fs, err := facets.Build(d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sf, err := facets.SqlFacet(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keep []*node.Facet
-	for _, f := range fs {
-		if f.Def.Name != "rookery.data" {
-			keep = append(keep, f)
-		}
-	}
-	fs = append(keep, sf)
 	srv := node.New(node.Options{ID: "rookery"})
 	for _, f := range fs {
 		if _, err := srv.Add(ctx, f); err != nil {
@@ -114,7 +73,7 @@ func newSqlentEnv(t *testing.T) (*env, *store.Store, *rawsql.SQL) {
 		}
 	}
 	e.seen()
-	return e, st, sq
+	return e, st
 }
 
 const (
@@ -124,7 +83,7 @@ const (
 )
 
 func TestEntitiesFacet(t *testing.T) {
-	e, st, _ := newSqlentEnv(t)
+	e, st := newEntEnv(t)
 	ty := e.ty("rookery.entities")
 	var space [16]byte
 	space[0] = 9
@@ -200,7 +159,7 @@ func TestEntitiesFacet(t *testing.T) {
 }
 
 func TestSchedulesFacet(t *testing.T) {
-	e, st, _ := newSqlentEnv(t)
+	e, st := newEntEnv(t)
 	ty := e.ty("rookery.schedules")
 	spec := func(kind string) value.Struct {
 		return ty.MustStruct("JobSpec", map[string]any{"kind": kind, "params": map[string]any{"n": ty.MustUnion("Value", "int", int64(2))}})
@@ -279,119 +238,4 @@ func TestSchedulesFacet(t *testing.T) {
 		map[string]any{"id": created["id"], "job": moSpec("space://01010101010101010101010101010101")}))
 	wantCode(t, "updating schedule to ungranted subject", err, status.PermissionDenied)
 	e.must(mo, "rookery.schedules", "Schedules.remove", created["id"])
-}
-
-func TestSqlFacet(t *testing.T) {
-	e, st, sq := newSqlentEnv(t)
-	ty := e.ty("rookery.data")
-	if err := sq.Provision(e.ctx, "ledger", rawsql.Database{SQL: true, Direct: true}); err != nil {
-		t.Fatal(err)
-	}
-	stmt := func(sql string, params ...any) value.Struct {
-		ps := make([]any, len(params))
-		copy(ps, params)
-		return ty.MustStruct("SqlStatement", map[string]any{"sql": sql, "params": ps})
-	}
-	const led = "plugin:ledger"
-	e.must(led, "rookery.data", "Sql.execute", stmt("CREATE TABLE totals (name text PRIMARY KEY, n bigint)"))
-	n := e.must(led, "rookery.data", "Sql.execute", stmt("INSERT INTO totals VALUES ($1, $2), ('b', 2)",
-		ty.MustUnion("Value", "text", "a"), ty.MustUnion("Value", "int", int64(1))))
-	if n != uint64(2) {
-		t.Fatalf("inserted %v", n)
-	}
-	rows := e.fields("rookery.data", "SqlRows", e.must(led, "rookery.data", "Sql.query", stmt("SELECT name, n FROM totals ORDER BY name")))
-	if len(rows["rows"].([]any)) != 2 || len(rows["columns"].([]any)) != 2 {
-		t.Fatalf("rows %v", rows)
-	}
-	_, err := e.call(ada, "rookery.data", "Sql.query", stmt("SELECT 1"))
-	wantCode(t, "a person", err, status.PermissionDenied)
-	_, err = e.call(led, "rookery.data", "Sql.query", stmt("SELECT * FROM rookery.users"))
-	wantCode(t, "the platform's tables", err, status.PermissionDenied)
-
-	// Stream: columns first, then the rows.
-	cc := e.open(led, "rookery.data", "Sql.stream", stmt("SELECT n FROM totals ORDER BY n"))
-	var items []string
-	for {
-		it, err := cc.Recv(e.ctx)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		name, _ := ty.Variant("SqlItem", it)
-		items = append(items, name)
-	}
-	if strings.Join(items, ",") != "columns,row,row" {
-		t.Fatalf("stream %v", items)
-	}
-
-	// Transact: a step at a time, published on commit.
-	step := func(v string, x any) value.Union { return ty.MustUnion("TxStep", v, x) }
-	tx := e.open(led, "rookery.data", "Sql.transact", nil)
-	send := func(u value.Union) {
-		if err := tx.Send(e.ctx, u); err != nil {
-			t.Fatal(err)
-		}
-	}
-	recv := func() string {
-		it, err := tx.Recv(e.ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		name, _ := ty.Variant("TxResult", it)
-		return name
-	}
-	send(step("begin", ty.MustStruct("TxBegin", map[string]any{})))
-	if r := recv(); r != "begun" {
-		t.Fatal(r)
-	}
-	send(step("execute", stmt("UPDATE totals SET n = n + 10")))
-	if r := recv(); r != "affected" {
-		t.Fatal(r)
-	}
-	send(step("publish", ty.MustStruct("TopicPublish", map[string]any{"topic": "ledger.totals", "payload": ty.MustUnion("Value", "text", "up")})))
-	if r := recv(); r != "published" {
-		t.Fatal(r)
-	}
-	send(step("query", stmt("SELECT sum(n)::bigint FROM totals")))
-	if r := recv(); r != "rows" {
-		t.Fatal(r)
-	}
-	send(step("commit", nil))
-	if r := recv(); r != "committed" {
-		t.Fatal(r)
-	}
-	_ = tx.CloseSend(nil)
-	if info, err := st.Topics().Inspect(e.ctx, "ledger.totals"); err != nil || info.Head == 0 {
-		t.Fatalf("published %+v %v", info, err)
-	}
-	// One that ends without commit rolls back; publishing another's topic
-	// fails the call.
-	tx = e.open(led, "rookery.data", "Sql.transact", nil)
-	send(step("begin", ty.MustStruct("TxBegin", map[string]any{})))
-	recv()
-	send(step("execute", stmt("DELETE FROM totals")))
-	recv()
-	send(step("publish", ty.MustStruct("TopicPublish", map[string]any{"topic": "notes.x", "payload": ty.MustUnion("Value", "null", nil)})))
-	if _, err := tx.Recv(e.ctx); code(err) != status.PermissionDenied {
-		t.Fatalf("another's topic: %v", err)
-	}
-	rows = e.fields("rookery.data", "SqlRows", e.must(led, "rookery.data", "Sql.query", stmt("SELECT count(*)::bigint FROM totals")))
-	if r := rows["rows"].([]any)[0].([]any)[0]; ty.MustUnion("Value", "int", int64(2)).Value != r.(value.Union).Value {
-		t.Fatalf("rolled back: %v", r)
-	}
-
-	// Credentials are an administrator's.
-	_, err = e.call(led, "rookery.data", "Sql.credential", "ledger")
-	wantCode(t, "a plugin's own credential", err, status.PermissionDenied)
-	c1 := e.fields("rookery.data", "SqlCredential", e.must(ada, "rookery.data", "Sql.credential", "ledger"))
-	c2 := e.fields("rookery.data", "SqlCredential", e.must(ada, "rookery.data", "Sql.rotateCredential", "ledger"))
-	if c1["url"] == c2["url"] || c1["role"] != c2["role"] {
-		t.Fatalf("rotated %v %v", c1["role"], c2["role"])
-	}
-	_, err = e.call(ada, "rookery.data", "Sql.credential", "nobody")
-	if code(err) != status.NotFound && code(err) != status.FailedPrecondition {
-		t.Fatalf("no such plugin: %v", err)
-	}
 }

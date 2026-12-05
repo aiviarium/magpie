@@ -46,9 +46,9 @@ var (
 	Access = define("rookery.access", "1.0.0", "rookery.access on node rookery",
 		"Grants of view, use and manage on resources and records, with inheritance, and the caller's own levels.",
 		accessDef)
-	// Data is rows of collections, SQL and live queries.
-	Data = define("rookery.data", "1.0.0", "rookery.data on node rookery",
-		"Rows of the collections plugins declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams; SQL with a bidirectional transaction stream; and database credentials for direct access.",
+	// Data is rows of collections and live queries.
+	Data = define("rookery.data", "2.0.0", "rookery.data on node rookery",
+		"Rows of the collections plugins declare, queried with structured filters, aggregates, history and batches; live queries and change feeds as streams.",
 		dataDef)
 	// Spaces is spaces.
 	Spaces = define("rookery.spaces", "1.0.0", "rookery.spaces on node rookery",

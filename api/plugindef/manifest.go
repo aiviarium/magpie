@@ -19,7 +19,7 @@ import (
 
 // APIVersion is the version of Rookery's plugin API, which a manifest's
 // requires.rookery is a range of.
-const APIVersion = "1.1.0"
+const APIVersion = "1.2.0"
 
 // ErrIncompatibleRookery reports that a plugin manifest requires a newer
 // Rookery plugin API version or capability than this release supports.
@@ -75,8 +75,6 @@ type Entry struct {
 var Permissions = map[string]string{
 	"machines:apply": "run its features as root on the hosts whose profiles list them",
 	"data":           "keep rows in its own collections",
-	"sql":            "run SQL in its own database schema",
-	"sql:direct":     "hand out database credentials for its own schema",
 	"storage":        "keep values in its own storage",
 	"jobs":           "run jobs of its own kinds",
 	"webhooks":       "take webhook deliveries from outside",

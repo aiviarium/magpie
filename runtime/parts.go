@@ -11,7 +11,6 @@ import (
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/hooks"
 	"github.com/aiviarium/rookery/platform/plugins"
-	"github.com/aiviarium/rookery/platform/rawsql"
 	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/settings"
 )
@@ -40,18 +39,6 @@ func (p DataPart) Install(ctx context.Context, in plugins.Installing) error {
 
 func (p DataPart) Uninstall(ctx context.Context, plugin string, purge bool) error {
 	return p.Data.Uninstall(ctx, plugin, purge)
-}
-
-// SQLPart provisions a plugin's Postgres role, schema grants and SQL
-// migrations, as its permissions sql and sql:direct say.
-type SQLPart struct{ SQL *rawsql.SQL }
-
-func (p SQLPart) Install(ctx context.Context, in plugins.Installing) error {
-	return p.SQL.Provision(ctx, in.Plugin, rawsql.Database{SQL: in.Manifest.Allows("sql"), Direct: in.Manifest.Allows("sql:direct")})
-}
-
-func (p SQLPart) Uninstall(ctx context.Context, plugin string, _ bool) error {
-	return p.SQL.Deprovision(ctx, plugin)
 }
 
 // HooksPart records a plugin's webhooks.

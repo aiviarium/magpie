@@ -89,13 +89,12 @@ func newDataEnv(t *testing.T) (*env, *data.Data) {
 }
 
 func TestDataFacetsImplement(t *testing.T) {
-	// With rawsql, so the Sql service has its handlers too.
-	_, st, sq := newSqlentEnv(t)
+	_, st := newEntEnv(t)
 	d, err := data.New(data.Options{Pool: st.Pool(), Platform: st})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, err := facets.Build(facets.Deps{Platform: st, Data: d, SQL: sq, Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
+	fs, err := facets.Build(facets.Deps{Platform: st, Data: d, Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +295,4 @@ func TestDataFacet(t *testing.T) {
 	}
 	_, err = e.open(mo, "rookery.data", "Live.changes", dt.MustStruct("FeedRequest", map[string]any{"collections": []any{coll}})).Response(e.ctx)
 	wantCode(t, "a person's feed", err, status.PermissionDenied)
-	_, err = e.call(board, "rookery.data", "Sql.query", dt.MustStruct("SqlStatement", map[string]any{"sql": "SELECT 1", "params": []any{}}))
-	wantCode(t, "Sql without rawsql", err, status.Unimplemented)
 }
