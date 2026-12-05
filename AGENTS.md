@@ -10,6 +10,7 @@ Magpie is the platform layer on Sparrow: application primitives (collections, en
 
 ## Conventions
 
+- No plan files here. What a change decides goes into the spec in aiviarium/specs, or its planning tree while open, and open work into an issue. CI fails on files such as `plans/`, `PLAN.md` or `STATUS.md`.
 - Commit subjects are short, plain and specific.
 - Commits and pull requests carry no attribution trailers or links to sessions.
 - Tests and fixtures use made-up names, keys and addresses. Secrets never go into argv, logs or the repository.
