@@ -1,0 +1,22 @@
+name: plans
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # Plans go into the spec (aiviarium/specs) or an issue, never here.
+  plans:
+    name: no plan files
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          plans=$(git ls-files | grep -iE '(^|/)(plans|roadmap)/|(^|/)(plan|roadmap)[^/]*\.md$|(^|/)status\.md$' || true)
+          if [ -n "$plans" ]; then
+            echo "::error::Plan files: write what they decide into the spec in aiviarium/specs, and open work as an issue"
+            echo "$plans"
+            exit 1
+          fi
