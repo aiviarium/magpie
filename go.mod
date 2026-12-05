@@ -3,7 +3,7 @@ module github.com/aiviarium/magpie
 go 1.27.0
 
 require (
-	github.com/aiviarium/sparrow/go v0.4.0
+	github.com/aiviarium/sparrow/go v0.5.1
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-webauthn/webauthn v0.18.2

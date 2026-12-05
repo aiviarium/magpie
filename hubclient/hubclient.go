@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/aiviarium/sparrow/go/client"
+	"github.com/aiviarium/sparrow/go/compat"
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/web"
@@ -232,7 +233,10 @@ func (h *Hub) Connect(ctx context.Context) (*client.Conn, error) {
 		return nil, err
 	}
 	conn, err := client.Connect(ctx, client.Options{Base: h.Config.Hub, Tokens: &client.OIDCSource{OIDC: c, Cache: h.Tokens},
-		Pin: pin(h.Config.Pin), Client: web.ClientInfo{Name: "magpie-cli", Version: h.Version}})
+		Pin: pin(h.Config.Pin), Client: web.ClientInfo{Name: "magpie-cli", Version: h.Version},
+		// Named, a hub of another protocol version is refused in words that
+		// say which side to change.
+		Session: session.Config{Client: compat.Self{Name: "magpie", Version: strings.TrimPrefix(h.Version, "v")}}})
 	if errors.Is(err, client.ErrSignedOut) {
 		return nil, errors.New("not signed in: run `magpie login`")
 	}
