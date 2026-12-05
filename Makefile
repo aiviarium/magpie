@@ -96,7 +96,8 @@ dev-hub:
 	$(GO) run ./cmd/devhub $(if $(FRONTEND),-frontend $(FRONTEND))
 
 # The release: magpie for every system, from one Linux machine (no C), and
-# the files install.sh and the upgrader read beside them.
+# the files install.sh and the upgrader read beside them, and the client
+# package as a tarball.
 DIST    ?= dist
 VERSION ?= $(shell git describe --tags --match 'v*' 2>/dev/null | sed 's/^v//')
 COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null)
@@ -111,6 +112,12 @@ dist:
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/magpie-$$os-$$arch$$ext ./cmd/magpie || exit 1; done
 	cp install.sh $(DIST)/
 	$(DIST)/magpie-$(HOST_TARGET) version --json > $(DIST)/release.json
+	@# The client package, @aiviarium/magpie-api, as magpie-api-VERSION.tgz,
+	@# packed from a staging copy (.pack/) with the release's version.
+	mkdir -p .pack/api && cp -R packages/api/. .pack/api/
+	jq --arg v "$$(jq -r .version $(DIST)/release.json)" '.version = $$v | del(.private)' packages/api/package.json > .pack/api/package.json
+	cd .pack/api && npm pack --silent --pack-destination ../../$(DIST) >/dev/null
+	cd $(DIST) && for f in aiviarium-magpie-api-*.tgz; do mv "$$f" "$${f#aiviarium-}"; done
 	cd $(DIST) && sha256sum magpie-* install.sh release.json > SHA256SUMS
 
 sh-check:
