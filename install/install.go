@@ -18,7 +18,9 @@ import (
 	"github.com/aiviarium/sparrow/go/node"
 
 	"github.com/aiviarium/magpie/config"
+	"github.com/aiviarium/magpie/release"
 	"github.com/aiviarium/magpie/replica"
+	"github.com/aiviarium/magpie/upgrade"
 )
 
 // Docker, units and the Bun that runs live documents.
@@ -29,6 +31,9 @@ const (
 	// DatabaseName is the database and its role.
 	DatabaseName = "magpie"
 	ServeUnit    = "magpie-serve.service"
+	// HubUnit runs the hub of --own-hub.
+	HubUnit = "magpie-hub.service"
+
 	// BunVersion is the Bun the install puts in place: the one the
 	// live documents' replica is built and tested with.
 	BunVersion = replica.BunVersion
@@ -41,7 +46,7 @@ const (
 	sealKeyFile     = "seal.key"
 	controllerFile  = "controller.key"
 	linkCredFile    = "link-credential"
-	databaseURLFile = "database-url"
+	DatabaseURLFile = "database-url"
 	postgresPass    = "postgres-password"
 )
 
@@ -61,6 +66,12 @@ func (l Layout) ServerFile() string { return filepath.Join(l.Etc, "server.json")
 
 // Secrets is the secrets directory.
 func (l Layout) Secrets() string { return filepath.Join(l.Data, "secrets") }
+
+// Upgrade is the upgrader's layout of an install with this layout.
+func (l Layout) Upgrade() upgrade.Layout {
+	return upgrade.Layout{Binary: l.Binary, Previous: l.Binary + ".previous", Dir: filepath.Join(filepath.Dir(l.Data), "magpie-upgrade"),
+		RequestDir: filepath.Join(l.Data, "upgrade-request"), ServerFile: l.ServerFile(), UnitDir: l.UnitDir, Socket: config.SocketPath}
+}
 
 // Bun is where Bun goes.
 func (l Layout) Bun() string { return filepath.Join(l.Lib, "bun") }
@@ -89,12 +100,40 @@ type Answers struct {
 	// and group:member@ISSUER.
 	IssuerID                  string
 	AdminGroups, MemberGroups []string
+
+	// OwnHub installs a hub here, from Sparrow's newest release that
+	// suits this Magpie, instead of joining one.
+	OwnHub bool
+	// Host is the name people reach this server at: the hub's and the
+	// sign-in's certificates are for it.
+	Host string
+	// HubPort is the hub's port (default 4443); SignInPort the
+	// sign-in's (default 8443).
+	HubPort, SignInPort int
+	// TLSCert and TLSKey are the operator's certificate and key for the
+	// hub and the sign-in; without them both make their own.
+	TLSCert, TLSKey string
+	// NoSignIn leaves Magpie's own sign-in off; OIDCIssuer is then the
+	// issuer the hub trusts instead, named IssuerID.
+	NoSignIn   bool
+	OIDCIssuer string
 }
 
 // Defaults fills in what has a default.
 func (a *Answers) Defaults() {
 	if a.PostgresPort == 0 {
 		a.PostgresPort = 5434
+	}
+	if a.OwnHub {
+		if a.HubPort == 0 {
+			a.HubPort = 4443
+		}
+		if a.SignInPort == 0 {
+			a.SignInPort = 8443
+		}
+		if a.IssuerID == "" && a.signIn() {
+			a.IssuerID = a.Host
+		}
 	}
 	if a.IssuerID != "" {
 		if len(a.AdminGroups) == 0 {
@@ -132,6 +171,11 @@ type Options struct {
 	// Linked reports the server's state once it runs (default: ask the
 	// local socket).
 	Linked func(ctx context.Context) (*Status, error)
+	// Sparrow is where Sparrow's releases come from (default GitHub).
+	Sparrow *release.Source
+	// Invite makes the first administrator's invite (default: ask the
+	// local socket).
+	Invite func(ctx context.Context) (string, time.Time, error)
 
 	// root is the owner of root's directories (tests run unprivileged).
 	root *[2]int
@@ -151,7 +195,9 @@ type Installer struct {
 	sys  System
 	out  io.Writer
 
-	binaryChanged, unitsChanged bool
+	binaryChanged, unitsChanged, hubChanged bool
+	// hubPin is the own hub's hex SPKI pin, read from its addr file.
+	hubPin string
 }
 
 // Problem is something to fix before the install can run.
@@ -207,6 +253,9 @@ func Run(ctx context.Context, o Options) error {
 		fmt.Fprintf(i.out, "%s (%s)\n", detail, round(time.Since(t)))
 	}
 	fmt.Fprintf(i.out, "\nMagpie is installed (%s). Its state: magpie server status\n", round(time.Since(start)))
+	if i.a.OwnHub {
+		i.printLogin()
+	}
 	return nil
 }
 
@@ -221,7 +270,9 @@ func round(d time.Duration) string {
 func (i *Installer) check() error {
 	var probs ProblemsError
 	add := func(what, fix string) { probs = append(probs, Problem{what, fix}) }
-	if i.a.Hub == "" {
+	if i.a.OwnHub {
+		i.checkOwnHub(add)
+	} else if i.a.Hub == "" {
 		add("no hub to join", "pass --hub LINK, the hub's sparrow://node link with id=magpie and pin=")
 	} else if l, err := client.ParseNodeLink(i.a.Hub); err != nil {
 		add("--hub: "+err.Error(), "pass the hub's sparrow://node link with url=, id=magpie and pin=")
@@ -256,7 +307,14 @@ func (i *Installer) check() error {
 
 func (i *Installer) printPlan(steps []step) {
 	fmt.Fprintf(i.out, "Magpie %s would be installed with:\n\n", i.o.Version)
-	fmt.Fprintf(i.out, "  hub        %s\n", i.link.URL)
+	if i.a.OwnHub {
+		fmt.Fprintf(i.out, "  hub        installed here, %s:%d\n", i.a.Host, i.a.HubPort)
+		if i.a.signIn() {
+			fmt.Fprintf(i.out, "  sign-in    Magpie's own, %s\n", i.a.signInIssuer())
+		}
+	} else {
+		fmt.Fprintf(i.out, "  hub        %s\n", i.link.URL)
+	}
 	if i.a.Postgres() {
 		fmt.Fprintf(i.out, "  postgres   127.0.0.1:%d, in Docker\n", i.a.PostgresPort)
 	} else {

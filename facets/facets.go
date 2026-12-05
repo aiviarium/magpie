@@ -78,6 +78,8 @@ type Deps struct {
 	// Accounts serves magpie.accounts: Magpie's own sign-in, while it is
 	// on.
 	Accounts *signin.Issuer
+	// Server serves magpie.server.
+	Server *Server
 	// AdminGroups are the hub's groups whose members administer Magpie
 	// (server.json's access.admins), beside the built-in admins group and
 	// the issuer's admin group.
@@ -115,6 +117,7 @@ var builders = []struct {
 	{"magpie.jobs", buildJobs},
 	{"magpie.notify", buildNotify},
 	{"magpie.secrets", buildSecrets},
+	{"magpie.server", buildServer},
 	{"magpie.settings", buildSettings},
 	{"magpie.spaces", buildSpaces},
 	{"magpie.storage", buildStorage},

@@ -283,7 +283,7 @@ func TestInstallJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Hub.Link != hubLink || c.Hub.KeyFile != filepath.Join(e.layout.Secrets(), controllerFile) || c.Documents.Bun != e.layout.Bun() ||
-		c.Database.URLFile != filepath.Join(e.layout.Secrets(), databaseURLFile) || len(c.Access.Admins) != 1 || c.Access.Admins[0] != hubtest.AdminGroup {
+		c.Database.URLFile != filepath.Join(e.layout.Secrets(), DatabaseURLFile) || len(c.Access.Admins) != 1 || c.Access.Admins[0] != hubtest.AdminGroup {
 		t.Fatalf("server.json: %+v", c)
 	}
 	unit, err := os.ReadFile(filepath.Join(e.layout.UnitDir, ServeUnit))
@@ -295,7 +295,7 @@ func TestInstallJoin(t *testing.T) {
 			t.Errorf("the unit lacks %q:\n%s", w, unit)
 		}
 	}
-	for _, f := range []string{sealKeyFile, controllerFile, linkCredFile, databaseURLFile, postgresPass} {
+	for _, f := range []string{sealKeyFile, controllerFile, linkCredFile, DatabaseURLFile, postgresPass} {
 		if fi, err := os.Stat(filepath.Join(e.layout.Secrets(), f)); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("secret %s: %v %v", f, fi, err)
 		}
@@ -373,7 +373,7 @@ func TestInstallOwnDatabase(t *testing.T) {
 	if unit, _ := os.ReadFile(filepath.Join(e.layout.UnitDir, ServeUnit)); strings.Contains(string(unit), "docker") {
 		t.Errorf("the unit waits for Docker:\n%s", unit)
 	}
-	for _, f := range []string{postgresPass, databaseURLFile} {
+	for _, f := range []string{postgresPass, DatabaseURLFile} {
 		if _, err := os.Stat(filepath.Join(e.layout.Secrets(), f)); err == nil {
 			t.Errorf("made %s without Postgres", f)
 		}

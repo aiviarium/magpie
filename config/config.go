@@ -4,16 +4,20 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/aiviarium/sparrow/go/client"
 	"github.com/aiviarium/sparrow/go/names"
+	"github.com/aiviarium/sparrow/go/node"
 )
 
 // Paths of an installed server.
@@ -65,6 +69,20 @@ type Hub struct {
 	// LinkCredentialFile is node magpie's link credential, made on first
 	// start (default DataDir/secrets/link-credential).
 	LinkCredentialFile string `json:"linkCredentialFile,omitempty"`
+	// TLSPin is the hex SHA-256 of the hub's SubjectPublicKeyInfo, which
+	// replaces the check of its certificate chain: the hub of --own-hub
+	// with its self-signed certificate, whose key stays.
+	TLSPin string `json:"tlsPin,omitempty"`
+}
+
+// DialOptions are the options to dial the hub of link with.
+func (h Hub) DialOptions(link *client.NodeLink) node.DialOptions {
+	o := link.DialOptions()
+	if pin, err := hex.DecodeString(h.TLSPin); err == nil && len(pin) == 32 {
+		o.TLSConfig = client.PinnedTLS(pin)
+		o.HTTPClient = &http.Client{Transport: &http.Transport{TLSClientConfig: client.PinnedTLS(pin)}}
+	}
+	return o
 }
 
 // Access names the hub's groups that use and manage Magpie.

@@ -3978,6 +3978,94 @@ export namespace accounts {
   }
 }
 
+// ---- magpie.server@1
+
+/** The server itself: the version it runs, the newest release, and upgrades to it with rollback. */
+export namespace server {
+  /** Why an upgrade to a release would be refused without force. */
+  export interface ReleaseBlocker {
+    /** What would break and what to do, in a sentence for people. */
+    message: string
+  }
+
+  /** What the last look at the release source found. */
+  export interface ReleaseCheck {
+    /** Where releases come from, such as github.com/aiviarium/magpie. */
+    source: string
+    /** The version of the newest release, such as 0.2.0. Absent before the first check, and when the last check failed. */
+    latest?: string
+    /** A link to that release's notes. */
+    notes?: string
+    /** When the source was last read. */
+    checkedAt?: Date
+    /** Why the last check failed, when it did. */
+    problem?: string
+    /** Whether latest is newer than the version the server runs. A version that is not a release, such as dev, is never behind. */
+    newer: boolean
+    /** When latest is newer: what refuses an upgrade to it without force, such as a release without a manifest to check. */
+    blockers?: ReleaseBlocker[]
+  }
+
+  /** How the last upgrade of the server is. Readers treat values they don't know as failed. */
+  export type UpgradeState = "running" | "restarting" | "done" | "rolledBack" | "failed"
+
+  /** The last upgrade of the server, which goes on across the restart it makes. */
+  export interface Upgrade {
+    /** Its id, which names it in the upgrade unit's log. */
+    id: string
+    /** How it is. */
+    state: UpgradeState
+    /** The version the server ran before. */
+    from: string
+    /** The version it moved, or tried to move, to. */
+    to: string
+    /** When the state last changed. */
+    at: Date
+    /** What went wrong, or what happened last. */
+    message?: string
+    /** The job that asked for it, when a call did. */
+    job?: JobId
+  }
+
+  /** Which release to upgrade to. */
+  export interface UpgradeRequest {
+    /** A release's version, such as 0.2.1 or v0.2.1. Without one, the newest release, which has to be newer than the version that runs. A version is taken even when it is older: that is how to go back. */
+    version?: string
+    /** Upgrade even when the release has blockers. */
+    force?: boolean
+  }
+
+  /** The server and what is newer than it. */
+  export interface ServerInfo {
+    /** The version of the magpie program the server runs, such as 0.1.0, or dev. */
+    version: string
+    /** The operating system it runs on, such as linux. */
+    os: string
+    /** Its architecture, such as amd64 or arm64. */
+    arch: string
+    /** The newest release its release source offers. Checked on a schedule, and on request. */
+    release: ReleaseCheck
+    /** Whether the server upgrades itself to a newer release when it finds one. Off unless an administrator turns it on. */
+    autoUpgrade: boolean
+    /** The last upgrade of the server. Absent when no upgrade ran. */
+    upgrade?: Upgrade
+    /** Whether the server has the upgrade unit `magpie server install` puts in place. */
+    canUpgrade: boolean
+  }
+
+  /** Every method, by Service.method. */
+  export interface Methods {
+    /** The version the server runs, and what the last release check found. */
+    "Server.status": { input: null; output: ServerInfo; kind: "unary" }
+    /** Reads the release source now, and answers what it found. */
+    "Server.checkRelease": { input: null; output: ServerInfo; kind: "unary" }
+    /** Turns upgrading the server by itself on or off. */
+    "Server.setAutoUpgrade": { input: boolean; output: ServerInfo; kind: "unary" }
+    /** Upgrades the server to a release: fetches it, checks it against the release's SHA256SUMS and their signature, dumps the database when Magpie runs it, replaces the program keeping the one before, restarts and rolls back the program and the database if the new one does not come up healthy. The job streams its log until the server restarts, which ends it; status then answers how the upgrade came out. */
+    "Server.upgrade": { input: UpgradeRequest; output: JobRef; kind: "unary" }
+  }
+}
+
 /** The methods of every interface here, by interface name. */
 export interface Interfaces {
   "magpie.access": access.Methods
@@ -4000,6 +4088,7 @@ export interface Interfaces {
   "magpie.audit": audit.Methods
   "magpie.users": users.Methods
   "magpie.accounts": accounts.Methods
+  "magpie.server": server.Methods
 }
 
 /** What describes an interface at run time. */
@@ -4350,6 +4439,17 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Me.credentials": { kind: "unary", level: "use", idempotent: true },
       "Me.removeCredential": { kind: "unary", level: "use", idempotent: true },
       "Me.addCredentialLink": { kind: "unary", level: "use", idempotent: false },
+    },
+  },
+  "magpie.server": {
+    name: "magpie.server",
+    version: "1.0.0",
+    hash: "013c1cf6a05142a8d0f23ed7ee1f299f994dcf1d82aaf2d25bd7b5f1a5a1e46c86",
+    methods: {
+      "Server.status": { kind: "unary", level: "use", idempotent: true },
+      "Server.checkRelease": { kind: "unary", level: "manage", idempotent: false },
+      "Server.setAutoUpgrade": { kind: "unary", level: "manage", idempotent: false },
+      "Server.upgrade": { kind: "unary", level: "manage", idempotent: false },
     },
   },
 }

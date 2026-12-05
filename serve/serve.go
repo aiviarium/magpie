@@ -41,10 +41,12 @@ import (
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/parts"
 	"github.com/aiviarium/magpie/pg/store"
+	"github.com/aiviarium/magpie/release"
 	"github.com/aiviarium/magpie/replica"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
 	"github.com/aiviarium/magpie/slicectl"
+	"github.com/aiviarium/magpie/upgrade"
 )
 
 // Options configure Run.
@@ -61,6 +63,9 @@ type Options struct {
 	// Hub tunes the slice controller: its intervals and Session. Its
 	// other fields are filled in.
 	Hub slicectl.Options
+	// Upgrade is the upgrade unit's channel; nil for a server that cannot
+	// upgrade itself, such as in tests.
+	Upgrade *upgrade.Channel
 	// ReplicaEnv is added to the live documents' replica's environment,
 	// such as its tuning in tests.
 	ReplicaEnv []string
@@ -127,7 +132,10 @@ func Run(ctx context.Context, o Options) error {
 			return err
 		}
 	}
-	hubFacets, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Accounts: s.issuer, Log: log}))
+	server := &facets.Server{Version: strings.TrimPrefix(o.Version, "v"), Source: release.Source{Repo: c.Release.Repo, URL: c.Release.URL},
+		Upgrade: o.Upgrade}
+	hubDeps := p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Accounts: s.issuer, Server: server, Log: log})
+	hubFacets, err := facets.Build(hubDeps)
 	if err != nil {
 		return err
 	}
@@ -135,7 +143,7 @@ func Run(ctx context.Context, o Options) error {
 	ho.Connect = o.Connect
 	if ho.Connect == nil {
 		ho.Connect = func(ctx context.Context, n *node.Node, _ bool) error {
-			return n.Dial(ctx, link.URL, link.DialOptions())
+			return n.Dial(ctx, link.URL, c.Hub.DialOptions(link))
 		}
 	}
 	ho.Key, ho.Audience = ctlKey, keyauth.Audience(link.URL)
@@ -178,6 +186,12 @@ func Run(ctx context.Context, o Options) error {
 	for name, f := range signInWork {
 		start(name, f)
 	}
+	start("jobs", st.Jobs().Work)
+	if o.Upgrade != nil {
+		// Only a server that can upgrade reads the release source on a
+		// schedule; tests and the dev host do not.
+		start("releases", func(ctx context.Context) error { facets.WatchReleases(ctx, hubDeps); return nil })
+	}
 	if err := replica.CheckBun(c.Documents.Bun); err != nil {
 		s.documents = err.Error()
 		log.Warn("live documents are off: the live methods of magpie.documents answer unavailable", "why", err)
@@ -188,7 +202,7 @@ func Run(ctx context.Context, o Options) error {
 		start("replica", r.Run)
 	}
 	if o.SocketPath != "" {
-		local, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: LocalCaller, Log: log}))
+		local, err := facets.Build(p.Deps(facets.Deps{Platform: st, Caller: LocalCaller, Server: server, Log: log}))
 		if err != nil {
 			return err
 		}

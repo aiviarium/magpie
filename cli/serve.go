@@ -8,6 +8,7 @@ import (
 
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/serve"
+	"github.com/aiviarium/magpie/upgrade"
 )
 
 func runServe(ctx context.Context, e *Env, args []string) error {
@@ -28,5 +29,6 @@ func runServe(ctx context.Context, e *Env, args []string) error {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(e.Stderr, nil))
-	return serve.Run(ctx, serve.Options{Config: c, Version: e.Version, SocketPath: *socket, LocalUIDs: uids, Log: log})
+	ch := upgrade.DefaultChannel()
+	return serve.Run(ctx, serve.Options{Config: c, Version: e.Version, SocketPath: *socket, LocalUIDs: uids, Upgrade: &ch, Log: log})
 }
