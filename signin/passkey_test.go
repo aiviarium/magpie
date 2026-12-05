@@ -128,8 +128,11 @@ func TestPasskeys(t *testing.T) {
 	if err != nil || len(creds) != 1 || creds[0].Kind != "passkey" {
 		t.Fatalf("credentials: %+v %v", creds, err)
 	}
-	if code, _ := key.register(e.browser(), in.Link, "Bo Again"); code != 404 {
-		t.Fatalf("a used invite: %d", code)
+	usedPath, usedToken, _ := strings.Cut(in.Link, "#")
+	used := e.browser()
+	_, usedPage := used.get(usedPath)
+	if res, _ := used.post("/invite/open", usedPage, url.Values{"token": {usedToken}}); res.StatusCode != 404 {
+		t.Fatalf("a used invite: %d", res.StatusCode)
 	}
 
 	// The code flow, from a browser with no session.

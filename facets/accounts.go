@@ -201,12 +201,12 @@ func (f *accountsFacet) remove(ctx context.Context, call *session.ServerCall, c 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.change(ctx, c, "remove", id, nil, func() (signin.Account, error) {
-		return signin.Account{}, f.d.Accounts.Remove(ctx, id)
-	}); err != nil {
+	if err := needAdmin(c); err != nil {
 		return nil, err
 	}
-	return nil, nil
+	err = f.d.Accounts.Remove(ctx, id)
+	f.audit(ctx, c, "magpie.accounts.remove", "user://"+hex.EncodeToString(id[:]), nil, err)
+	return nil, f.notFound(id, err)
 }
 
 // own is the caller's account.
