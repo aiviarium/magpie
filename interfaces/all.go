@@ -124,7 +124,7 @@ var (
 		"The rookery program the server runs, for each system it holds, which hosts fetch to update their rookeryd, and whether they do so as they link.",
 		releaseDef)
 	// Server is the server itself: its version and what is newer.
-	Server = define("rookery.server", "1.1.0", "rookery.server on node rookery",
+	Server = define("rookery.server", "1.2.0", "rookery.server on node rookery",
 		"The server itself: the version of the rookery program it runs, the newest release its release source offers, whether it upgrades itself, and upgrading it.",
 		serverDef)
 	// Web is the web build the hub serves.
