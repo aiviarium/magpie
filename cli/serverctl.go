@@ -99,7 +99,7 @@ func dialPeer(ctx context.Context, e *Env, local bool, socket string) (*peer, er
 		if err := n.Connect(ctx, conn, false); err != nil {
 			return nil, err
 		}
-		return &peer{s: n.Session(), close: n.Close}, nil
+		return checked(e, &peer{s: n.Session(), close: n.Close})
 	}
 	c, err := hubclient.LoadConfig()
 	if err != nil {
@@ -114,7 +114,16 @@ func dialPeer(ctx context.Context, e *Env, local bool, socket string) (*peer, er
 	if err != nil {
 		return nil, err
 	}
-	return &peer{s: conn.Session, close: conn.Close}, nil
+	return checked(e, &peer{s: conn.Session, close: conn.Close})
+}
+
+// checked is p once the server's interfaces suit this command line.
+func checked(e *Env, p *peer) (*peer, error) {
+	if err := checkServer(e, p.s); err != nil {
+		p.close()
+		return nil, err
+	}
+	return p, nil
 }
 
 func (p *peer) call(ctx context.Context, method string, in any) (any, *sval.Types, error) {
