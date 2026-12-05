@@ -176,3 +176,63 @@ export default definePlugin({
 		t.Fatalf("got %v", err)
 	}
 }
+
+// What the worker's own checks have to stop, tried the ways around them
+// (the jail is the second wall; the jail's tests are in jail_test.go).
+func TestSandboxRefusesTheBypasses(t *testing.T) {
+	s := sandbox(t)
+	s.Timeout = 3 * time.Second
+	const head = `import { definePlugin } from "@rookery/sdk"` + "\n"
+	const tail = "\nexport default definePlugin({})"
+	for name, body := range map[string]string{
+		"Function constructor":    `(() => {}).constructor("return 1")()`,
+		"computed Bun":            `(globalThis as any)["Bu" + "n"].spawnSync(["true"])`,
+		"self.Bun":                `(self as any).Bun.file("/etc/hostname").text()`,
+		"getBuiltinModule":        `process.getBuiltinModule("node:child_process").spawnSync("true")`,
+		"dynamic import by parts": `const m = await import("node:" + "fs"); m.readFileSync("/etc/hostname")`,
+		"network":                 `await fetch("http://192.0.2.1/")`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := s.Read(context.Background(), writePlugin(t, head+body+tail)); err == nil {
+				t.Fatal("the definition was evaluated")
+			}
+		})
+	}
+	t.Run("link to a host file", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "secret.ts")
+		if err := os.WriteFile(outside, []byte(`export const secret = "host file"`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := writePlugin(t, head+`import { secret } from "./linked"`+"\nexport default definePlugin({ features: [{ id: \"x\", label: secret }] as never })")
+		if err := os.Symlink(outside, filepath.Join(dir, "linked.ts")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := s.Read(context.Background(), dir)
+		if err == nil || !strings.Contains(err.Error(), "outside the plugin's folder") {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("link to a directory", func(t *testing.T) {
+		dir := writePlugin(t, head+`export default definePlugin({})`)
+		if err := os.Symlink("/etc", filepath.Join(dir, "etc")); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Read(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "outside the plugin's folder") {
+			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+// The plugin's folder is read-only in the jail, and its files stay as they were.
+func TestSandboxLeavesTheFolderAlone(t *testing.T) {
+	s := sandbox(t)
+	dir := writePlugin(t, engine)
+	before, _ := os.ReadDir(dir)
+	if _, _, err := s.Read(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadDir(dir)
+	if len(before) != len(after) {
+		t.Fatalf("%v then %v", before, after)
+	}
+}
