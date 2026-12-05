@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -622,13 +625,118 @@ func TestMessagesWatch(t *testing.T) {
 			t.Fatalf("after retention: %s", kind)
 		}
 	}
-	// Losing access ends the watch at the next change.
+	// Losing access drops the conversation at the next change, and the watch ends, as it has no other.
 	if err := e.st.Access().Revoke(e.ctx, messages.SpaceURI(e.project), mo); err != nil {
 		t.Fatal(err)
 	}
 	e.mustPost(ada, id, "After the revoke", nil)
-	if _, err := cc.Recv(ctx); code(err) != status.NotFound {
-		t.Fatalf("the watch after the revoke: %v", err)
+	if kind, v := next(); kind != "dropped" || v != id {
+		t.Fatalf("the watch after the revoke: %s %v", kind, v)
+	}
+	if _, err := cc.Recv(ctx); err != io.EOF {
+		t.Fatalf("the watch after its last conversation is dropped: %v", err)
+	}
+}
+
+// One conversation that is gone or forbidden is dropped and reported, and the others keep streaming.
+func TestMessagesWatchDrops(t *testing.T) {
+	e := newMessageEnv(t)
+	mt := e.mt
+	mk := func(name string) any {
+		return e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))["id"]
+	}
+	keep, doomed := mk("keep"), mk("doomed")
+	missing := value.UUID{0xde, 0xad}
+	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
+	defer cancel()
+	from := func(c any) any { return mt.MustStruct("WatchFrom", map[string]any{"conversation": c}) }
+	cc := e.env.open(mo, "rookery.messages", "Messages.watch", []any{from(missing), from(keep), from(doomed)})
+	next := func() (string, any) {
+		t.Helper()
+		v, err := cc.Recv(ctx)
+		if err != nil {
+			t.Fatalf("the watch: %v", err)
+		}
+		return mt.Variant("ConversationEvent", v)
+	}
+	// A conversation that is not there is dropped at once.
+	if kind, v := next(); kind != "dropped" || v != missing {
+		t.Fatalf("a missing conversation: %s %v", kind, v)
+	}
+	e.mustPost(ada, keep, "Still here", nil)
+	if kind, v := next(); kind != "message" || e.msg(v)["body"] != "Still here" {
+		t.Fatalf("after the drop: %s %v", kind, v)
+	}
+	// One deleted meanwhile is dropped too, and the other goes on.
+	e.must(ada, "rookery.messages", "Conversations.deleteConversation", doomed)
+	e.mustPost(ada, keep, "And here", nil)
+	var kinds []string
+	for len(kinds) < 2 {
+		kind, v := next()
+		if kind == "message" && e.msg(v)["body"] != "And here" {
+			t.Fatalf("a message of the deleted conversation: %v", v)
+		}
+		kinds = append(kinds, kind)
+	}
+	slices.Sort(kinds)
+	if !slices.Equal(kinds, []string{"dropped", "message"}) {
+		t.Fatalf("after the delete: %v", kinds)
+	}
+	// The one left carries on.
+	e.mustPost(ada, keep, "Last", nil)
+	if kind, v := next(); kind != "message" || e.msg(v)["body"] != "Last" {
+		t.Fatalf("at the end: %s %v", kind, v)
+	}
+}
+
+// Catch-up reads in the order of changes across conversations, in more than one batch.
+func TestMessagesWatchCatchUpOrder(t *testing.T) {
+	e := newMessageEnv(t)
+	mt := e.mt
+	mk := func(name string) [16]byte {
+		return [16]byte(e.conv(e.must(ada, "rookery.messages", "Conversations.createChannel",
+			mt.MustStruct("CreateChannel", map[string]any{"space": value.UUID(e.project), "name": name})))["id"].(value.UUID))
+	}
+	a, b := mk("alpha"), mk("beta")
+	var order [][16]byte
+	for n := range 530 {
+		// Runs of different lengths, so that a batch ends in the middle of one.
+		c := a
+		if (n/7)%2 == 1 {
+			c = b
+		}
+		if _, err := e.ms.Post(e.ctx, messages.Post{Conversation: c, Body: fmt.Sprint(n), By: ada}); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, c)
+	}
+	var got [][16]byte
+	var bodies []string
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	check := func(context.Context, [16]byte) error { return nil }
+	err := e.ms.Watch(ctx, []messages.Cursor{{Conversation: a}, {Conversation: b}}, mo, check, func(ev messages.Event) error {
+		if ev.Message == nil {
+			return nil
+		}
+		got = append(got, ev.Message.Conversation)
+		bodies = append(bodies, ev.Message.Body)
+		if len(got) == len(order) {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the watch: %v", err)
+	}
+	for n, body := range bodies {
+		if body != fmt.Sprint(n) || got[n] != order[n] {
+			t.Fatalf("change %d came as %q in %x", n, body, got[n])
+		}
+	}
+	if len(bodies) != len(order) {
+		t.Fatalf("%d of %d changes", len(bodies), len(order))
 	}
 }
 

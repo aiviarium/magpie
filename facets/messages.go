@@ -7,6 +7,7 @@ import (
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
+	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/rookery/interfaces"
@@ -610,26 +611,30 @@ func (f *messagesFacet) watch(ctx context.Context, call *session.ServerCall, c c
 		if err != nil {
 			return nil, err
 		}
-		conv, _, err := f.convIn(ctx, c, m["conversation"], api.LevelView)
-		if err != nil {
-			return nil, err
+		// A conversation that is not there, or not readable, is dropped by the watch and reported: the check below
+		// finds that out, so that the others are watched all the same.
+		id, ok := uuidIn(m["conversation"])
+		if !ok {
+			return nil, invalid("a conversation's id is a UUID")
 		}
-		cur := messages.Cursor{Conversation: conv.ID, Now: true}
+		cur := messages.Cursor{Conversation: id, Now: true}
 		if v, ok := m["version"].(uint64); ok {
 			cur.After, cur.Now = int64(min(v, 1<<62)), false
 		}
 		cursors = append(cursors, cur)
 	}
-	// Each wake checks that the caller may still read every one of them.
+	// Each wake checks that the caller may still read each of them. One they may not is gone for the watch, and
+	// only for it.
 	levels := make(map[[16]byte]api.Level, len(cursors))
-	check := func(ctx context.Context) error {
-		for _, cur := range cursors {
-			_, l, err := f.conv(ctx, c, cur.Conversation, api.LevelView)
-			if err != nil {
-				return err
-			}
-			levels[cur.Conversation] = l
+	check := func(ctx context.Context, id [16]byte) error {
+		_, l, err := f.conv(ctx, c, id, api.LevelView)
+		if code(err) == status.NotFound {
+			return messages.ErrGone
 		}
+		if err != nil {
+			return err
+		}
+		levels[id] = l
 		return nil
 	}
 	err = f.d.Messages.Watch(ctx, cursors, c.by(), check, func(ev messages.Event) error {
@@ -643,6 +648,8 @@ func (f *messagesFacet) watch(ctx context.Context, call *session.ServerCall, c c
 				return err
 			}
 			out = f.t.MustUnion("ConversationEvent", "conversation", conv)
+		case ev.Dropped != nil:
+			out = f.t.MustUnion("ConversationEvent", "dropped", value.UUID(*ev.Dropped))
 		default:
 			out = f.t.MustUnion("ConversationEvent", "removed", value.UUID(*ev.Removed))
 		}

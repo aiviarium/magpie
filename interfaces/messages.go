@@ -107,7 +107,8 @@ func messagesDef(b *Builder) {
 	event := b.Union(147, "ConversationEvent", "A change in a watched conversation.",
 		V("message", message, "A message posted, edited, deleted or reacted to."),
 		V("conversation", conv, "The conversation changed, or how far the caller has read it."),
-		V("removed", msgId, "A message removed for good, by retention."))
+		V("removed", msgId, "A message removed for good, by retention."),
+		V("dropped", convId, "A conversation the watch no longer follows: it was deleted, or the caller may no longer read it. The watch goes on with the others, and ends when none is left."))
 	inboxEvent := b.Union(148, "InboxEvent", "A change in the caller's conversations.",
 		V("snapshot", List(conv), "Every conversation the caller may read when the stream starts."),
 		V("changed", conv, "A conversation that changed, is new, or whose read state moved."),

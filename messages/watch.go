@@ -26,16 +26,27 @@ type Event struct {
 	Conversation *Conversation
 	// Removed is a message removed for good.
 	Removed *[16]byte
+	// Dropped is a conversation the watch no longer follows: it was deleted,
+	// or the watcher may no longer read it. The others go on.
+	Dropped *[16]byte
 }
+
+// ErrGone is what a watch's check answers for a conversation that the
+// watcher can no longer read, or that is not there: the watch drops it and
+// goes on with the others. Any other error ends the watch.
+var ErrGone = errors.New("the conversation is gone or not readable")
 
 // watchBatch is the most changes a watch reads at once.
 const watchBatch = 500
 
-// Watch sends each change in the cursors' conversations, until ctx ends or
-// check or send fails. check runs on every wake, before changes are read,
-// so a watcher who lost access learns nothing more. Of the read changes,
-// only viewer's own are sent: how far they have read.
-func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, check func(ctx context.Context) error, send func(Event) error) error {
+// Watch sends each change in the cursors' conversations, until ctx ends,
+// every conversation is dropped, or check or send fails. check runs for each
+// conversation on every wake, before changes are read, so a watcher who lost
+// access learns nothing more of it. A conversation that is gone, which check
+// answers with ErrGone for or that is deleted meanwhile, is dropped and
+// reported as a Dropped event; the others keep streaming. Of the read
+// changes, only viewer's own are sent: how far they have read.
+func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, check func(ctx context.Context, conversation [16]byte) error, send func(Event) error) error {
 	if len(cursors) == 0 || len(cursors) > MaxWatch {
 		return fmt.Errorf("a watch follows 1 to %d conversations: %w", MaxWatch, api.ErrInvalid)
 	}
@@ -43,13 +54,19 @@ func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, c
 	defer cancel()
 	wake := m.wake(ctx)
 	after := make(map[[16]byte]int64, len(cursors))
+	// drop stops following a conversation and tells the watcher.
+	drop := func(conv [16]byte) error {
+		delete(after, conv)
+		return send(Event{Dropped: &conv})
+	}
 	for _, c := range cursors {
 		after[c.Conversation] = c.After
 		if c.Now {
 			var v int64
 			err := m.q(ctx).QueryRow(ctx, "SELECT version FROM rookery.conversations WHERE id = $1", c.Conversation).Scan(&v)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("no such conversation: %w", api.ErrNotFound)
+				// Not there: the check drops it below as gone, and nothing is read for it before.
+				continue
 			}
 			if err != nil {
 				return err
@@ -58,17 +75,36 @@ func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, c
 		}
 	}
 	for {
-		if err := check(ctx); err != nil {
-			return err
+		// Dropped in the order of the cursors, so a watcher sees the same drops in the same order.
+		for _, c := range cursors {
+			if _, ok := after[c.Conversation]; !ok {
+				continue
+			}
+			err := check(ctx, c.Conversation)
+			if errors.Is(err, ErrGone) {
+				if err := drop(c.Conversation); err != nil {
+					return err
+				}
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if len(after) == 0 {
+			return nil
 		}
 		for {
-			n, err := m.forward(ctx, after, viewer, send)
+			n, err := m.forward(ctx, after, viewer, send, drop)
 			if err != nil {
 				return err
 			}
 			if n < watchBatch {
 				break
 			}
+		}
+		if len(after) == 0 {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -88,7 +124,7 @@ type change struct {
 
 // forward sends the changes after the cursors and moves them on. It
 // answers how many it read.
-func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer string, send func(Event) error) (int, error) {
+func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer string, send func(Event) error, drop func([16]byte) error) (int, error) {
 	convs := make([][16]byte, 0, len(after))
 	afters := make([]int64, 0, len(after))
 	for id, a := range after {
@@ -131,6 +167,10 @@ func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer
 	sentMsg := map[[16]byte]bool{}
 	sentConv := map[[16]byte]bool{}
 	for _, c := range list {
+		// A conversation dropped earlier in this batch has no more changes to send.
+		if _, ok := after[c.conv]; !ok {
+			continue
+		}
 		after[c.conv] = max(after[c.conv], c.seq)
 		var ev Event
 		switch c.kind {
@@ -149,6 +189,13 @@ func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer
 				continue
 			}
 			conv, err := m.Get(ctx, c.conv)
+			if errors.Is(err, api.ErrNotFound) {
+				// Deleted since the change: the check would say so at the next wake, and this is sooner.
+				if err := drop(c.conv); err != nil {
+					return 0, err
+				}
+				continue
+			}
 			if err != nil {
 				return 0, err
 			}
