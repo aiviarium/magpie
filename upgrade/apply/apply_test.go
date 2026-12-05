@@ -316,7 +316,6 @@ func TestOnlyANewerReleaseUnlessAskedFor(t *testing.T) {
 	}
 }
 
-
 // A release whose SHA256SUMS carries a signature that does not verify is
 // refused before anything is replaced; one without a signature goes on
 // with a warning (the tests above).

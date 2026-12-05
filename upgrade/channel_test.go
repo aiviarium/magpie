@@ -67,4 +67,3 @@ func TestTheRequestChannel(t *testing.T) {
 		t.Fatal("a version that is not one was taken")
 	}
 }
-
