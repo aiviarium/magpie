@@ -3800,6 +3800,16 @@ export namespace users {
     removeAvatar?: boolean
   }
 
+  /** A person to record before they first sign in. */
+  export interface EnsureUser {
+    /** Their principal: user:<subject>@<issuer id>. */
+    principal: Principal
+    /** Their name, until they set their own. */
+    name?: string
+    /** Their email address. */
+    email?: string
+  }
+
   /** Every method, by Service.method. */
   export interface Methods {
     /** The caller, with whether they are an administrator. */
@@ -3814,6 +3824,8 @@ export namespace users {
     "Users.setDisabled": { input: SetDisabled; output: User; kind: "unary" }
     /** Changes the caller's own name, handle, pronouns or picture. */
     "Users.updateMe": { input: ProfileUpdate; output: User; kind: "unary" }
+    /** Makes the record of a person who has not signed in yet, such as someone just invited at their identity provider, so they can be put in groups; their first sign-in finds it by principal. A record that exists is answered as it is. */
+    "Users.ensure": { input: EnsureUser; output: User; kind: "unary" }
     /** The groups. */
     "Groups.groups": { input: null; output: Group[]; kind: "unary" }
     /** Makes a group. */
@@ -4167,7 +4179,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.users": {
     name: "magpie.users",
     version: "1.0.0",
-    hash: "0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18",
+    hash: "017821474b2dff18dd711bd85ea425a05d7b91707f548212a478acb1959a411b51",
     methods: {
       "Users.me": { kind: "unary", level: "use", idempotent: true },
       "Users.list": { kind: "unary", level: "use", idempotent: true },
@@ -4175,6 +4187,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Users.search": { kind: "unary", level: "use", idempotent: true },
       "Users.setDisabled": { kind: "unary", level: "manage", idempotent: true },
       "Users.updateMe": { kind: "unary", level: "use", idempotent: true },
+      "Users.ensure": { kind: "unary", level: "manage", idempotent: true },
       "Groups.groups": { kind: "unary", level: "use", idempotent: true },
       "Groups.createGroup": { kind: "unary", level: "manage", idempotent: false },
       "Groups.deleteGroup": { kind: "unary", level: "manage", idempotent: true },

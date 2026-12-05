@@ -944,4 +944,19 @@ func users(t *testing.T, f api.Facilities) {
 	}
 	must(t, u.RemoveMember(c, ops.ID, second.ID))
 	must(t, u.DeleteGroup(c, ops.ID))
+	// Someone recorded before they sign in keeps their record: asking
+	// again changes nothing, and their first sign-in finds it.
+	_, err = u.Ensure(c, "group:ops", api.Profile{})
+	is(t, err, api.ErrInvalid, "a group is not a person")
+	pat, err := u.Ensure(c, "user:pat@idp.example", api.Profile{Name: "Pat Example", Email: "pat@example.test"})
+	must(t, err)
+	if pat.Name != "Pat Example" || pat.Email != "pat@example.test" || pat.LastSeenAt != nil {
+		t.Fatalf("ensured: %+v", pat)
+	}
+	if again, err := u.Ensure(c, "user:pat@idp.example", api.Profile{Name: "Someone Else"}); err != nil || again.ID != pat.ID || again.Name != "Pat Example" {
+		t.Fatalf("ensured again: %+v %v", again, err)
+	}
+	if seen, err := u.Seen(c, "user:pat@idp.example"); err != nil || seen.ID != pat.ID {
+		t.Fatalf("first sign-in: %+v %v", seen, err)
+	}
 }

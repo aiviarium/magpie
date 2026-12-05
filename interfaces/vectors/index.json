@@ -218,13 +218,13 @@
   {
     "interface": "magpie.users@1",
     "version": "1.0.0",
-    "hash": "0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18",
+    "hash": "017821474b2dff18dd711bd85ea425a05d7b91707f548212a478acb1959a411b51",
     "implementers": "magpie.users on node magpie",
     "vectors": "vectors/magpie.users@1.json",
     "docs": "docs/magpie.users@1.md",
-    "types": 16,
+    "types": 17,
     "services": 2,
-    "methods": 12,
+    "methods": 13,
     "sigils": 0
   }
 ]

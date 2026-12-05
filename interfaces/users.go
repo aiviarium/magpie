@@ -57,13 +57,18 @@ func usersDef(b *Builder) {
 		O("pronouns", String, "New pronouns. Empty takes them away."),
 		O("avatar", BlobId, "A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture."),
 		O("removeAvatar", Bool, "Take the picture away."))
+	ensure := b.Struct(149, "EnsureUser", "A person to record before they first sign in.",
+		F("principal", Principal, "Their principal: user:<subject>@<issuer id>."),
+		O("name", String, "Their name, until they set their own."),
+		O("email", String, "Their email address."))
 	b.Service(0, "Users", "People.").
 		Method(0, "me", Unit, me, "The caller, with whether they are an administrator.", idem).
 		Method(1, "list", query, page, "The people of the installation.", idem).
 		Method(2, "get", UserId, user, "One person.", idem, errs(notFound)).
 		Method(3, "search", search, List(user), "People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view.", idem).
 		Method(4, "setDisabled", disable, user, "Lets a person sign in, or stops them and ends their sessions.", manage, idem, errs(notFound, precondition)).
-		Method(5, "updateMe", profile, user, "Changes the caller's own name, handle, pronouns or picture.", idem, errs(invalid, exists))
+		Method(5, "updateMe", profile, user, "Changes the caller's own name, handle, pronouns or picture.", idem, errs(invalid, exists)).
+		Method(6, "ensure", ensure, user, "Makes the record of a person who has not signed in yet, such as someone just invited at their identity provider, so they can be put in groups; their first sign-in finds it by principal. A record that exists is answered as it is.", manage, idem, errs(invalid))
 	b.Service(1, "Groups", "Groups of people.").
 		Method(10, "groups", Unit, List(group), "The groups.", idem).
 		Method(11, "createGroup", createGroup, group, "Makes a group.", manage, errs(invalid, exists)).
