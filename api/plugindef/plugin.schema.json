@@ -52,7 +52,7 @@
       "description": "What it may do.",
       "type": "array",
       "items": {
-        "enum": ["machines:apply", "data", "storage", "jobs", "webhooks", "secrets:read", "hosts:view", "people:view"]
+        "enum": ["machines:apply", "data", "storage", "jobs", "secrets:read", "hosts:view", "people:view"]
       }
     }
   }

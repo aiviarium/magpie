@@ -868,3 +868,11 @@ func (f *sourcesFacet) watchEvents(ctx context.Context, call *session.ServerCall
 	}
 	return nil, err
 }
+
+func anyStrings(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}

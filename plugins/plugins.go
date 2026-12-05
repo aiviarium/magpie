@@ -723,27 +723,6 @@ func jobFailure(err error) error {
 	return err
 }
 
-// EnqueueWebhook enqueues the job a plugin's webhook names, with the
-// delivery as its params, as the plugin.
-func (m *Manager) EnqueueWebhook(ctx context.Context, plugin, name string, params api.Values) (api.Job, error) {
-	rec, err := m.o.Store.Get(ctx, plugin)
-	if err != nil {
-		return api.Job{}, err
-	}
-	_, def, err := rec.Decode()
-	if err != nil {
-		return api.Job{}, err
-	}
-	w, ok := def.Webhook(name)
-	if !ok {
-		return api.Job{}, fmt.Errorf("plugin %s has no webhook %s: %w", plugin, name, api.ErrNotFound)
-	}
-	if !rec.Enabled {
-		return api.Job{}, fmt.Errorf("plugin %s is turned off: %w", plugin, api.ErrPrecondition)
-	}
-	return m.o.Platform.Jobs().Enqueue(ctx, api.NewJob{Kind: w.Job, Params: params, CreatedBy: "plugin:" + plugin})
-}
-
 // buildClient makes a plugin's client half a signed single-file module
 // and writes its file where the hub serves it.
 func (m *Manager) buildClient(ctx context.Context, man *plugindef.Manifest, dir string) (*Module, error) {

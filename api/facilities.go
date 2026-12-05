@@ -74,7 +74,7 @@ type Actor struct {
 	// Plugin is set when a plugin's host half makes the call through the
 	// extension host: the plugin's id. Principal is then the person the
 	// invocation serves (user:<sub>), or "" when it serves no one, as in
-	// a job or a schedule. A plugin's own names are its namespace, and
+	// a job. A plugin's own names are its namespace, and
 	// it reaches what the person may reach, as far as its grants allow.
 	Plugin string
 	// Permissions are, for a plugin, those its manifest asks for: they

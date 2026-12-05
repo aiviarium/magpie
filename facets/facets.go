@@ -36,14 +36,12 @@ import (
 	"github.com/aiviarium/rookery/interfaces/conform/sval"
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/internal/codes"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/messages"
-	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/settings"
 	"github.com/aiviarium/rookery/platform/sources"
 )
@@ -59,15 +57,11 @@ type Deps struct {
 	// nil is not built, so a server or a test can publish a subset.
 	// Data serves rookery.data (Rows, Live) and rookery.spaces.
 	Data *data.Data
-	// Entities and Schedules serve rookery.entities and
-	// rookery.schedules.
-	Entities  *entities.Entities
-	Schedules *schedules.Schedules
-	// Settings, Connections and Blobs serve rookery.settings,
-	// rookery.connections and rookery.blobs.
-	Settings    *settings.Settings
-	Connections *connections.Connections
-	Blobs       *blobs.Blobs
+	// Entities serves rookery.entities.
+	Entities *entities.Entities
+	// Settings and Blobs serve rookery.settings and rookery.blobs.
+	Settings *settings.Settings
+	Blobs    *blobs.Blobs
 	// Documents serves rookery.documents.
 	Documents *documents.Documents
 	// Issues serves rookery.issues.
@@ -101,7 +95,6 @@ var builders = []struct {
 	{"rookery.access", buildAccess},
 	{"rookery.audit", buildAudit},
 	{"rookery.blobs", buildBlobs},
-	{"rookery.connections", buildConnections},
 	{"rookery.data", buildData},
 	{"rookery.documents", buildDocuments},
 	{"rookery.entities", buildEntities},
@@ -111,7 +104,6 @@ var builders = []struct {
 	{"rookery.sources", buildSources},
 	{"rookery.jobs", buildJobs},
 	{"rookery.notify", buildNotify},
-	{"rookery.schedules", buildSchedules},
 	{"rookery.secrets", buildSecrets},
 	{"rookery.settings", buildSettings},
 	{"rookery.spaces", buildSpaces},
@@ -194,7 +186,6 @@ var pluginNeeds = map[string]string{
 	"rookery.storage":   "storage",
 	"rookery.blobs":     "storage",
 	"rookery.jobs":      "jobs",
-	"rookery.schedules": "jobs",
 	"rookery.secrets":   "secrets:read",
 	"rookery.users":     "people:view",
 	"rookery.hosts":     "hosts:view",
@@ -205,9 +196,9 @@ var pluginNeeds = map[string]string{
 var pluginFreeMethods = map[string]bool{"rookery.users/Users.me": true}
 
 // pluginFree are the facets every plugin may call: what they hold is the
-// plugin's own (its settings, its types of connection, its topics and
+// plugin's own (its settings, its topics and
 // events, its audit entries).
-var pluginFree = map[string]bool{"rookery.settings": true, "rookery.connections": true, "rookery.topics": true,
+var pluginFree = map[string]bool{"rookery.settings": true, "rookery.topics": true,
 	"rookery.events": true, "rookery.notify": true, "rookery.audit": true}
 
 // PluginMay checks that a plugin's manifest asks for the permission a

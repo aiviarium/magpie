@@ -19,7 +19,7 @@ import (
 
 // APIVersion is the version of Rookery's plugin API, which a manifest's
 // requires.rookery is a range of.
-const APIVersion = "1.2.0"
+const APIVersion = "1.3.0"
 
 // ErrIncompatibleRookery reports that a plugin manifest requires a newer
 // Rookery plugin API version or capability than this release supports.
@@ -77,7 +77,6 @@ var Permissions = map[string]string{
 	"data":           "keep rows in its own collections",
 	"storage":        "keep values in its own storage",
 	"jobs":           "run jobs of its own kinds",
-	"webhooks":       "take webhook deliveries from outside",
 	"secrets:read":   "read the secrets it is given",
 	"hosts:view":     "see the hosts and their state",
 	"people:view":    "see the installation's people and groups",
@@ -225,8 +224,7 @@ func (m *Manifest) Allows(p string) bool {
 }
 
 // CheckDefinition checks a definition against its manifest: what it
-// contributes needs the permission for it, and its webhooks enqueue jobs
-// of the plugin's own kinds.
+// contributes needs the permission for it.
 func (m *Manifest) CheckDefinition(d *Definition) error {
 	need := func(p, what string) error {
 		if !m.Allows(p) {
@@ -244,27 +242,12 @@ func (m *Manifest) CheckDefinition(d *Definition) error {
 			return err
 		}
 	}
-	if len(d.Webhooks) > 0 {
-		if err := need("webhooks", "webhooks"); err != nil {
-			return err
-		}
-	}
-	if len(d.Schedules) > 0 {
-		if err := need("jobs", "schedules"); err != nil {
-			return err
-		}
-	}
 	if len(d.SpaceKinds) > 0 {
 		if err := need("data", "kinds of space"); err != nil {
 			return err
 		}
 	}
 	own := func(kind string) bool { return strings.HasPrefix(kind, m.ID+".") && len(kind) > len(m.ID)+1 }
-	for _, x := range d.Schedules {
-		if !own(x.Job) {
-			return fmt.Errorf("plugin %s: schedule %s starts %q, which is not a job kind of its own (%s.<name>): %w", m.ID, x.Name, x.Job, m.ID, api.ErrInvalid)
-		}
-	}
 	for _, c := range d.Collections {
 		if e := c.Entity; e != nil && e.Scheme != m.ID && !own(e.Scheme) {
 			return fmt.Errorf("plugin %s: collection %s's entities have the scheme %q, which is not %s or %s.<name>: %w", m.ID, c.Name, e.Scheme, m.ID, m.ID, api.ErrInvalid)
@@ -273,16 +256,6 @@ func (m *Manifest) CheckDefinition(d *Definition) error {
 	if d.Settings != "" {
 		if _, err := Struct(d.Types, d.Settings); err != nil {
 			return fmt.Errorf("plugin %s: its settings: %w", m.ID, err)
-		}
-	}
-	for _, c := range d.Connections {
-		if _, err := Struct(d.Types, c.Config); err != nil {
-			return fmt.Errorf("plugin %s: connection type %s: %w", m.ID, c.Name, err)
-		}
-	}
-	for _, w := range d.Webhooks {
-		if !strings.HasPrefix(w.Job, m.ID+".") || len(w.Job) == len(m.ID)+1 {
-			return fmt.Errorf("plugin %s: webhook %s enqueues %q, which is not a job kind of its own (%s.<name>): %w", m.ID, w.Name, w.Job, m.ID, api.ErrInvalid)
 		}
 	}
 	for _, f := range d.Features {
@@ -297,16 +270,6 @@ func (m *Manifest) CheckDefinition(d *Definition) error {
 		}
 	}
 	return nil
-}
-
-// Webhook finds a webhook of a definition by name.
-func (d *Definition) Webhook(name string) (WebhookDef, bool) {
-	for _, w := range d.Webhooks {
-		if w.Name == name {
-			return w, true
-		}
-	}
-	return WebhookDef{}, false
 }
 
 // InRange reports whether version is in rng: comparators (>=, >, <=, <,

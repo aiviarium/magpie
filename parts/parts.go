@@ -15,15 +15,12 @@ import (
 
 	"github.com/aiviarium/rookery/platform/api"
 	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/data"
 	"github.com/aiviarium/rookery/platform/documents"
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/facets"
-	"github.com/aiviarium/rookery/platform/hooks"
 	"github.com/aiviarium/rookery/platform/issues"
 	"github.com/aiviarium/rookery/platform/messages"
-	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
 	"github.com/aiviarium/rookery/platform/sources"
@@ -39,8 +36,6 @@ type Options struct {
 	Signals data.Signals
 	// DataDir is the server's data directory; blobs go in DataDir/blobs.
 	DataDir string
-	// HooksAddr is the /hooks listener's address; "" leaves it off.
-	HooksAddr string
 	// SettingsDefaults and SettingsFixed are the server config's values
 	// of settings (settings.Options Deployment and Fixed).
 	SettingsDefaults, SettingsFixed map[string]json.RawMessage
@@ -50,17 +45,14 @@ type Options struct {
 // Parts are the platform's parts beyond the facilities, built
 // once per process and shared by every published node.
 type Parts struct {
-	Data        *data.Data
-	Entities    *entities.Entities
-	Schedules   *schedules.Schedules
-	Hooks       *hooks.Hooks
-	Settings    *settings.Settings
-	Connections *connections.Connections
-	Blobs       *blobs.Blobs
-	Documents   *documents.Documents
-	Issues      *issues.Issues
-	Messages    *messages.Messages
-	Sources     *sources.Sources
+	Data      *data.Data
+	Entities  *entities.Entities
+	Settings  *settings.Settings
+	Blobs     *blobs.Blobs
+	Documents *documents.Documents
+	Issues    *issues.Issues
+	Messages  *messages.Messages
+	Sources   *sources.Sources
 }
 
 // Open builds every part. It starts nothing; Background is their
@@ -101,24 +93,9 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		p.Entities, e = entities.New(entities.Options{Pool: o.Pool, Platform: o.Platform, Text: text, Log: log.With("part", "entities")})
 		return
 	})
-	step("schedules", func() (e error) {
-		p.Schedules, e = schedules.Open(schedules.Options{Pool: o.Pool, Platform: o.Platform, Log: log.With("part", "schedules")})
-		return
-	})
-	// Without Deliver, a delivery enqueues the webhook's job, which the
-	// plugin's host half runs.
-	step("webhooks", func() (e error) {
-		p.Hooks, e = hooks.Open(hooks.Options{Pool: o.Pool, Platform: o.Platform, Key: o.Key, Addr: o.HooksAddr,
-			Log: log.With("part", "hooks")})
-		return
-	})
 	step("settings", func() (e error) {
 		p.Settings, e = settings.New(settings.Options{Pool: o.Pool, Key: o.Key, Builtin: append(slices.Clone(settings.Rookery), issues.Setting, messages.Setting),
 			Deployment: o.SettingsDefaults, Fixed: o.SettingsFixed, Log: log.With("part", "settings")})
-		return
-	})
-	step("connections", func() (e error) {
-		p.Connections, e = connections.Open(connections.Options{Pool: o.Pool, Key: o.Key, Log: log.With("part", "connections")})
 		return
 	})
 	step("blobs", func() (e error) {
@@ -153,13 +130,13 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 
 // Deps fills the parts into the facets' dependencies.
 func (p *Parts) Deps(d facets.Deps) facets.Deps {
-	d.Data, d.Entities, d.Schedules = p.Data, p.Entities, p.Schedules
-	d.Settings, d.Connections, d.Blobs = p.Settings, p.Connections, p.Blobs
+	d.Data, d.Entities = p.Data, p.Entities
+	d.Settings, d.Blobs = p.Settings, p.Blobs
 	d.Documents, d.Issues, d.Messages, d.Sources = p.Documents, p.Issues, p.Messages, p.Sources
 	return d
 }
 
 // Background is the parts' background work, run only on the leader.
 func (p *Parts) Background() []func(ctx context.Context) error {
-	return []func(ctx context.Context) error{p.Data.Run, p.Schedules.Run, p.Hooks.Run, p.Blobs.Run, p.Messages.Run}
+	return []func(ctx context.Context) error{p.Data.Run, p.Blobs.Run, p.Messages.Run}
 }

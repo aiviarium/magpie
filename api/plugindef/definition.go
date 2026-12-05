@@ -23,16 +23,13 @@ import (
 type Definition struct {
 	Features    []Feature
 	Collections []CollectionDef
-	Webhooks    []WebhookDef
 	// Types is the facet document of the plugin's own types, or nil.
 	Types    *schema.Facet
 	Migrates bool
 	// Settings names the struct of Types whose fields are the plugin's
 	// settings, or is "".
-	Settings    string
-	Connections []ConnectionTypeDef
-	Schedules   []ScheduleDef
-	SpaceKinds  []SpaceKindDef
+	Settings   string
+	SpaceKinds []SpaceKindDef
 	// MigratesData is whether plugin.ts exports migrateData.
 	MigratesData bool
 	// Interfaces are the interface documents its services implement,
@@ -40,22 +37,6 @@ type Definition struct {
 	Interfaces []InterfaceDoc
 
 	Encoded []byte
-}
-
-// ConnectionTypeDef is a type of connection of a definition; Config
-// names a struct of Definition.Types.
-type ConnectionTypeDef struct {
-	Name, Label, Config string
-	Scopes              []string
-	Testable            bool
-}
-
-// ScheduleDef is a schedule of a definition.
-type ScheduleDef struct {
-	Name, Job, Cron, Timezone, Missed string
-	EverySecs                         uint64
-	Params                            api.Values
-	Enabled                           *bool
 }
 
 // SpaceKindDef is a kind of space of a definition.
@@ -117,19 +98,6 @@ type CollectionDef struct {
 	Name, Row, Scope string
 	History, Trash   bool
 	Entity           *EntityDef
-}
-
-// WebhookDef is a webhook of a definition.
-type WebhookDef struct {
-	Name, Job string
-	Verify    WebhookVerify
-	MaxBytes  uint64
-}
-
-// WebhookVerify is how a webhook checks a delivery, as hooks.Verify.
-type WebhookVerify struct {
-	Scheme, Algorithm, Header, Prefix, Encoding, TimestampHeader, DeliveryHeader string
-	ToleranceSecs                                                                uint64
 }
 
 var (
@@ -236,32 +204,6 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 		}
 		d.Collections = append(d.Collections, col)
 	}
-	for _, x := range sval.List(m, "connections") {
-		cm, err := t.Fields("ConnectionTypeDefinition", x)
-		if err != nil {
-			return nil, err
-		}
-		c := ConnectionTypeDef{Name: sval.String(cm, "name"), Label: sval.String(cm, "label"), Config: sval.String(cm, "config"),
-			Scopes: strs(sval.List(cm, "scopes"))}
-		c.Testable, _ = cm["testable"].(bool)
-		d.Connections = append(d.Connections, c)
-	}
-	for _, x := range sval.List(m, "schedules") {
-		sm, err := t.Fields("ScheduleDefinition", x)
-		if err != nil {
-			return nil, err
-		}
-		params, err := sval.ValuesIn(t, sm["params"])
-		if err != nil {
-			return nil, fmt.Errorf("schedule %s: %v", sval.String(sm, "name"), err)
-		}
-		sd := ScheduleDef{Name: sval.String(sm, "name"), Job: sval.String(sm, "job"), Cron: sval.String(sm, "cron"),
-			Timezone: sval.String(sm, "timezone"), Missed: sval.String(sm, "missed"), EverySecs: sval.Uint(sm, "everySecs"), Params: params}
-		if b, ok := sm["enabled"].(bool); ok {
-			sd.Enabled = &b
-		}
-		d.Schedules = append(d.Schedules, sd)
-	}
 	if d.Interfaces, err = interfacesIn(t, sval.List(m, "interfaces")); err != nil {
 		return nil, err
 	}
@@ -271,20 +213,6 @@ func definitionIn(t *sval.Types, v any) (*Definition, error) {
 			return nil, err
 		}
 		d.SpaceKinds = append(d.SpaceKinds, SpaceKindDef{ID: sval.String(km, "id"), Label: sval.String(km, "label"), Description: sval.String(km, "description")})
-	}
-	for _, x := range sval.List(m, "webhooks") {
-		wm, err := t.Fields("WebhookDefinition", x)
-		if err != nil {
-			return nil, err
-		}
-		vm, err := t.Fields("WebhookVerify", wm["verify"])
-		if err != nil {
-			return nil, err
-		}
-		d.Webhooks = append(d.Webhooks, WebhookDef{Name: sval.String(wm, "name"), Job: sval.String(wm, "job"), MaxBytes: sval.Uint(wm, "maxBytes"),
-			Verify: WebhookVerify{Scheme: sval.String(vm, "scheme"), Algorithm: sval.String(vm, "algorithm"), Header: sval.String(vm, "header"),
-				Prefix: sval.String(vm, "prefix"), Encoding: sval.String(vm, "encoding"), TimestampHeader: sval.String(vm, "timestampHeader"),
-				DeliveryHeader: sval.String(vm, "deliveryHeader"), ToleranceSecs: sval.Uint(vm, "toleranceSecs")}})
 	}
 	return d, nil
 }
@@ -535,27 +463,6 @@ func (d *Definition) Encode() ([]byte, error) {
 		}
 		cols = append(cols, t.MustStruct("CollectionDefinition", cm))
 	}
-	conns := []any{}
-	for _, c := range d.Connections {
-		conns = append(conns, t.MustStruct("ConnectionTypeDefinition", map[string]any{"name": c.Name, "label": c.Label, "config": c.Config,
-			"scopes": anys(c.Scopes), "testable": c.Testable}))
-	}
-	scheds := []any{}
-	for _, x := range d.Schedules {
-		sm := map[string]any{"name": x.Name, "job": x.Job, "params": sval.ValuesOut(t, x.Params)}
-		for k, v := range map[string]string{"cron": x.Cron, "timezone": x.Timezone, "missed": x.Missed} {
-			if v != "" {
-				sm[k] = v
-			}
-		}
-		if x.EverySecs > 0 {
-			sm["everySecs"] = x.EverySecs
-		}
-		if x.Enabled != nil {
-			sm["enabled"] = *x.Enabled
-		}
-		scheds = append(scheds, t.MustStruct("ScheduleDefinition", sm))
-	}
 	kinds := []any{}
 	for _, k := range d.SpaceKinds {
 		km := map[string]any{"id": k.ID, "label": k.Label}
@@ -564,27 +471,10 @@ func (d *Definition) Encode() ([]byte, error) {
 		}
 		kinds = append(kinds, t.MustStruct("SpaceKindDefinition", km))
 	}
-	hooks := []any{}
-	for _, w := range d.Webhooks {
-		v := w.Verify
-		vm := map[string]any{"scheme": v.Scheme}
-		for k, s := range map[string]string{"algorithm": v.Algorithm, "header": v.Header, "prefix": v.Prefix, "encoding": v.Encoding,
-			"timestampHeader": v.TimestampHeader, "deliveryHeader": v.DeliveryHeader} {
-			if s != "" {
-				vm[k] = s
-			}
-		}
-		if v.ToleranceSecs > 0 {
-			vm["toleranceSecs"] = v.ToleranceSecs
-		}
-		wm := map[string]any{"name": w.Name, "job": w.Job, "verify": t.MustStruct("WebhookVerify", vm)}
-		if w.MaxBytes > 0 {
-			wm["maxBytes"] = w.MaxBytes
-		}
-		hooks = append(hooks, t.MustStruct("WebhookDefinition", wm))
-	}
-	m := map[string]any{"features": features, "collections": cols, "webhooks": hooks, "migrates": d.Migrates,
-		"connections": conns, "schedules": scheds, "spaceKinds": kinds, "migratesData": d.MigratesData}
+	m := map[string]any{"features": features, "collections": cols, "migrates": d.Migrates,
+		// Webhooks, connections and schedules are gone, but the definition still
+		// carries their required fields, always empty.
+		"webhooks": []any{}, "connections": []any{}, "schedules": []any{}, "spaceKinds": kinds, "migratesData": d.MigratesData}
 	if d.Settings != "" {
 		m["settings"] = d.Settings
 	}

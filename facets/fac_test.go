@@ -5,17 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/aiviarium/sparrow/go/cbor"
 	"github.com/aiviarium/sparrow/go/node"
-	"github.com/aiviarium/sparrow/go/schema"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/transport/mem"
@@ -28,14 +24,13 @@ import (
 	"github.com/aiviarium/rookery/platform/api/apitest"
 	"github.com/aiviarium/rookery/platform/api/plugindef"
 	"github.com/aiviarium/rookery/platform/blobs"
-	"github.com/aiviarium/rookery/platform/connections"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/settings"
 )
 
-// The facilities' facets: settings, secrets, connections and
+// The facilities' facets: settings, secrets and
 // blobs, on Postgres. A principal plugin:<id> is that plugin's host half
 // serving no one, and plugin:<id>@user:<sub> serving that person.
 
@@ -57,23 +52,12 @@ func testCaller(_ context.Context, call *session.ServerCall) api.Actor {
 	return api.Actor{Principal: pr}
 }
 
-// notesDeclared are the settings and the type of connection the plugin
-// notes declares.
-func notesDeclared(t *testing.T) ([]settings.Declaration, []connections.Type) {
-	t.Helper()
-	ds := []settings.Declaration{
+// notesDeclared are the settings the plugin notes declares.
+func notesDeclared() []settings.Declaration {
+	return []settings.Declaration{
 		{Key: "notes.fontSize", Title: "Font size", Type: "integer", Default: int64(14)},
 		{Key: "notes.apiToken", Title: "API token", Type: "secret", Scopes: []settings.Scope{"global"}},
 	}
-	str := schema.Named(schema.TypeString)
-	token := plugindef.ConfigField("token", str, "Token", nil)
-	token.Annotations["rookery.ui.secret"] = cbor.AppendBool(nil, true)
-	f := plugindef.FeatureFacet("notes", "1.0.0", plugindef.ConfigField("host", str, "Host", nil), token)
-	ty, err := connections.TypeOf("notes", f, "remote", "Remote notes", "Config", nil, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ds, []connections.Type{ty}
 }
 
 const (
@@ -83,10 +67,9 @@ const (
 )
 
 type facDeps struct {
-	settings    *settings.Settings
-	connections *connections.Connections
-	blobs       *blobs.Blobs
-	dir         string
+	settings *settings.Settings
+	blobs    *blobs.Blobs
+	dir      string
 }
 
 func newFacDeps(t *testing.T, ctx context.Context) facDeps {
@@ -101,16 +84,12 @@ func newFacDeps(t *testing.T, ctx context.Context) facDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	co, err := connections.Open(connections.Options{Pool: pool, Key: key, AllowPrivate: true, TestTimeout: 5 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	bl, err := blobs.Open(blobs.Options{Pool: pool, Dir: dir, MaxSize: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return facDeps{st, co, bl, dir}
+	return facDeps{st, bl, dir}
 }
 
 func newFacEnv(t *testing.T) (*env, facDeps) {
@@ -118,15 +97,11 @@ func newFacEnv(t *testing.T) (*env, facDeps) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	d := newFacDeps(t, ctx)
-	ds, ts := notesDeclared(t)
-	if err := d.settings.Declare(ctx, "notes", ds); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.connections.Declare(ctx, "notes", ts); err != nil {
+	if err := d.settings.Declare(ctx, "notes", notesDeclared()); err != nil {
 		t.Fatal(err)
 	}
 	p := apitest.NewFake().Open()
-	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Connections: d.connections, Blobs: d.blobs,
+	fs, err := facets.Build(facets.Deps{Platform: p, Settings: d.settings, Blobs: d.blobs,
 		Caller: testCaller})
 	if err != nil {
 		t.Fatal(err)
@@ -156,14 +131,12 @@ func TestFacilitiesImplement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	d := newFacDeps(t, ctx)
-	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings,
-		Connections: d.connections, Blobs: d.blobs,
+	fs, err := facets.Build(facets.Deps{Platform: apitest.NewFake().Open(), Settings: d.settings, Blobs: d.blobs,
 		Caller: func(context.Context, *session.ServerCall) api.Actor { return api.System }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings,
-		"rookery.connections": interfaces.Connections, "rookery.blobs": interfaces.Blobs}
+	defs := map[string]*interfaces.Def{"rookery.settings": interfaces.Settings, "rookery.blobs": interfaces.Blobs}
 	n := 0
 	for _, f := range fs {
 		def, ok := defs[f.Def.Name]
@@ -386,10 +359,6 @@ func TestPluginPermissions(t *testing.T) {
 	if _, err := e.call("plugin:with", "rookery.secrets", "Secrets.set", in); code(err) == status.PermissionDenied && strings.Contains(err.Error(), "plugin.json") {
 		t.Fatalf("a plugin with the permission: %v", err)
 	}
-	// Its types of connection need none.
-	if _, err := e.call("plugin:bare@user:mo@login.example.test", "rookery.connections", "Connections.types", nil); err != nil {
-		t.Fatalf("connections: %v", err)
-	}
 	// The people of the installation need people:view; the caller does not.
 	_, err = e.call("plugin:bare@user:mo@login.example.test", "rookery.users", "Users.list", e.ty("rookery.users").MustStruct("UserQuery", map[string]any{"includeDisabled": false}))
 	wantCode(t, "a plugin without people:view", err, status.PermissionDenied)
@@ -475,119 +444,6 @@ func TestSecretsFacet(t *testing.T) {
 	if v, err := e.p.Secrets().Get(e.ctx, own); err != nil || string(v) != "key" {
 		t.Fatalf("the secret itself: %q %v", v, err)
 	}
-}
-
-func TestConnectionsFacet(t *testing.T) {
-	e, d := newFacEnv(t)
-	ct := e.ty("rookery.connections")
-	const fs = "rookery.connections"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer good" {
-			w.WriteHeader(http.StatusUnauthorized)
-		}
-	}))
-	defer srv.Close()
-
-	types, _ := e.must(mo, fs, "Connections.types", nil).([]any)
-	if len(types) != 3 {
-		t.Fatalf("%d types", len(types))
-	}
-	if ts, _ := e.must(notes, fs, "Connections.types", nil).([]any); len(ts) != 3 {
-		t.Fatalf("a plugin sees %d types", len(ts))
-	}
-	create := func(as, typ, name, scope string, cfg map[string]any, sec map[string]any) (map[string]any, error) {
-		out, err := e.call(as, fs, "Connections.create", ct.MustStruct("CreateConnection", map[string]any{"type": typ, "name": name,
-			"scope": ct.Enum("ConnectionScope." + scope), "config": cfg, "secrets": sec}))
-		if err != nil {
-			return nil, err
-		}
-		return e.fields(fs, "Connection", out), nil
-	}
-	cfg := map[string]any{"url": text(ct, srv.URL)}
-	_, err := create(mo, "http", "api", "global", cfg, map[string]any{"token": []byte("good")})
-	wantCode(t, "mo making a global connection", err, status.PermissionDenied)
-	_, err = create(mo, "notes.remote", "n", "user", map[string]any{}, map[string]any{"token": []byte("t")})
-	wantCode(t, "a config the schema refuses", err, status.InvalidArgument)
-	g, err := create(ada, "http", "api", "global", cfg, map[string]any{"token": []byte("good")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mine, err := create(mo, "notes.remote", "work", "user", map[string]any{"host": text(ct, "n.example")}, map[string]any{"token": []byte("mo-token")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = create(other, "notes.remote", "x", "user", map[string]any{"host": text(ct, "n.example")}, map[string]any{"token": []byte("t")})
-	wantCode(t, "a plugin making another's type", err, status.PermissionDenied)
-
-	// mo sees the global connection and its own; bo would not see mo's.
-	if l, _ := e.must(mo, fs, "Connections.list", ct.MustStruct("ConnectionQuery", map[string]any{})).([]any); len(l) != 2 {
-		t.Fatalf("mo lists %d", len(l))
-	}
-	if l, _ := e.must("user:bo", fs, "Connections.list", ct.MustStruct("ConnectionQuery", map[string]any{})).([]any); len(l) != 1 {
-		t.Fatalf("bo lists %d", len(l))
-	}
-	_, err = e.call("user:bo", fs, "Connections.get", mine["id"])
-	wantCode(t, "bo reading mo's", err, status.NotFound)
-
-	// Tests: http through the guarded client, a plugin type through its tester.
-	tested := e.fields(fs, "ConnectionTested", e.must(ada, fs, "Connections.test", g["id"]))
-	if tested["ok"] != true {
-		t.Fatalf("%v", tested)
-	}
-	_, err = e.call(mo, fs, "Connections.test", mine["id"])
-	wantCode(t, "no tester wired", err, status.Unavailable)
-	d.connections.SetTester(func(_ context.Context, plugin string, _ connections.Connection, s map[string][]byte) (connections.Tested, error) {
-		return connections.Tested{OK: plugin == "notes" && string(s["token"]) == "mo-token"}, nil
-	})
-	if tested := e.fields(fs, "ConnectionTested", e.must(mo, fs, "Connections.test", mine["id"])); tested["ok"] != true {
-		t.Fatalf("%v", tested)
-	}
-
-	// Credentials go only to the declaring plugin, as the person served.
-	named := ct.MustUnion("ConnectionRef", "named", ct.MustStruct("NamedConnection", map[string]any{"type": "notes.remote", "name": "work"}))
-	cred := e.fields(fs, "Credential", e.must(notesMo, fs, "Credentials.resolve", named))
-	if tok := secretOf(cred["secrets"], "token"); string(tok) != "mo-token" {
-		t.Fatalf("resolved %#v", cred["secrets"])
-	}
-	_, err = e.call(mo, fs, "Credentials.resolve", named)
-	wantCode(t, "a person resolving", err, status.PermissionDenied)
-	_, err = e.call(other, fs, "Credentials.resolve", named)
-	if c := code(err); c != status.PermissionDenied && c != status.NotFound {
-		t.Fatalf("another plugin resolving: %v", err)
-	}
-	_, err = e.call("plugin:notes@user:bo", fs, "Credentials.resolve", named)
-	wantCode(t, "resolving as bo", err, status.NotFound)
-
-	// Updates and removal need manage.
-	_, err = e.call(mo, fs, "Connections.update", ct.MustStruct("UpdateConnection", map[string]any{"id": g["id"],
-		"setSecrets": map[string]any{"token": []byte("x")}, "clearSecrets": []any{}}))
-	wantCode(t, "mo changing the global one", err, status.PermissionDenied)
-	u := e.fields(fs, "Connection", e.must(mo, fs, "Connections.update", ct.MustStruct("UpdateConnection", map[string]any{"id": mine["id"],
-		"name": "home", "setSecrets": map[string]any{}, "clearSecrets": []any{}})))
-	if u["name"] != "home" {
-		t.Fatalf("%v", u)
-	}
-	_, err = e.call(mo, fs, "Connections.remove", g["id"])
-	wantCode(t, "mo removing the global one", err, status.PermissionDenied)
-	e.must(mo, fs, "Connections.remove", mine["id"])
-	e.must(mo, fs, "Connections.remove", mine["id"])
-}
-
-// secretOf is one secret of a decoded Map(String, Bytes).
-func secretOf(v any, name string) []byte {
-	switch m := v.(type) {
-	case map[string]any:
-		b, _ := m[name].([]byte)
-		return b
-	case cbor.Map:
-		for _, p := range m {
-			if p.Key == name {
-				b, _ := p.Value.([]byte)
-				return b
-			}
-		}
-	}
-	return nil
 }
 
 func TestBlobsFacet(t *testing.T) {

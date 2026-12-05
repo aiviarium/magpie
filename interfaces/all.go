@@ -39,8 +39,8 @@ var (
 		"Rookery as the Nebula mesh's certificate authority: invites, joining, renewal, the CAs, issued certificates and revocation.",
 		meshDef)
 	// Plugins is plugin sources and installed plugins.
-	Plugins = define("rookery.plugins", "1.4.0", "rookery.plugins on node rookery",
-		"Plugin sources pinned by commit, reviewing plugins evaluated in the sandbox, installing and upgrading them as reviewed, the installed plugins with their stored definitions, and the webhooks they declare.",
+	Plugins = define("rookery.plugins", "1.5.0", "rookery.plugins on node rookery",
+		"Plugin sources pinned by commit, reviewing plugins evaluated in the sandbox, installing and upgrading them as reviewed, and the installed plugins with their stored definitions.",
 		pluginsDef)
 	// Access is grants on resources.
 	Access = define("rookery.access", "1.0.0", "rookery.access on node rookery",
@@ -99,10 +99,6 @@ var (
 	Jobs = define("rookery.jobs", "1.0.0", "rookery.jobs on node rookery",
 		"Jobs and how to follow them, and leases with fences.",
 		jobsDef)
-	// Connections is accounts at outside services.
-	Connections = define("rookery.connections", "1.0.0", "rookery.connections on node rookery",
-		"Accounts at outside services in the global scope, a space or a person's own: types, config, named secrets that go in and never come back out, testing, and resolving a credential for the plugin that declares a type, for the person the call serves.",
-		connectionsDef)
 	// Topics is durable topics.
 	Topics = define("rookery.topics", "1.0.0", "rookery.topics on node rookery",
 		"Durable topics with subscriptions, acknowledgements in a bidirectional stream, and dead letters.",
@@ -115,10 +111,6 @@ var (
 	Notify = define("rookery.notify", "1.0.0", "rookery.notify on node rookery",
 		"Notifications in a person's inbox, answers, preferences, and a stream of new ones.",
 		notifyDef)
-	// Schedules is schedules that start jobs.
-	Schedules = define("rookery.schedules", "1.0.0", "rookery.schedules on node rookery",
-		"Schedules that start jobs by cron expression or interval.",
-		schedulesDef)
 	// Audit is the audit record.
 	Audit = define("rookery.audit", "1.0.0", "rookery.audit on node rookery",
 		"The record of what was done, by whom, to what.",
@@ -153,8 +145,8 @@ var (
 // also serves on the extension host's pipe session, for plugins' server
 // halves.
 func Platform() []*Def {
-	return []*Def{Access, Audit, Blobs, Connections, Data, Documents, Entities, Events, Issues, Jobs, Messages, Notify,
-		Schedules, Secrets, Settings, Sources, Spaces, Storage, Topics, Users}
+	return []*Def{Access, Audit, Blobs, Data, Documents, Entities, Events, Issues, Jobs, Messages, Notify,
+		Secrets, Settings, Sources, Spaces, Storage, Topics, Users}
 }
 
 // PipeViews are the interfaces of node rookery's facets whose read-only

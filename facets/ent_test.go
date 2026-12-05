@@ -18,12 +18,11 @@ import (
 	"github.com/aiviarium/rookery/platform/entities"
 	"github.com/aiviarium/rookery/platform/facets"
 	"github.com/aiviarium/rookery/platform/pgtest"
-	"github.com/aiviarium/rookery/platform/schedules"
 	"github.com/aiviarium/rookery/platform/seal"
 	"github.com/aiviarium/rookery/platform/store"
 )
 
-// newEntEnv serves rookery.entities and rookery.schedules over a store.
+// newEntEnv serves rookery.entities over a store.
 func newEntEnv(t *testing.T) (*env, *store.Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -40,11 +39,7 @@ func newEntEnv(t *testing.T) (*env, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc, err := schedules.Open(schedules.Options{Pool: st.Pool(), Platform: st})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := facets.Deps{Platform: st, Entities: en, Schedules: sc, Caller: testCaller}
+	d := facets.Deps{Platform: st, Entities: en, Caller: testCaller}
 	fs, err := facets.Build(d)
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +63,6 @@ func newEntEnv(t *testing.T) (*env, *store.Store) {
 		switch f.Def.Name {
 		case "rookery.entities":
 			conform.AssertImplements(t, f, interfaces.Entities)
-		case "rookery.schedules":
-			conform.AssertImplements(t, f, interfaces.Schedules)
 		}
 	}
 	e.seen()
@@ -156,86 +149,4 @@ func TestEntitiesFacet(t *testing.T) {
 	wantCode(t, "remove another's", err, status.PermissionDenied)
 	e.must(notesSelf, "rookery.entities", "Entities.remove", "notes.note://1")
 	e.must(notesSelf, "rookery.entities", "Entities.remove", "notes.note://1")
-}
-
-func TestSchedulesFacet(t *testing.T) {
-	e, st := newEntEnv(t)
-	ty := e.ty("rookery.schedules")
-	spec := func(kind string) value.Struct {
-		return ty.MustStruct("JobSpec", map[string]any{"kind": kind, "params": map[string]any{"n": ty.MustUnion("Value", "int", int64(2))}})
-	}
-	create := func(as, name string, when value.Union, kind string) (any, error) {
-		return e.call(as, "rookery.schedules", "Schedules.create", ty.MustStruct("CreateSchedule",
-			map[string]any{"name": name, "when": when, "job": spec(kind)}))
-	}
-	cron := ty.MustUnion("When", "cron", ty.MustStruct("Cron", map[string]any{"expr": "0 3 * * *", "timezone": "Europe/Paris"}))
-	_, err := create(notesSelf, "nightly", cron, "tasks.run")
-	wantCode(t, "another's kind", err, status.PermissionDenied)
-	_, err = create(notesSelf, "bad", ty.MustUnion("When", "cron", ty.MustStruct("Cron", map[string]any{"expr": "nope"})), "notes.sync")
-	wantCode(t, "a bad expression", err, status.InvalidArgument)
-	out, err := create(notesSelf, "nightly", cron, "notes.sync")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := e.fields("rookery.schedules", "ScheduleInfo", out)
-	if m["namespace"] != "notes" || m["createdBy"] != "plugin:notes" || m["nextAt"] == nil || ty.EnumName(m["missed"]) != "skip" {
-		t.Fatalf("made %v", m)
-	}
-	id := m["id"]
-	_, err = create(notesSelf, "nightly", cron, "notes.sync")
-	wantCode(t, "twice", err, status.AlreadyExists)
-	if _, err := create(ada, "apply", ty.MustUnion("When", "every", uint64(3600)), "apply"); err != nil {
-		t.Fatal(err)
-	}
-	if l := e.must(notesSelf, "rookery.schedules", "Schedules.list", ty.MustStruct("ScheduleQuery", map[string]any{})).([]any); len(l) != 1 {
-		t.Fatalf("notes lists %d", len(l))
-	}
-	if l := e.must(ada, "rookery.schedules", "Schedules.list", ty.MustStruct("ScheduleQuery", map[string]any{})).([]any); len(l) != 2 {
-		t.Fatalf("ada lists %d", len(l))
-	}
-	_, err = e.call(tasksSelf, "rookery.schedules", "Schedules.get", id)
-	wantCode(t, "another's", err, status.NotFound)
-	_, err = e.call(tasksSelf, "rookery.schedules", "Schedules.remove", id)
-	wantCode(t, "remove another's", err, status.PermissionDenied)
-	out = e.must(notesSelf, "rookery.schedules", "Schedules.update", ty.MustStruct("UpdateSchedule",
-		map[string]any{"id": id, "enabled": false, "missed": ty.Enum("Missed.all")}))
-	if m := e.fields("rookery.schedules", "ScheduleInfo", out); m["enabled"] != false || ty.EnumName(m["missed"]) != "all" || m["nextAt"] != nil {
-		t.Fatalf("updated %v", m)
-	}
-	ref := e.fields("rookery.schedules", "JobRef", e.must(notesSelf, "rookery.schedules", "Schedules.fire", id))
-	j, err := st.Jobs().Get(e.ctx, ref["id"].(value.UUID))
-	if err != nil || j.Kind != "notes.sync" || j.Params["n"] != int64(2) || j.CreatedBy != "plugin:notes" {
-		t.Fatalf("fired %+v %v", j, err)
-	}
-	e.must(notesSelf, "rookery.schedules", "Schedules.remove", id)
-	e.must(notesSelf, "rookery.schedules", "Schedules.remove", id)
-	_, err = e.call(notesSelf, "rookery.schedules", "Schedules.get", id)
-	wantCode(t, "removed", err, status.NotFound)
-
-	// A member's schedule requires LevelUse on any job subject it names.
-	if _, err := st.Users().Seen(e.ctx, ada); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Users().Seen(e.ctx, mo); err != nil {
-		t.Fatal(err)
-	}
-	moSpec := func(subj string) value.Struct {
-		m := map[string]any{"kind": moNS + ".tick", "params": map[string]any{}}
-		if subj != "" {
-			m["subject"] = subj
-		}
-		return ty.MustStruct("JobSpec", m)
-	}
-	_, err = e.call(mo, "rookery.schedules", "Schedules.create", ty.MustStruct("CreateSchedule",
-		map[string]any{"name": "denied", "when": cron, "job": moSpec("space://01010101010101010101010101010101")}))
-	wantCode(t, "schedule targeting ungranted subject", err, status.PermissionDenied)
-	if _, err := st.Access().Grant(e.ctx, api.ResourceGrant{Resource: "space://02020202020202020202020202020202", Principal: mo, Level: api.LevelUse}); err != nil {
-		t.Fatal(err)
-	}
-	created := e.fields("rookery.schedules", "ScheduleInfo", e.must(mo, "rookery.schedules", "Schedules.create", ty.MustStruct("CreateSchedule",
-		map[string]any{"name": "allowed", "when": cron, "job": moSpec("space://02020202020202020202020202020202")})))
-	_, err = e.call(mo, "rookery.schedules", "Schedules.update", ty.MustStruct("UpdateSchedule",
-		map[string]any{"id": created["id"], "job": moSpec("space://01010101010101010101010101010101")}))
-	wantCode(t, "updating schedule to ungranted subject", err, status.PermissionDenied)
-	e.must(mo, "rookery.schedules", "Schedules.remove", created["id"])
 }
