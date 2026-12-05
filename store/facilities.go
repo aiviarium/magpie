@@ -1080,6 +1080,22 @@ func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 	return x.GetByPrincipal(ctx, principal)
 }
 
+func (x users) Ensure(ctx context.Context, principal string, p api.Profile) (api.User, error) {
+	sub, ok := api.PersonSubject(principal)
+	if !ok {
+		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
+	}
+	name := p.Name
+	if name == "" {
+		name = sub
+	}
+	if _, err := dbtx.On(ctx, x.s.pool).Exec(ctx, `INSERT INTO magpie.users (id, principal, name, email) VALUES ($1, $2, $3, nullif($4, ''))
+		ON CONFLICT (principal) DO NOTHING`, ids.New(), principal, name, p.Email); err != nil {
+		return api.User{}, err
+	}
+	return x.GetByPrincipal(ctx, principal)
+}
+
 func (x users) Record(ctx context.Context, principal string, p api.Profile) (api.User, error) {
 	kind, sub, ok := strings.Cut(principal, ":")
 	if !ok || kind != "user" || sub == "" {

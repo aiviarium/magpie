@@ -823,6 +823,9 @@ type Users interface {
 	// row is made when it is missing (someone invited who has not signed
 	// in yet), and empty fields of p leave theirs as they are.
 	Record(ctx context.Context, principal string, p Profile) (User, error)
+	// Ensure makes the row of a person who has not signed in yet, with
+	// p's name and email, or returns theirs as it is.
+	Ensure(ctx context.Context, principal string, p Profile) (User, error)
 	Get(ctx context.Context, id [16]byte) (User, error)
 	GetByPrincipal(ctx context.Context, principal string) (User, error)
 	List(ctx context.Context, q UserQuery) (UserPage, error)

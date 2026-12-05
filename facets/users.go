@@ -150,6 +150,7 @@ func buildUsers(d Deps) (*node.Facet, error) {
 		"Users.get":           f.get,
 		"Users.search":        f.search,
 		"Users.setDisabled":   f.setDisabled,
+		"Users.ensure":        f.ensure,
 		"Users.updateMe":      f.updateMe,
 		"Groups.groups":       f.groups,
 		"Groups.createGroup":  f.createGroup,
@@ -485,6 +486,26 @@ func (f *usersFacet) checkAvatar(ctx context.Context, person string, id [16]byte
 		return invalid("a picture is at most 1 MiB")
 	}
 	return nil
+}
+
+func (f *usersFacet) ensure(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	in, err := f.input(call, "EnsureUser")
+	if err != nil {
+		return nil, err
+	}
+	p := sval.String(in, "principal")
+	u, err := f.d.Platform.Users().Ensure(ctx, p, api.Profile{Name: strings.TrimSpace(sval.String(in, "name")), Email: strings.TrimSpace(sval.String(in, "email"))})
+	f.audit(ctx, c, "magpie.users.ensure", p, nil, err)
+	if errors.Is(err, api.ErrInvalid) {
+		return nil, invalid("%s is not a person's principal", p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f.userOut(u), nil
 }
 
 func (f *usersFacet) setDisabled(ctx context.Context, call *session.ServerCall, c caller) (any, error) {

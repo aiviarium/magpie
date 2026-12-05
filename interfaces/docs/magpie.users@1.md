@@ -6,7 +6,7 @@ The people who sign in, and the groups grants can name.
 
 - Version: 1.0.0
 - Implemented by: magpie.users on node magpie
-- Hash: `0113dd6c0978c4a733034b18cbd2334b3f394b775f1a0458d7a0a04eb8bd5f1e18`
+- Hash: `017821474b2dff18dd711bd85ea425a05d7b91707f548212a478acb1959a411b51`
 - Vectors: [vectors/magpie.users@1.json](../vectors/magpie.users@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -23,6 +23,7 @@ People.
 | 3 | `search` | [UserSearch](#usersearch) | list<[User](#user)> | use |  | People whose handle, name or email address match some words: handles first, then names that start with them. Guests from other hubs who were let into a space the caller can view come after. A guest caller finds only the people of the spaces they can view. (idempotent) |
 | 4 | `setDisabled` | [SetDisabled](#setdisabled) | [User](#user) | manage | not_found, failed_precondition | Lets a person sign in, or stops them and ends their sessions. (idempotent) |
 | 5 | `updateMe` | [ProfileUpdate](#profileupdate) | [User](#user) | use | invalid_argument, already_exists | Changes the caller's own name, handle, pronouns or picture. (idempotent) |
+| 6 | `ensure` | [EnsureUser](#ensureuser) | [User](#user) | manage | invalid_argument | Makes the record of a person who has not signed in yet, such as someone just invited at their identity provider, so they can be put in groups; their first sign-in finds it by principal. A record that exists is answered as it is. (idempotent) |
 
 ## Service 1: Groups
 
@@ -184,4 +185,14 @@ struct 148. Changes to the caller's own profile. Absent fields stay.
 | 2 | `pronouns` | string, optional | New pronouns. Empty takes them away. |
 | 3 | `avatar` | [BlobId](#blobid), optional | A new picture: a PNG, JPEG, WebP or GIF blob of at most 1 MiB the caller put. Everyone on the server may read it while it is their picture. |
 | 4 | `removeAvatar` | bool, optional | Take the picture away. |
+
+### EnsureUser
+
+struct 149. A person to record before they first sign in.
+
+| Tag | Field | Type | |
+|---|---|---|---|
+| 0 | `principal` | [Principal](#principal) | Their principal: user:<subject>@<issuer id>. |
+| 1 | `name` | string, optional | Their name, until they set their own. |
+| 2 | `email` | string, optional | Their email address. |
 

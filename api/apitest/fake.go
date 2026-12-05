@@ -1,6 +1,7 @@
 package apitest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -1580,6 +1581,21 @@ func (x fakeUsers) Record(_ context.Context, principal string, p api.Profile) (a
 	}
 	if p.Email != "" {
 		u.Email = p.Email
+	}
+	return x.view(u), nil
+}
+
+func (x fakeUsers) Ensure(_ context.Context, principal string, p api.Profile) (api.User, error) {
+	sub, ok := api.PersonSubject(principal)
+	if !ok {
+		return api.User{}, fmt.Errorf("%q is not a person's principal: %w", principal, api.ErrInvalid)
+	}
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	u := x.byPrincipal(principal)
+	if u == nil {
+		u = &api.User{ID: ids.New(), Principal: principal, Name: cmp.Or(p.Name, sub), Email: p.Email, CreatedAt: time.Now()}
+		x.b.users[u.ID] = u
 	}
 	return x.view(u), nil
 }
