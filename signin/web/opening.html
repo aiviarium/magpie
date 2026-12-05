@@ -1,0 +1,8 @@
+{{template "head" .}}
+<form method="post" action="/invite/open" id="invite-open">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="token" value="">
+<p class="note">Opening your invite…</p>
+</form>
+<noscript><p class="error">This page needs JavaScript to read your invite link.</p></noscript>
+{{template "foot" .}}
