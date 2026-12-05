@@ -30,22 +30,7 @@ type Status struct {
 
 // Fetch asks magpie serve on socket how it is.
 func Fetch(ctx context.Context, socket string) (*Status, error) {
-	ctx, cancel := context.WithTimeout(ctx, hubTimeout)
-	defer cancel()
-	conn, err := pipe.DialUnix(ctx, socket, nil)
-	if err != nil {
-		return nil, fmt.Errorf("magpie serve is not running (%s): %w", socket, err)
-	}
-	n := node.New(node.Options{})
-	if err := n.Connect(ctx, conn, false); err != nil {
-		return nil, err
-	}
-	defer n.Close()
-	out, err := n.Call(ctx, "magpie.local", "Local.status", nil)
-	if err != nil {
-		return nil, err
-	}
-	m, err := sval.New(n.Session().PeerFacet("magpie.local")).Fields("LocalStatus", out)
+	m, err := callLocal(ctx, socket, "Local.status", "", nil, "LocalStatus")
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +46,57 @@ func Fetch(ctx context.Context, socket string) (*Status, error) {
 		s.Since = &t
 	}
 	return s, nil
+}
+
+// Invite makes an invite to Magpie's own sign-in through magpie serve on
+// socket: its link and when it expires.
+func Invite(ctx context.Context, socket string, admin bool, name, email string, hours uint64) (string, time.Time, error) {
+	in := map[string]any{"admin": admin}
+	if name != "" {
+		in["name"] = name
+	}
+	if email != "" {
+		in["email"] = email
+	}
+	if hours > 0 {
+		in["hours"] = hours
+	}
+	m, err := callLocal(ctx, socket, "Local.invite", "LocalInvite", in, "LocalInvited")
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	link, _ := m["link"].(string)
+	exp, _ := m["expiresAt"].(time.Time)
+	return link, exp, nil
+}
+
+// callLocal calls a method of magpie.local on socket, with an argument of
+// type inType built from in ("" for none), and reads an answer of type
+// outType.
+func callLocal(ctx context.Context, socket, method, inType string, in map[string]any, outType string) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, hubTimeout)
+	defer cancel()
+	conn, err := pipe.DialUnix(ctx, socket, nil)
+	if err != nil {
+		return nil, fmt.Errorf("magpie serve is not running (%s): %w", socket, err)
+	}
+	n := node.New(node.Options{})
+	if err := n.Connect(ctx, conn, false); err != nil {
+		return nil, err
+	}
+	defer n.Close()
+	t := sval.New(n.Session().PeerFacet("magpie.local"))
+	var arg any
+	if inType != "" {
+		if arg, err = t.Struct(inType, in); err != nil {
+			return nil, err
+		}
+	}
+	out, err := n.Call(ctx, "magpie.local", method, arg)
+	if err != nil {
+		return nil, err
+	}
+	return t.Fields(outType, out)
 }
 
 // linked waits until magpie serve has dialed in to the hub, or says what
