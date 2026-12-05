@@ -1,11 +1,11 @@
 // Package settings keeps the settings apps and Magpie declare. A
 // value is set at a layer: the namespace's changed default, the
-// installation (global), a machine (host), a space, a person (user), or a
-// person in one space (member). A read resolves through a chain of layers
-// from the weakest: default, global, the machine, each space from the
+// installation (global), a space, a person (user), or a person in one
+// space (member). A read resolves through a chain of layers from the
+// weakest: default, global, each space from the
 // outermost to the one read in, the person, the person in that space. A
-// value covers the ones before it, and a locked value (default, global,
-// host or space) ends the chain, so a project can fix what its people
+// value covers the ones before it, and a locked value (default, global
+// or space) ends the chain, so a project can fix what its people
 // would otherwise choose themselves. Secret settings are sealed at rest
 // and their values never leave through Get or List; SecretValue reads one
 // for the platform's own use, such as handing it to the app that
@@ -49,7 +49,6 @@ type Scope string
 const (
 	ScopeDefault Scope = "default"
 	ScopeGlobal  Scope = "global"
-	ScopeHost    Scope = "host"
 	ScopeSpace   Scope = "space"
 	ScopeUser    Scope = "user"
 	ScopeMember  Scope = "member"
@@ -65,7 +64,7 @@ func (s Scope) fromConfig() bool { return s == ScopeDeployment || s == ScopeFixe
 // Valid reports whether s is a scope.
 func (s Scope) Valid() bool {
 	switch s {
-	case ScopeDefault, ScopeGlobal, ScopeHost, ScopeSpace, ScopeUser, ScopeMember:
+	case ScopeDefault, ScopeGlobal, ScopeSpace, ScopeUser, ScopeMember:
 		return true
 	}
 	return false
@@ -73,11 +72,10 @@ func (s Scope) Valid() bool {
 
 // Lockable reports whether a value at s may be locked.
 func (s Scope) Lockable() bool {
-	return s == ScopeDefault || s == ScopeGlobal || s == ScopeHost || s == ScopeSpace
+	return s == ScopeDefault || s == ScopeGlobal || s == ScopeSpace
 }
 
-// unlisted are the scopes a declaration that lists none may be set at: a
-// machine's values are for settings that say so.
+// unlisted are the scopes a declaration that lists none may be set at.
 var unlisted = []Scope{ScopeGlobal, ScopeSpace, ScopeUser, ScopeMember}
 
 // Types a setting may have, as manifests name them.
@@ -224,27 +222,23 @@ func (d Declaration) Check(v api.Value) error {
 }
 
 // Target is where a read happens: who asks (or "" for no one's own
-// values), the space they are in (nil: none) and the machine (""). The
+// values) and the space they are in (nil: none). The
 // chain of layers it resolves through is built from it (Chain).
 type Target struct {
 	Principal string    // user:<sub>, or "" for no one's own values
 	Space     *[16]byte // nil: no space's values
-	Host      string    // a host's id in hex, or ""
 }
 
-// At names one layer: its scope, and the space, person or host it is for.
+// At names one layer: its scope, and the space or person it is for.
 type At struct {
 	Scope     Scope
 	Space     [16]byte // for ScopeSpace and ScopeMember
 	Principal string   // for ScopeUser and ScopeMember
-	Host      string   // for ScopeHost
 }
 
 // Subject is the layer's subject as stored: ” for default and global.
 func (a At) Subject() string {
 	switch a.Scope {
-	case ScopeHost:
-		return "host:" + a.Host
 	case ScopeSpace:
 		return "space:" + hex.EncodeToString(a.Space[:])
 	case ScopeUser:
@@ -494,15 +488,13 @@ func (s *Settings) Declaration(ctx context.Context, namespace, key string) (Decl
 }
 
 // sealContext binds a sealed value to its place. Spaces and people kept
-// the form they had before hosts and members.
+// the form they had before members.
 func sealContext(namespace, key string, at At) string {
 	var space [16]byte
 	who := at.Principal
 	switch at.Scope {
 	case ScopeSpace, ScopeMember:
 		space = at.Space
-	case ScopeHost:
-		who = "host:" + at.Host
 	}
 	return "settings/" + namespace + "/" + key + "/" + string(at.Scope) + "/" + hex.EncodeToString(space[:]) + "/" + who
 }
@@ -512,10 +504,6 @@ func (a At) check() error {
 	case ScopeDeployment, ScopeFixed:
 		return fmt.Errorf("%w: %s values come from the server's config file", api.ErrInvalid, a.Scope)
 	case ScopeDefault, ScopeGlobal:
-	case ScopeHost:
-		if a.Host == "" {
-			return fmt.Errorf("%w: a machine's value names the machine", api.ErrInvalid)
-		}
 	case ScopeSpace:
 	case ScopeUser, ScopeMember:
 		if a.Principal == "" {
@@ -527,8 +515,8 @@ func (a At) check() error {
 	return nil
 }
 
-// Set sets a value at one layer. A lock is for default, global, host and
-// space values: it stops the layers after it.
+// Set sets a value at one layer. A lock is for default, global and space
+// values: it stops the layers after it.
 func (s *Settings) Set(ctx context.Context, namespace, key string, at At, v api.Value, locked bool, by string) error {
 	d, err := s.Declaration(ctx, namespace, key)
 	if err != nil {
@@ -575,15 +563,12 @@ func (s *Settings) Reset(ctx context.Context, namespace, key string, at At) (boo
 }
 
 // Chain is the layers a target resolves through, from the weakest:
-// default, the deployment's, global, the host, each space from the
+// default, the deployment's, global, each space from the
 // outermost to the target's, the person, the person in the target's
 // space. The server config's fixed values come first, locked, so they
 // hold over the rest.
 func (s *Settings) Chain(ctx context.Context, t Target) ([]At, error) {
 	out := []At{{Scope: ScopeFixed}, {Scope: ScopeDefault}, {Scope: ScopeDeployment}, {Scope: ScopeGlobal}}
-	if t.Host != "" {
-		out = append(out, At{Scope: ScopeHost, Host: t.Host})
-	}
 	if t.Space != nil {
 		spaces, err := s.ancestors(ctx, *t.Space)
 		if err != nil {

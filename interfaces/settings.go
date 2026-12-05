@@ -4,10 +4,10 @@ import . "github.com/aiviarium/magpie/interfaces/idl"
 
 // magpie.settings@1: settings that apps and Magpie declare. A value
 // is set at a layer: the namespace's changed default, the installation
-// (global), a machine (host), a space, the caller (user), or the caller in
-// one space (member). A read resolves through the layers from the weakest:
-// default, the deployment's (the server config's defaults), global, the
-// machine, each space from the outermost to the one named, the caller,
+// (global), a space, the caller (user), or the caller in one space
+// (member). A read resolves through the layers from the weakest: default,
+// the deployment's (the server config's defaults), global, each space
+// from the outermost to the one named, the caller,
 // the caller in that space. A value covers the ones before it, and a
 // locked one ends the chain. Values the server config fixes come first,
 // locked. An app's settings are the ones it
@@ -24,19 +24,16 @@ func settingsDef(b *Builder) {
 		E(129, "global", "For the installation, by an administrator."),
 		E(130, "space", "For a space and the spaces in it, by those who manage it."),
 		E(131, "user", "For the caller alone."),
-		E(132, "host", "For one machine, by an administrator."),
 		E(133, "member", "For the caller alone, in one space."),
 		E(134, "deployment", "From the server's config file, just above the declared default. Not set through the API."),
 		E(135, "fixed", "Fixed by the server's config file, over every other layer. Not set through the API."))
 	key := b.Struct(129, "SettingKey", "A setting.",
 		F("namespace", String, "The app, or magpie."),
 		F("key", String, "The setting: <app>.<field> for an app's, or client.<app>.<name> for a client's own value in namespace magpie."),
-		O("space", SpaceId, "Resolve it for this space."),
-		O("host", String, "Resolve it for this machine, by the host's id."))
+		O("space", SpaceId, "Resolve it for this space."))
 	layer := b.Struct(134, "SettingLayer", "One layer of the chain a setting resolves through.",
 		F("scope", scope, "Its scope."),
 		O("space", SpaceId, "The space, for scopes space and member."),
-		O("host", String, "The machine, for scope host."),
 		F("set", Bool, "Whether a value is set here."),
 		O("value", ValueT, "The value set here. Absent: none, or a secret one."),
 		F("locked", Bool, "Whether the value here ends the chain."))
@@ -62,22 +59,19 @@ func settingsDef(b *Builder) {
 		O("editable", List(layer), "The layers of the chain the caller may set it at."))
 	query := b.Struct(131, "SettingsQuery", "A namespace's settings.",
 		F("namespace", String, "The namespace."),
-		O("space", SpaceId, "Resolve them for this space."),
-		O("host", String, "Resolve them for this machine, by the host's id."))
+		O("space", SpaceId, "Resolve them for this space."))
 	set := b.Struct(132, "SetSetting", "A value to set.",
 		F("namespace", String, "The namespace."),
 		F("key", String, "The setting."),
 		F("scope", scope, "Where."),
 		O("space", SpaceId, "The space, for scopes space and member."),
 		F("value", ValueT, "The value."),
-		O("host", String, "The machine, for scope host."),
-		O("locked", Bool, "End the chain here: for default, global, host and space values."))
+		O("locked", Bool, "End the chain here: for default, global and space values."))
 	reset := b.Struct(133, "ResetSetting", "A value to take away, so the next one shows through.",
 		F("namespace", String, "The namespace."),
 		F("key", String, "The setting."),
 		F("scope", scope, "Where."),
-		O("space", SpaceId, "The space, for scopes space and member."),
-		O("host", String, "The machine, for scope host."))
+		O("space", SpaceId, "The space, for scopes space and member."))
 	ns := b.Struct(136, "SettingNamespace", "A namespace that declares settings.",
 		F("namespace", String, "The app, or magpie."),
 		F("count", Int, "How many settings it declares."))

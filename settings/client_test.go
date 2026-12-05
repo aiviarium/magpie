@@ -71,7 +71,7 @@ func TestClientValues(t *testing.T) {
 	}{
 		{"the default", key, settings.At{Scope: settings.ScopeDefault}, true},
 		{"the global value", key, settings.At{Scope: settings.ScopeGlobal}, true},
-		{"a machine's", key, settings.At{Scope: settings.ScopeHost, Host: "ab"}, true},
+		{"a machine's", key, settings.At{Scope: "host"}, true},
 		{"too big", key, ada, strings.Repeat("x", settings.ClientMaxBytes)},
 		{"no app", "client.navigation", ada, true},
 		{"an empty name", "client.atlas..x", ada, true},

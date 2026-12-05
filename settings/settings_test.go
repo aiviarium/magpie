@@ -192,7 +192,7 @@ func TestResolve(t *testing.T) {
 func TestChain(t *testing.T) {
 	s, pool, ctx := open(t)
 	if err := s.Declare(ctx, "notes", append(declared(),
-		settings.Declaration{Key: "notes.cores", Title: "Cores", Type: "integer", Scopes: []settings.Scope{"global", "host"}})); err != nil {
+		settings.Declaration{Key: "notes.cores", Title: "Cores", Type: "integer", Scopes: []settings.Scope{"global"}})); err != nil {
 		t.Fatal(err)
 	}
 	team, project, sub := [16]byte{0xa}, [16]byte{0xb}, [16]byte{0xc}
@@ -206,7 +206,7 @@ func TestChain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ada := settings.Target{Principal: "user:ada", Space: &sub, Host: "h1"}
+	ada := settings.Target{Principal: "user:ada", Space: &sub}
 	chain, err := s.Chain(ctx, ada)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestChain(t *testing.T) {
 	for _, a := range chain {
 		got = append(got, string(a.Scope)+" "+a.Subject())
 	}
-	want := []string{"fixed ", "default ", "deployment ", "global ", "host host:h1", "space space:0a000000000000000000000000000000",
+	want := []string{"fixed ", "default ", "deployment ", "global ", "space space:0a000000000000000000000000000000",
 		"space space:0b000000000000000000000000000000", "space space:0c000000000000000000000000000000", "user user:ada",
 		"member user:ada@space:0c000000000000000000000000000000"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -264,22 +264,16 @@ func TestChain(t *testing.T) {
 	if r := get(ada); r.Value != int64(20) || r.FromAt.Space != team {
 		t.Fatalf("team lock: %+v", r)
 	}
-	// People's values cannot be locked; a machine's are for settings that
-	// say so.
+	// People's values cannot be locked, a value is set only where its
+	// declaration allows, and there is no machine scope.
 	if err := s.Set(ctx, "notes", "notes.fontSize", settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, int64(9), true, "user:ada"); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("a locked person's value: %v", err)
 	}
-	if err := s.Set(ctx, "notes", "notes.fontSize", settings.At{Scope: settings.ScopeHost, Host: "h1"}, int64(9), false, "user:root"); !errors.Is(err, api.ErrInvalid) {
-		t.Fatalf("a machine's value of a setting without that scope: %v", err)
+	if err := s.Set(ctx, "notes", "notes.cores", settings.At{Scope: settings.ScopeUser, Principal: "user:ada"}, int64(8), false, "user:ada"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("a person's value of a global-only setting: %v", err)
 	}
-	if err := s.Set(ctx, "notes", "notes.cores", settings.At{Scope: settings.ScopeHost, Host: "h1"}, int64(8), false, "user:root"); err != nil {
-		t.Fatal(err)
-	}
-	if r, err := s.Get(ctx, "notes", "notes.cores", ada); err != nil || r.Value != int64(8) || r.From != settings.ScopeHost {
-		t.Fatalf("a machine's value: %+v %v", r, err)
-	}
-	if r, err := s.Get(ctx, "notes", "notes.cores", settings.Target{Host: "h2"}); err != nil || r.Value != nil {
-		t.Fatalf("another machine: %+v %v", r, err)
+	if err := s.Set(ctx, "notes", "notes.cores", settings.At{Scope: "host"}, int64(8), false, "user:root"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("a machine's value: %v", err)
 	}
 	ns, err := s.Namespaces(ctx)
 	if err != nil || len(ns) != 2 || ns[0].Namespace != "magpie" || ns[1].Count != 5 {
