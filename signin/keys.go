@@ -44,7 +44,7 @@ func (p publicKey) Key() any                           { return &p.k.key.PublicK
 // keyring holds the signing keys, sealed in the store: the newest signs,
 // the one before stays in the JWKS until its tokens have expired.
 type keyring struct {
-	store *pgStore
+	store Storage
 	seal  *seal.Key
 	mu    sync.RWMutex
 	keys  []*signingKey // newest first
@@ -87,7 +87,7 @@ func (r *keyring) rotate(ctx context.Context, now time.Time) error {
 		}
 		id := make([]byte, 8)
 		_, _ = rand.Read(id)
-		k := storedKey{ID: hex.EncodeToString(id), Sealed: r.seal.Seal(der, keySeal), CreatedAt: now}
+		k := SigningKey{ID: hex.EncodeToString(id), Sealed: r.seal.Seal(der, keySeal), CreatedAt: now}
 		// A key is dropped once its successor has signed for longer than
 		// a token lives.
 		if err := r.store.AddSigningKey(ctx, k, now.Add(-TokenLifetime-time.Minute)); err != nil {

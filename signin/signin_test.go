@@ -26,6 +26,7 @@ import (
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/pg/pgtest"
+	pgsignin "github.com/aiviarium/magpie/pg/signin"
 	"github.com/aiviarium/magpie/pg/store"
 	"github.com/aiviarium/magpie/seal"
 	"github.com/aiviarium/magpie/signin"
@@ -90,7 +91,7 @@ func newEnv(t *testing.T) *env {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	e.http = &http.Client{Transport: tr}
-	e.iss, err = signin.New(ctx, signin.Options{Pool: pool, Key: key, Audit: st.Audit(), Issuer: e.base, IssuerID: issuerID,
+	e.iss, err = signin.New(ctx, signin.Options{Storage: pgsignin.Storage{Pool: pool}, Key: key, Audit: st.Audit(), Issuer: e.base, IssuerID: issuerID,
 		Passwords: true, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, Now: e.clock.Now})
 	if err != nil {
 		t.Fatal(err)

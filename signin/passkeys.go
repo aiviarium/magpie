@@ -159,18 +159,18 @@ func (p *pages) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	var storeErr error
 	user, cred, err := p.i.webauthn.ValidatePasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
 		if len(handle) != 16 {
-			return nil, errNotFound
+			return nil, ErrNotFound
 		}
 		a, err := p.i.store.Account(ctx, [16]byte(handle))
 		if err == nil && (!a.Active || a.Disabled) {
-			err = errNotFound
+			err = ErrNotFound
 		}
 		var ps []Passkey
 		if err == nil {
 			ps, err = p.i.store.Passkeys(ctx, a.ID)
 		}
 		if err != nil {
-			if !errors.Is(err, errNotFound) {
+			if !errors.Is(err, ErrNotFound) {
 				storeErr = err
 			}
 			return nil, err
@@ -212,7 +212,7 @@ func (p *pages) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, err := p.request(ctx, ch.request)
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		jsonError(w, http.StatusNotFound, requestExpired)
 		return
 	}
@@ -238,7 +238,7 @@ func (p *pages) unavailableJSON(w http.ResponseWriter, err error) {
 func (p *pages) passkeyUserFor(r *http.Request, token, name string) (passkeyUser, InviteKind, int, string) {
 	ctx := r.Context()
 	kind, a, err := p.i.store.Invite(ctx, hash(token), p.i.now())
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return passkeyUser{}, kind, http.StatusNotFound, inviteExpired
 	}
 	if err != nil {
@@ -335,10 +335,10 @@ func (p *pages) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	red := Redemption{Name: u.a.Name, Login: u.a.Login, Passkey: &Passkey{ID: cred.ID, Name: "Passkey", Credential: *cred}}
 	_, a, err := p.i.store.Redeem(ctx, hash(ch.token), p.i.now(), red)
 	switch {
-	case errors.Is(err, errTaken):
+	case errors.Is(err, ErrTaken):
 		jsonError(w, http.StatusConflict, "Someone already uses that name. Choose another.")
 		return
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, ErrNotFound):
 		jsonError(w, http.StatusNotFound, inviteExpired)
 		return
 	case err != nil:
