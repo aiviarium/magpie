@@ -28,7 +28,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("provides %s = %q, want %s", d.Name, got.Provides[d.Name], d.Version)
 		}
 	}
-	if len(got.Provides) != len(interfaces.All())+1 || got.Provides["sparrow.protocol"] != "2.0.0" {
+	if len(got.Provides) != len(interfaces.All())+2 || got.Provides["sparrow.protocol"] != "2.0.0" || got.Provides["sparrow.directory"] != "1.0.0" {
 		t.Fatalf("provides: %v", got.Provides)
 	}
 	if len(got.Requires) != 2 || got.Requires["sparrow.protocol"] != "^2.0.0" || got.Requires["sparrow.hub.admin"] != "^1.3.0" {
