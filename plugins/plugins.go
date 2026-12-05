@@ -181,14 +181,27 @@ func (m *Manager) Install(ctx context.Context, in Install) (Record, error) {
 	if oldErr == nil {
 		rec.Enabled = old.Enabled
 	}
-	if err := m.o.Store.Put(ctx, rec); err != nil {
+	var docs [][]byte
+	if oldErr == nil {
+		if _, oldDef, err := old.Decode(); err == nil {
+			for _, d := range oldDef.Interfaces {
+				docs = append(docs, d.Document)
+			}
+		}
+	}
+	for _, d := range in.Definition.Interfaces {
+		docs = append(docs, d.Document)
+	}
+	if err := m.o.Store.Save(ctx, rec, docs); err != nil {
 		return Record{}, err
 	}
 	// Run activates every enabled plugin on a new host session; once it
 	// took this one, a plugin installed now starts here.
-	if s := m.o.Host.Current(); s != nil && rec.Enabled && m.onSession(s) {
-		m.deactivate(ctx, s, man.ID)
-		m.activate(ctx, s, rec)
+	if m.o.Host != nil {
+		if s := m.o.Host.Current(); s != nil && rec.Enabled && m.onSession(s) {
+			m.deactivate(ctx, s, man.ID)
+			m.activate(ctx, s, rec)
+		}
 	}
 	m.signal()
 	return m.o.Store.Get(ctx, man.ID)
@@ -199,8 +212,10 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	if _, err := m.o.Store.Get(ctx, id); err != nil {
 		return err
 	}
-	if s := m.o.Host.Current(); s != nil {
-		m.deactivate(ctx, s, id)
+	if m.o.Host != nil {
+		if s := m.o.Host.Current(); s != nil {
+			m.deactivate(ctx, s, id)
+		}
 	}
 	m.unhandleAll(id)
 	if m.o.Platform != nil {
@@ -241,11 +256,13 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, on bool) (Record, e
 	if err := m.o.Store.Put(ctx, rec); err != nil {
 		return Record{}, err
 	}
-	if s := m.o.Host.Current(); s != nil {
-		if on {
-			m.activate(ctx, s, rec)
-		} else {
-			m.deactivate(ctx, s, id)
+	if m.o.Host != nil {
+		if s := m.o.Host.Current(); s != nil {
+			if on {
+				m.activate(ctx, s, rec)
+			} else {
+				m.deactivate(ctx, s, id)
+			}
 		}
 	}
 	m.signal()
@@ -751,9 +768,9 @@ func (m *Manager) WebExtension(ctx context.Context) ([]byte, error) {
 	return m.o.Signer.WebExtension(ctx, ids)
 }
 
-// Interfaces are the interface documents the enabled plugins bring, each
-// once, in the plugins' order. The hub holds them beside Rookery's own,
-// so it accepts the implements claims of the plugins' services.
+// Interfaces are the canonical interface documents that enabled plugins
+// brought, including historical versions kept across upgrades so hosts
+// running an earlier service stay valid until apply updates them.
 func (m *Manager) Interfaces(ctx context.Context) ([][]byte, error) {
 	recs, err := m.o.Store.List(ctx)
 	if err != nil {
@@ -762,9 +779,23 @@ func (m *Manager) Interfaces(ctx context.Context) ([][]byte, error) {
 	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
 	var out [][]byte
 	seen := map[string]bool{}
+	add := func(doc []byte) {
+		if len(doc) == 0 || seen[string(doc)] {
+			return
+		}
+		seen[string(doc)] = true
+		out = append(out, doc)
+	}
 	for _, r := range recs {
 		if !r.Enabled {
 			continue
+		}
+		hist, err := m.o.Store.Interfaces(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, doc := range hist {
+			add(doc)
 		}
 		_, def, err := r.Decode()
 		if err != nil {
@@ -772,11 +803,7 @@ func (m *Manager) Interfaces(ctx context.Context) ([][]byte, error) {
 			continue
 		}
 		for _, d := range def.Interfaces {
-			if seen[string(d.Document)] {
-				continue
-			}
-			seen[string(d.Document)] = true
-			out = append(out, d.Document)
+			add(d.Document)
 		}
 	}
 	return out, nil

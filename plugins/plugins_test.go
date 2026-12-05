@@ -1,6 +1,7 @@
 package plugins_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -112,8 +113,19 @@ func TestPGStore(t *testing.T) {
 	if string(a) != "one" || string(b) != "one" {
 		t.Fatalf("keys %q %q", a, b)
 	}
+	if err := st.Save(ctx, plugins.Record{ID: "fixture", Dir: "/p", Version: "1.0.1", Manifest: []byte(`{"id":"fixture"}`), Definition: []byte{0xa0}, Enabled: true},
+		[][]byte{[]byte("doc-a"), []byte("doc-b"), []byte("doc-a")}); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := st.Interfaces(ctx, "fixture")
+	if err != nil || len(docs) != 2 || !bytes.Equal(docs[0], []byte("doc-a")) || !bytes.Equal(docs[1], []byte("doc-b")) {
+		t.Fatalf("interfaces %q %v", docs, err)
+	}
 	if err := st.Delete(ctx, "fixture"); err != nil {
 		t.Fatal(err)
+	}
+	if docs, err := st.Interfaces(ctx, "fixture"); err != nil || len(docs) != 0 {
+		t.Fatalf("interfaces after delete %q %v", docs, err)
 	}
 	if rs, _ := st.List(ctx); len(rs) != 0 {
 		t.Fatal(rs)
