@@ -117,7 +117,7 @@ func pluginDefinitionLib(b *Builder) {
 			F("facet", Bytes, "Its Sparrow facet document: the struct type Config, which a profile's value of the feature is, and its actions as methods of the service Actions. Fields carry rookery.ui.* annotations; methods rookery.ui.label, rookery.confirm, rookery.account and rookery.extends."),
 			O("ports", List(port), "The ports on the host's loopback its services listen on, which callers with use on the host may reach through Network.connect."),
 			O("recommended", List(hostType), "The host types it is on by default for, in a new profile: some of hostTypes."),
-			O("terminalProfiles", List(String), "Terminal profiles the apply installs in /etc/rookery/tui.d: YAML files in the plugin's folder, each for a program whose screen rookeryd reads as a tree (Terminals.tree)."),
+			Gone("terminalProfiles", List(String), "Removed: terminal profiles for screen trees."),
 			O("service", service, "A program rookeryd keeps running on a host where the feature is applied. It speaks Sparrow on its standard input and output, and rookeryd publishes its facets under the host's node."))
 		b.Struct(588, "ServiceDefinition", "A feature's service: a program rookeryd starts as an account, restarts when it ends, and stops when the feature is no longer applied. It is the Sparrow client on its standard input and output.",
 			F("command", List(String), "The program and its arguments. The program is an absolute path, or a name looked up on the account's PATH."),
