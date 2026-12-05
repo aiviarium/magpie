@@ -27,13 +27,14 @@ make test                # the tests that need no Postgres
 make pg-up               # a local Postgres for the tests; export what it prints
 make test-pg             # every test, on Postgres
 make gen                 # after changing interfaces/: vectors, docs and packages/api
+make dist                # the release's files in dist/: magpie for each system, install.sh, release.json, SHA256SUMS
 ```
 
 The tests that need Postgres take it from `MAGPIE_TEST_POSTGRES` and skip without it, except in CI. `make pg-up PG_NAME=… PG_PORT=…` runs a container of your own on a shared machine.
 
 ## CI
 
-`.github/workflows/ci.yml` runs `check`, `test` and `test-pg` side by side, chosen by the paths a change touches, and `ci` sums them up for branch protection. A pull request's run finishes within 5 minutes of the push; a change to the workflow or the Makefile keeps to that budget.
+`.github/workflows/ci.yml` runs `check`, `test` and `test-pg` side by side, chosen by the paths a change touches, and `ci` sums them up for branch protection. `.github/workflows/release.yml` builds `make dist` and installs from it with `install.sh`; a tag `vX.Y.Z` publishes release X.Y.Z (a tag with `-` is a pre-release). `release/` writes the manifest that `magpie version --json` prints. A pull request's run finishes within 5 minutes of the push; a change to the workflow or the Makefile keeps to that budget.
 
 ## Architecture rules
 
