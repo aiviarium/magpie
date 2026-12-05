@@ -76,3 +76,7 @@ var (
 		"The people who sign in, and the groups grants can name.",
 		usersDef)
 )
+
+// Local is what only the local socket publishes.
+var Local = defineInternal("magpie.local", "1.0.0", "magpie.local on the local socket",
+	"This server's own state, for the command line on the server itself.", localDef)

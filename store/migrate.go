@@ -130,3 +130,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied int, err error) {
 	}
 	return applied, nil
 }
+
+// Migration is the newest migration the database has.
+func (s *Store) Migration(ctx context.Context) (int, error) {
+	var v int
+	err := s.pool.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM magpie.schema_migrations").Scan(&v)
+	return v, err
+}

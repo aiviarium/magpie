@@ -27,6 +27,7 @@ type command struct {
 
 func commands() []command {
 	return []command{
+		{"serve", "[--config FILE] [--socket PATH]", "run Magpie: node magpie of its hub, and the local socket", runServe},
 		{"version", "[--json]", "print the version, or with --json the release manifest (release.json)", runVersion},
 		{"help", "[COMMAND] [--markdown]", "explain a command, or list them all", runHelp},
 	}
