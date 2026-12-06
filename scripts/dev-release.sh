@@ -37,7 +37,7 @@ rm -f "$dir/SHA256SUMS" "$dir/SHA256SUMS.sig"
 
 # A file name that already ends in a 12-character stamp is left alone (the
 # pack scripts name the tarballs); every other one gets the stamp before its
-# extension: rookery-linux-amd64[.exe] -> rookery-linux-amd64-<sha>[.exe],
+# extension: magpie-linux-amd64[.exe] -> magpie-linux-amd64-<sha>[.exe],
 # release.json -> release-<sha>.json.
 stamp='-([0-9a-f]{12})(\.[A-Za-z0-9.]+)?$'
 for f in "$dir"/*; do
