@@ -18,8 +18,6 @@ import (
 	pgentities "github.com/aiviarium/magpie/pg/entities"
 	pgsettings "github.com/aiviarium/magpie/pg/settings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
@@ -43,8 +41,14 @@ import (
 	"github.com/aiviarium/magpie/settings"
 )
 
+// nopData is a data.Storage that only installs: the interface test builds
+// the facet without a database.
+type nopData struct{ data.Storage }
+
+func (nopData) Install(context.Context, string, data.Declarations) error { return nil }
+
 func TestMessagesImplementsInterface(t *testing.T) {
-	ms, err := messages.New(messages.Options{Pool: &pgxpool.Pool{}, Platform: apitest.NewFake().Open()})
+	ms, err := messages.New(messages.Options{Data: nopData{}, Platform: apitest.NewFake().Open()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +123,7 @@ func newMessageEnv(t *testing.T) *messageEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, err := messages.New(messages.Options{Pool: st.Pool(), Platform: st, Settings: set, Entities: ents, Signals: st, Poll: 5 * time.Second})
+	ms, err := messages.New(messages.Options{Data: d, Platform: st, Settings: set, Entities: ents, Signals: st, Poll: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

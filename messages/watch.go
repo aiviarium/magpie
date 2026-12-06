@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
+	"github.com/aiviarium/magpie/internal/ids"
 )
 
 // Cursor is a conversation to watch, after which change.
@@ -62,16 +63,11 @@ func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, c
 	for _, c := range cursors {
 		after[c.Conversation] = c.After
 		if c.Now {
-			var v int64
-			err := m.q(ctx).QueryRow(ctx, "SELECT version FROM magpie.conversations WHERE id = $1", c.Conversation).Scan(&v)
-			if errors.Is(err, pgx.ErrNoRows) {
-				// Not there: the check drops it below as gone, and nothing is read for it before.
-				continue
-			}
+			h, err := m.head(ctx)
 			if err != nil {
 				return err
 			}
-			after[c.Conversation] = v
+			after[c.Conversation] = h
 		}
 	}
 	for {
@@ -114,90 +110,83 @@ func (m *Messages) Watch(ctx context.Context, cursors []Cursor, viewer string, c
 	}
 }
 
-type change struct {
-	conv      [16]byte
-	seq       int64
-	kind      string
-	msg       *[16]byte
-	principal *string
-}
-
 // forward sends the changes after the cursors and moves them on. It
 // answers how many it read.
 func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer string, send func(Event) error, drop func([16]byte) error) (int, error) {
-	convs := make([][16]byte, 0, len(after))
-	afters := make([]int64, 0, len(after))
+	uris := make([]any, 0, len(after))
+	from := int64(math.MaxInt64)
 	for id, a := range after {
-		convs, afters = append(convs, id), append(afters, a)
+		uris = append(uris, ids.Hex(id))
+		if a < from {
+			from = a
+		}
 	}
-	rows, err := m.q(ctx).Query(ctx, `SELECT c.conversation, c.seq, c.kind, c.message, c.principal
-		FROM magpie.message_changes c JOIN unnest($1::uuid[], $2::bigint[]) AS w (conv, after) ON c.conversation = w.conv AND c.seq > w.after
-		ORDER BY c.seq LIMIT $3`, convs, afters, watchBatch)
+	p, err := m.o.Data.Find(ctx, actor, data.Query{Collection: changesRef,
+		Where:   map[string]any{"conversation": map[string]any{"in": uris}, "seq": map[string]any{"gt": from}},
+		OrderBy: []data.Order{{Field: "seq"}}, Limit: watchBatch})
 	if err != nil {
 		return 0, err
 	}
-	var list []change
-	for rows.Next() {
-		var c change
-		if err := rows.Scan(&c.conv, &c.seq, &c.kind, &c.msg, &c.principal); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		list = append(list, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	if len(list) == 0 {
-		return 0, nil
-	}
-	// Each message and conversation is read once, as it is now, and sent
-	// at its first change in the batch.
+	list := make([]change, len(p.Rows))
 	var want [][16]byte
-	for _, c := range list {
-		if c.kind == "message" && c.msg != nil {
-			want = append(want, *c.msg)
+	for i, r := range p.Rows {
+		list[i] = changeOf(r)
+		if list[i].kind == ChangeMessage && list[i].msg != nil {
+			want = append(want, *list[i].msg)
 		}
 	}
 	msgs, err := m.messagesByID(ctx, want)
 	if err != nil {
 		return 0, err
 	}
+	convs := map[[16]byte]Conversation{}
 	sentMsg := map[[16]byte]bool{}
 	sentConv := map[[16]byte]bool{}
 	for _, c := range list {
-		// A conversation dropped earlier in this batch has no more changes to send.
 		if _, ok := after[c.conv]; !ok {
+			continue
+		}
+		if c.seq <= after[c.conv] {
+			// Read again from a lower conversation's position.
 			continue
 		}
 		after[c.conv] = max(after[c.conv], c.seq)
 		var ev Event
 		switch c.kind {
-		case "message":
+		case ChangeMessage:
+			if c.msg == nil {
+				continue
+			}
 			x, ok := msgs[*c.msg]
 			if !ok || sentMsg[x.ID] {
 				continue
 			}
 			sentMsg[x.ID] = true
 			ev.Message = &x
-		case "removed":
+		case ChangeRemoved:
+			if c.msg == nil {
+				continue
+			}
 			id := *c.msg
 			ev.Removed = &id
-		case "read", "conversation":
-			if (c.kind == "read" && (c.principal == nil || *c.principal != viewer)) || sentConv[c.conv] {
+		case ChangeRead, ChangeConversation:
+			if c.kind == ChangeRead && (c.principal == nil || *c.principal != viewer) || sentConv[c.conv] {
 				continue
 			}
-			conv, err := m.Get(ctx, c.conv)
-			if errors.Is(err, api.ErrNotFound) {
-				// Deleted since the change: the check would say so at the next wake, and this is sooner.
-				if err := drop(c.conv); err != nil {
+			conv, ok := convs[c.conv]
+			if !ok {
+				conv, err = m.getConversation(ctx, c.conv)
+				if errors.Is(err, api.ErrNotFound) {
+					// Deleted since the change: the check would say so at the next wake, and this is sooner.
+					if err := drop(c.conv); err != nil {
+						return 0, err
+					}
+					continue
+				}
+				if err != nil {
 					return 0, err
 				}
-				continue
-			}
-			if err != nil {
-				return 0, err
+				convs[c.conv] = conv
 			}
 			sentConv[c.conv] = true
 			ev.Conversation = &conv
@@ -211,7 +200,30 @@ func (m *Messages) forward(ctx context.Context, after map[[16]byte]int64, viewer
 	return len(list), nil
 }
 
-// wake is told of writes, by the store's signal or else by polling.
+// messagesByID answers the messages that exist, by id.
+func (m *Messages) messagesByID(ctx context.Context, ids [][16]byte) (map[[16]byte]Message, error) {
+	out := map[[16]byte]Message{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rs, err := m.o.Data.Get(ctx, actor, messagesRef, ids, false)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]Message, len(rs))
+	for i, r := range rs {
+		list[i] = messageOf(r)
+	}
+	if err := m.reactions(ctx, list); err != nil {
+		return nil, err
+	}
+	for _, x := range list {
+		out[x.ID] = x
+	}
+	return out, nil
+}
+
+// wake is told of new entries in the changes log, or else polls.
 func (m *Messages) wake(ctx context.Context) <-chan struct{} {
 	out := make(chan struct{}, 1)
 	poke := func() {
@@ -229,7 +241,7 @@ func (m *Messages) wake(ctx context.Context) <-chan struct{} {
 	}
 	var sig <-chan struct{}
 	if m.o.Signals != nil {
-		sig = m.o.Signals.Signal(ctx, SignalKey)
+		sig = m.o.Signals.Signal(ctx, signalChanges)
 	}
 	go func() {
 		t := time.NewTicker(poll)

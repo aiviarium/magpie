@@ -6,10 +6,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/internal/ids"
-	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/settings"
 )
 
@@ -25,10 +23,6 @@ var zero = 0.0
 var Setting = settings.Declaration{Namespace: "magpie", Key: RetentionKey, Title: "Message retention", Type: "integer",
 	Category: "Messages", Scopes: []settings.Scope{settings.ScopeGlobal, settings.ScopeSpace}, Default: int64(0), Minimum: &zero,
 	Description: "How many days a message is kept after it is posted; 0 keeps messages. A channel takes its space's value, and direct and group conversations the installation's. A thread goes with its first message."}
-
-// changesKept is how long the change log keeps a change for watches that
-// fell behind.
-const changesKept = 24 * time.Hour
 
 // Retention is how many days a channel of space keeps messages, or with
 // space nil, a direct or group conversation; 0 keeps them.
@@ -70,20 +64,24 @@ func (m *Messages) Retention(ctx context.Context, space *[16]byte) (int, error) 
 	return int(days), nil
 }
 
-// Prune removes the messages that retention no longer keeps, as of now,
-// and the change log's old entries. It answers how many messages went.
+// Prune removes the messages that retention no longer keeps, as of now.
+// It answers how many messages went.
 func (m *Messages) Prune(ctx context.Context, now time.Time) (int, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT id, space_id FROM magpie.conversations ORDER BY id")
-	if err != nil {
-		return 0, err
-	}
-	type conv struct {
+	type conversation struct {
 		id    [16]byte
 		space *[16]byte
+		kind  string
 	}
-	convs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (conv, error) {
-		var c conv
-		return c, r.Scan(&c.id, &c.space)
+	var convs []conversation
+	err := m.all(ctx, data.Query{Collection: conversationsRef}, func(r data.Row) error {
+		c := conversation{id: r.ID, kind: str(r.Values["kind"])}
+		if s := str(r.Values["space"]); s != "" {
+			if id, ok := ids.Parse(s); ok {
+				c.space = &id
+			}
+		}
+		convs = append(convs, c)
+		return nil
 	})
 	if err != nil {
 		return 0, err
@@ -111,60 +109,77 @@ func (m *Messages) Prune(ctx context.Context, now time.Time) (int, error) {
 		if d == 0 {
 			continue
 		}
-		n, err := m.prune(ctx, c.id, now.Add(-time.Duration(d)*24*time.Hour))
+		n, err := m.prune(ctx, c.id, c.kind == KindChannel, now.Add(-time.Duration(d)*24*time.Hour))
 		removed += n
 		if err != nil {
 			return removed, err
 		}
 	}
-	_, err = m.q(ctx).Exec(ctx, "DELETE FROM magpie.message_changes WHERE at < $1", now.Add(-changesKept))
-	return removed, err
+	return removed, nil
 }
 
 // prune removes a conversation's messages posted before cutoff, with their
 // threads.
-func (m *Messages) prune(ctx context.Context, id [16]byte, cutoff time.Time) (int, error) {
-	var old bool
-	if err := m.q(ctx).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM magpie.messages WHERE conversation = $1 AND created_at < $2)",
-		id, cutoff).Scan(&old); err != nil || !old {
-		return 0, err
-	}
+func (m *Messages) prune(ctx context.Context, id [16]byte, channel bool, cutoff time.Time) (int, error) {
+	seen := map[[16]byte]bool{}
 	var gone [][16]byte
-	var channel bool
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		channel = c.Kind == KindChannel
-		rows, err := tx.Query(ctx, `DELETE FROM magpie.messages WHERE conversation = $1
-			AND (created_at < $2 OR thread IN (SELECT id FROM magpie.messages WHERE conversation = $1 AND created_at < $2))
-			RETURNING id`, id, cutoff)
-		if err != nil {
-			return err
-		}
-		if gone, err = pgx.CollectRows(rows, pgx.RowTo[[16]byte]); err != nil {
-			return err
-		}
-		for n := range gone {
-			if _, err := m.record(ctx, tx, id, "removed", &gone[n], ""); err != nil {
-				return err
+	add := func(rs []data.Row) {
+		for _, r := range rs {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				gone = append(gone, r.ID)
 			}
 		}
-		return nil
-	})
+	}
+	old := []data.Row{}
+	err := m.all(ctx, data.Query{Collection: messagesRef, Where: map[string]any{"conversation": conversationURI(id), "createdAt": map[string]any{"lt": cutoff}}},
+		func(r data.Row) error { old = append(old, r); return nil })
+	if err != nil || len(old) == 0 {
+		return 0, err
+	}
+	add(old)
+	roots := make([]any, len(old))
+	for i, r := range old {
+		roots[i] = MessageURI(r.ID)
+	}
+	replies := []data.Row{}
+	err = m.all(ctx, data.Query{Collection: messagesRef, Where: map[string]any{"thread": map[string]any{"in": roots}}},
+		func(r data.Row) error { replies = append(replies, r); return nil })
 	if err != nil {
 		return 0, err
 	}
-	if channel {
-		for _, msg := range gone {
-			m.unindex(ctx, MessageURI(msg))
+	add(replies)
+	// Replies go before their roots, so no delete is of a row an earlier
+	// one cascaded away.
+	for i, j := 0, len(gone)-1; i < j; i, j = i+1, j-1 {
+		gone[i], gone[j] = gone[j], gone[i]
+	}
+	n := 0
+	for len(gone) > 0 {
+		k := min(len(gone), 250)
+		chunk := gone[:k]
+		gone = gone[k:]
+		ops := make([]data.Op, 0, 2*len(chunk))
+		for _, mid := range chunk {
+			msg := mid
+			del := data.Delete{Collection: messagesRef, ID: msg, Purge: true}
+			cr := changeRow(id, ChangeRemoved, &msg, "")
+			ops = append(ops, data.Op{Delete: &del}, data.Op{Insert: &cr})
+		}
+		if _, err := m.o.Data.Batch(ctx, actor, ops, ""); err != nil {
+			return n, err
+		}
+		n += len(chunk)
+		if channel {
+			for _, mid := range chunk {
+				m.unindex(ctx, MessageURI(mid))
+			}
 		}
 	}
-	if len(gone) > 0 {
-		m.log.Info("retention removed messages", "conversation", ids.Hex(id), "count", len(gone))
+	if n > 0 {
+		m.log.Info("retention removed messages", "conversation", ids.Hex(id), "count", n)
 	}
-	return len(gone), nil
+	return n, nil
 }
 
 // Run applies retention now and then, until ctx ends. It runs on the
