@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aiviarium/magpie/pg/store"
+	"github.com/aiviarium/magpie/seal"
 )
 
 // Env is the variable that names the test server.
@@ -37,6 +38,48 @@ var (
 	template string
 	onceErr  error
 )
+
+// Key returns a new sealing key for a test.
+func Key(t testing.TB) *seal.Key {
+	t.Helper()
+	k, err := seal.ParseKey(seal.Generate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// Pool opens a pool on url at the end of the test.
+func Pool(t testing.TB, url string) *pgxpool.Pool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// Store opens a store on url at the end of the test.
+func Store(t testing.TB, url string) *store.Store {
+	t.Helper()
+	return StoreKey(t, url, Key(t))
+}
+
+// StoreKey opens a store on url with key at the end of the test.
+func StoreKey(t testing.TB, url string, key *seal.Key) *store.Store {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := store.Open(ctx, store.Options{URL: url, Key: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
 
 // URL returns the URL of a new database with every migration applied.
 // It is dropped when the test ends.
