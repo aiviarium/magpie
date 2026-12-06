@@ -82,9 +82,6 @@ func collectUsers(rows *sql.Rows, err error) ([]api.User, error) {
 
 const seenEvery = time.Minute
 
-// adminsLock serializes the first person joining admins.
-const adminsLock int64 = 0x726f6f6b61646d6e // "rookadmn"
-
 func (x users) Seen(ctx context.Context, principal string) (api.User, error) {
 	kind, sub, ok := strings.Cut(principal, ":")
 	if !ok || kind != "user" || sub == "" {
@@ -339,7 +336,7 @@ func (x users) Search(ctx context.Context, text string, limit int) ([]api.User, 
 		if ri != rj {
 			return ri < rj
 		}
-		if strings.ToLower(out[i].Name) != strings.ToLower(out[j].Name) {
+		if !strings.EqualFold(out[i].Name, out[j].Name) {
 			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 		}
 		return ids.Hex(out[i].ID) < ids.Hex(out[j].ID)

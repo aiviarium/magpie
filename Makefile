@@ -17,7 +17,7 @@ PG_URL   ?= postgres://magpie:magpie-test@127.0.0.1:$(PG_PORT)/postgres?sslmode=
 
 # The packages whose tests need no Postgres; the rest run in test-pg.
 UNIT = ./api ./seal/... ./jobs/... ./events/... ./filter/... ./interfaces/... \
-	./cli ./config ./install ./slicectl ./release ./backup ./backups ./dbdump ./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
+	./cli ./config ./install ./slicectl ./release ./backup ./backups ./dbdump ./sqlite/... ./internal/codes ./internal/deprule ./internal/dyn ./internal/ids ./internal/names ./internal/plain ./internal/rank ./internal/signal
 
 .PHONY: help go-check build vet lint fmt-check test test-pg gen gen-check pg-up pg-down dev-hub dist sh-check replica-deps replica-check replica-bundle
 

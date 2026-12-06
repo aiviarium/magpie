@@ -233,19 +233,6 @@ func atp(n sql.NullInt64) *time.Time {
 	return &t
 }
 
-// optMicros is an optional time as a database value.
-func optMicros(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UTC().UnixMicro()
-}
-
-// scanAt reads a time, null when the row has none.
-func scanAt(n *sql.NullInt64) *time.Time {
-	return atp(*n)
-}
-
 // boolValue is a boolean as SQLite keeps it.
 func boolValue(b bool) int64 {
 	if b {
@@ -262,15 +249,6 @@ func idOf(b []byte) [16]byte {
 	var id [16]byte
 	copy(id[:], b)
 	return id
-}
-
-// idsArg returns a list of ids for an IN clause.
-func idsArg(ids [][16]byte) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id[:]
-	}
-	return out
 }
 
 // jsonValue is a JSON value or NULL.
