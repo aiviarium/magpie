@@ -67,9 +67,12 @@ type AccessDef struct {
 type FieldDef struct {
 	Name            string              `json:"name"`
 	Type            string              `json:"type"`
-	Values          []json.RawMessage   `json:"values,omitempty"` // enum: strings or {value, title, tone}
-	To              string              `json:"to,omitempty"`     // ref, refs
-	Per             Scope               `json:"per,omitempty"`    // sequence
+	Values          []json.RawMessage   `json:"values,omitempty"`     // enum: strings or {value, title, tone}
+	To              string              `json:"to,omitempty"`         // ref, refs
+	Per             Scope               `json:"per,omitempty"`        // sequence
+	Group           string              `json:"group,omitempty"`      // sequence: the field whose value it numbers per
+	Collection      string              `json:"collection,omitempty"` // ref: a collection of the same app the value names a row of
+	OnDelete        string              `json:"onDelete,omitempty"`   // ref with collection: cascade, setNull or restrict (the default)
 	MaxBytes        int                 `json:"maxBytes,omitempty"`
 	Dimensions      int                 `json:"dimensions,omitempty"`
 	Metric          string              `json:"metric,omitempty"`
@@ -260,6 +263,53 @@ func CheckCollections(defs []CollectionDef) error {
 			schemes[e.Scheme] = true
 		}
 	}
+	// A reference names a collection of this app, and takes the scheme of
+	// its rows from its entity, or from its own `to`.
+	find := func(name string) *CollectionDef {
+		for i := range defs {
+			if defs[i].Name == name {
+				return &defs[i]
+			}
+		}
+		return nil
+	}
+	for i := range defs {
+		for j := range defs[i].Fields {
+			f := &defs[i].Fields[j]
+			if f.Type != "ref" || f.Collection == "" {
+				continue
+			}
+			t := find(f.Collection)
+			if t == nil {
+				return fmt.Errorf("field %s refers to collection %s, which this app doesn't declare: %w", f.Name, f.Collection, api.ErrInvalid)
+			}
+			if t.IsLog() {
+				return fmt.Errorf("field %s refers to %s, a log: %w", f.Name, t.Name, api.ErrInvalid)
+			}
+			if t.Entity != nil {
+				if f.To == "" {
+					f.To = t.Entity.Scheme
+				} else if f.To != t.Entity.Scheme {
+					return fmt.Errorf("field %s is to %s, but collection %s has the entity scheme %s: %w", f.Name, f.To, t.Name, t.Entity.Scheme, api.ErrInvalid)
+				}
+			} else {
+				switch {
+				case f.To == "":
+					return fmt.Errorf("field %s refers to %s, which has no entity: give to, its scheme: %w", f.Name, t.Name, api.ErrInvalid)
+				case reservedSchemes[f.To]:
+					return fmt.Errorf("field %s is to %s, a scheme of Magpie's own: %w", f.Name, f.To, api.ErrInvalid)
+				}
+				for k := range defs {
+					if defs[k].Entity != nil && defs[k].Entity.Scheme == f.To {
+						return fmt.Errorf("field %s is to %s, which collection %s already has: %w", f.Name, f.To, defs[k].Name, api.ErrInvalid)
+					}
+				}
+			}
+			if f.Required && f.OnDeleteOf() == "setNull" {
+				return fmt.Errorf("field %s is required, so it does not take onDelete setNull: %w", f.Name, api.ErrInvalid)
+			}
+		}
+	}
 	return nil
 }
 
@@ -320,6 +370,16 @@ func (d *CollectionDef) validate() error {
 		if f.Type == "sequence" && d.IsLog() {
 			return bad("field %s: a log has seq; it has no sequence fields", f.Name)
 		}
+		if f.Type == "sequence" && f.Group != "" {
+			g := d.Field(f.Group)
+			if g == nil {
+				return bad("field %s: its group %s is not a field", f.Name, f.Group)
+			}
+			switch g.Type {
+			case "sequence", "vector", "bytes", "json", "richtext", "refs":
+				return bad("field %s: it numbers per %s, a %s field", f.Name, f.Group, g.Type)
+			}
+		}
 	}
 	for _, set := range [][][]string{d.Indexes, d.Unique} {
 		for _, idx := range set {
@@ -349,9 +409,21 @@ func (d *CollectionDef) validate() error {
 	return nil
 }
 
+// OnDeleteOf is what a reference does when its row is removed for good:
+// restrict unless the declaration says otherwise.
+func (f *FieldDef) OnDeleteOf() string {
+	if f.OnDelete == "" {
+		return "restrict"
+	}
+	return f.OnDelete
+}
+
 func (f *FieldDef) check() error {
 	if _, ok := fieldTypes[f.Type]; !ok {
 		return fmt.Errorf("unknown type %q", f.Type)
+	}
+	if f.Group != "" && f.Type != "sequence" {
+		return fmt.Errorf("group is for a sequence")
 	}
 	switch f.Type {
 	case "enum":
@@ -386,11 +458,31 @@ func (f *FieldDef) check() error {
 		if f.To != "" && !filter.ValidScheme(f.To) {
 			return fmt.Errorf("to %q is not a scheme", f.To)
 		}
+		if f.Type != "ref" && (f.Collection != "" || f.OnDelete != "") {
+			return fmt.Errorf("collection and onDelete are for a ref")
+		}
+		if f.Collection == "" {
+			if f.OnDelete != "" {
+				return fmt.Errorf("onDelete needs a collection")
+			}
+		} else {
+			if !ValidIdent(f.Collection, 48) {
+				return fmt.Errorf("collection %q is letters, digits and _, starting with a letter, at most 48", f.Collection)
+			}
+			switch f.OnDelete {
+			case "", "cascade", "setNull", "restrict":
+			default:
+				return fmt.Errorf("onDelete is cascade, setNull or restrict")
+			}
+		}
 	case "vector":
 		if f.Dimensions < 1 || f.Dimensions > 16000 {
 			return fmt.Errorf("a vector has 1 to 16000 dimensions")
 		}
 	case "sequence":
+		if f.Group != "" && f.Per != "" {
+			return fmt.Errorf("a sequence numbers per scope or per group, not both")
+		}
 		switch f.Per {
 		case "", ScopeSpace, ScopeUser, ScopeGlobal:
 		default:

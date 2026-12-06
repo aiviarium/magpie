@@ -160,11 +160,27 @@ type Measure struct {
 	As    string
 }
 
+// Join joins the rows of another collection of the same app that refer
+// to the same row as each aggregated row does.
+type Join struct {
+	Collection string    // the other collection, same app
+	On         [2]string // [this collection's ref field, the other collection's ref field]; both refer to the same collection
+	Against    []Against // comparisons with the joined row
+}
+
+// Against compares a field of the row with one of the joined row.
+type Against struct {
+	Field  string // of the aggregated row
+	Op     string // eq, lt, lte, gt, gte
+	Joined string // of the joined row
+}
+
 // Aggregate is grouped aggregates over the rows the actor may read.
 type Aggregate struct {
 	Collection Ref
 	Spaces     [][16]byte
 	Where      any
+	Join       *Join
 	GroupBy    []string
 	Measures   []Measure
 	OrderBy    []Order
@@ -249,7 +265,7 @@ type SpaceChange struct {
 // caller.
 type FieldOp struct {
 	Field string
-	Op    string // increment, append, removeValue, unset
+	Op    string // increment, append, removeValue, max, unset
 	Value api.Value
 }
 

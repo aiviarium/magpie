@@ -401,9 +401,33 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 		return nil, fmt.Errorf("an aggregate has 1 to 20 measures and up to 5 group fields: %w", api.ErrInvalid)
 	}
 	var ar args
-	cond, err := d.where(ctx, c, w, &data.Query{Collection: q.Collection, Spaces: q.Spaces, Where: q.Where}, &ar, "")
+	alias := ""
+	var jc *Collection
+	if q.Join != nil {
+		if jc, err = d.Collection(ctx, c.App, q.Join.Collection); err != nil {
+			return nil, err
+		}
+		if err := checkJoin(c, jc, q.Join); err != nil {
+			return nil, err
+		}
+		alias = "r"
+	}
+	cond, err := d.where(ctx, c, w, &data.Query{Collection: q.Collection, Spaces: q.Spaces, Where: q.Where}, &ar, alias)
 	if err != nil {
 		return nil, err
+	}
+	from := c.Table
+	if q.Join != nil {
+		jwhere, err := d.where(ctx, jc, w, &data.Query{Collection: data.Ref{Namespace: c.App, Name: jc.Def.Name}, Spaces: q.Spaces}, &ar, "j")
+		if err != nil {
+			return nil, err
+		}
+		conds := []string{cond, jwhere}
+		for _, ag := range q.Join.Against {
+			conds = append(conds, c.column(ag.Field, "r")+" "+sqlOp(ag.Op)+" "+jc.column(ag.Joined, "j"))
+		}
+		cond = strings.Join(conds, " AND ")
+		from = c.Table + " r JOIN " + jc.Table + " j ON j." + quote(q.Join.On[1]) + " = r." + quote(q.Join.On[0])
 	}
 	var sel, group []string
 	kinds := map[string]*data.FieldDef{}
@@ -412,9 +436,9 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 			return nil, err
 		}
 		kinds[g] = c.Def.Field(g)
-		expr := c.column(g, "")
+		expr := c.column(g, alias)
 		if f := c.Def.Field(g); f != nil {
-			expr = selectSQL(f, "")
+			expr = selectSQL(f, alias)
 		}
 		sel = append(sel, fmt.Sprintf("%s AS g%d", expr, i))
 		group = append(group, fmt.Sprintf("g%d", i))
@@ -443,7 +467,7 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 			if err := c.orderable(m.Field); err != nil {
 				return nil, err
 			}
-			col := c.column(m.Field, "")
+			col := c.column(m.Field, alias)
 			switch {
 			case m.Op == "sum" && k.Type == filter.Integer:
 				expr = "sum(" + col + ")::bigint"
@@ -479,7 +503,7 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 		}
 		order = append(order, col)
 	}
-	sql := "SELECT " + strings.Join(sel, ", ") + " FROM " + c.Table + " WHERE " + cond
+	sql := "SELECT " + strings.Join(sel, ", ") + " FROM " + from + " WHERE " + cond
 	if len(group) > 0 {
 		sql += " GROUP BY " + strings.Join(group, ", ")
 	}
@@ -526,6 +550,61 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// checkJoin checks the join of an aggregate: two reference fields of the
+// same target, and comparisons of comparable fields.
+func checkJoin(c, jc *Collection, j *data.Join) error {
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("%s: %w", fmt.Sprintf(format, a...), api.ErrInvalid)
+	}
+	f0, f1 := c.Def.Field(j.On[0]), jc.Def.Field(j.On[1])
+	if f0 == nil || f0.Type != "ref" || f0.Collection == "" {
+		return bad("%s is not a reference of %s", j.On[0], c.Def.Name)
+	}
+	if f1 == nil || f1.Type != "ref" || f1.Collection == "" {
+		return bad("%s is not a reference of %s", j.On[1], jc.Def.Name)
+	}
+	if f0.Collection != f1.Collection {
+		return bad("%s and %s refer to different collections", j.On[0], j.On[1])
+	}
+	if len(j.Against) < 1 || len(j.Against) > 5 {
+		return bad("a join compares 1 to 5 fields")
+	}
+	for _, ag := range j.Against {
+		if !data.Contains([]string{"eq", "lt", "lte", "gt", "gte"}, ag.Op) {
+			return bad("%q is not a comparison", ag.Op)
+		}
+		if err := c.orderable(ag.Field); err != nil {
+			return err
+		}
+		if err := jc.orderable(ag.Joined); err != nil {
+			return err
+		}
+		k0, _ := c.Kind(ag.Field)
+		k1, _ := jc.Kind(ag.Joined)
+		if k0.Type != k1.Type {
+			return bad("%s and %s are not comparable", ag.Field, ag.Joined)
+		}
+	}
+	return nil
+}
+
+// sqlOp is a comparison's SQL.
+func sqlOp(op string) string {
+	switch op {
+	case "eq":
+		return "="
+	case "lt":
+		return "<"
+	case "lte":
+		return "<="
+	case "gt":
+		return ">"
+	case "gte":
+		return ">="
+	}
+	return "="
 }
 
 // History returns a row's changes, newest first.
