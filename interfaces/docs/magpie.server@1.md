@@ -2,11 +2,11 @@
 
 # magpie.server@1
 
-The server itself: the version it runs, the newest release, and upgrades to it with rollback.
+The server itself: the version it runs, the newest release, upgrades to it with rollback, and backups.
 
 - Version: 1.0.0
 - Implemented by: magpie.server on node magpie
-- Hash: `013c1cf6a05142a8d0f23ed7ee1f299f994dcf1d82aaf2d25bd7b5f1a5a1e46c86`
+- Hash: `0104ef615025bb4303a0e978f89dc2c1d7757cf4624a9e7f150215f40059af817c`
 - Vectors: [vectors/magpie.server@1.json](../vectors/magpie.server@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -21,6 +21,9 @@ The server itself.
 | 1 | `checkRelease` | unit | [ServerInfo](#serverinfo) | manage | unavailable | Reads the release source now, and answers what it found. |
 | 2 | `setAutoUpgrade` | bool | [ServerInfo](#serverinfo) | manage |  | Turns upgrading the server by itself on or off. |
 | 3 | `upgrade` | [UpgradeRequest](#upgraderequest) | [JobRef](#jobref) | manage | invalid_argument, failed_precondition, unavailable | Upgrades the server to a release: fetches it, checks it against the release's SHA256SUMS and their signature, dumps the database when Magpie runs it, replaces the program keeping the one before, restarts and rolls back the program and the database if the new one does not come up healthy. The job streams its log until the server restarts, which ends it; status then answers how the upgrade came out. |
+| 4 | `backup` | unit | [Backup](#backup) | manage | failed_precondition, unavailable | Writes a backup into the server's backups folder: the database, every blob and the sealing key. Answers the backup it wrote. |
+| 5 | `backups` | unit | list<[Backup](#backup)> | manage |  | The backups in the server's backups folder, newest first. (idempotent) |
+| 6 | `restore` | string | [JobRef](#jobref) | manage | invalid_argument, failed_precondition, unavailable | Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it. |
 
 ## Types
 
@@ -116,4 +119,14 @@ struct 133. The server and what is newer than it.
 | 4 | `autoUpgrade` | bool | Whether the server upgrades itself to a newer release when it finds one. Off unless an administrator turns it on. |
 | 5 | `upgrade` | [Upgrade](#upgrade), optional | The last upgrade of the server. Absent when no upgrade ran. |
 | 6 | `canUpgrade` | bool | Whether the server has the upgrade unit `magpie server install` puts in place. |
+
+### Backup
+
+struct 134. A backup in the server's backups folder.
+
+| Tag | Field | Type | |
+|---|---|---|---|
+| 0 | `name` | string | Its file name, magpie-backup-<UTC time>.tar.gz. |
+| 1 | `size` | uint | Its size in bytes. |
+| 2 | `createdAt` | timestamp | When it was made. |
 

@@ -93,3 +93,24 @@ func (s Storage) WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error)
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[[16]byte])
 }
+
+// List implements blobs.Storage: every blob's record, oldest first.
+func (s Storage) List(ctx context.Context) ([]blobs.Blob, error) {
+	rows, err := dbtx.On(ctx, s.Pool).Query(ctx, `SELECT id, sha256, size, content_type, name, created_by, created_at
+		FROM magpie.blobs ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []blobs.Blob
+	for rows.Next() {
+		var b blobs.Blob
+		var size int64
+		if err := rows.Scan(&b.ID, &b.SHA256, &size, &b.ContentType, &b.Name, &b.CreatedBy, &b.CreatedAt); err != nil {
+			return nil, err
+		}
+		b.Size = uint64(size)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}

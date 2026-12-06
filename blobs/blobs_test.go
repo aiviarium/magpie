@@ -85,6 +85,31 @@ func TestBlobs(t *testing.T) {
 		t.Fatalf("partial files left: %v", left)
 	}
 
+	// A backup lists every record, and a restore writes a file back.
+	list, err := b.List(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	seen := map[[16]byte]bool{}
+	for _, l := range list {
+		seen[l.ID] = true
+	}
+	if !seen[one.ID] || !seen[two.ID] {
+		t.Fatalf("list: %+v", list)
+	}
+	if err := os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Restore(sum[:], bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(files[0]); err != nil {
+		t.Fatal("the restored file is not there")
+	}
+	if err := b.Restore(sum[:], bytes.NewReader([]byte("not it"))); !errors.Is(err, blobs.ErrMismatch) {
+		t.Fatalf("a wrong restore: %v", err)
+	}
+
 	// The file goes with the last blob that has its bytes.
 	if ok, err := b.Delete(ctx, one.ID); !ok || err != nil {
 		t.Fatal(ok, err)

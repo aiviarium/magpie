@@ -30,7 +30,7 @@ const (
 // newServerEnv serves magpie.server with a release source whose newest
 // release, v0.2.0, has no release.json, and an upgrade channel in a
 // directory of the test's.
-func newServerEnv(t *testing.T) (*env, upgrade.Channel) {
+func newServerEnv(t *testing.T) (*env, upgrade.Channel, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -54,8 +54,9 @@ func newServerEnv(t *testing.T) (*env, upgrade.Channel) {
 		}
 		return a
 	}
+	backupsDir := filepath.Join(root, "backups")
 	fs, err := facets.Build(facets.Deps{Platform: p, Caller: caller, AdminGroups: []string{"group:admin@login.example.test"},
-		Server: &facets.Server{Version: "0.1.0", Source: release.Source{URL: src.URL}, Upgrade: &ch}})
+		Server: &facets.Server{Version: "0.1.0", Source: release.Source{URL: src.URL}, Upgrade: &ch, BackupsDir: backupsDir}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,14 +77,14 @@ func newServerEnv(t *testing.T) (*env, upgrade.Channel) {
 	for _, f := range fs {
 		e.types[f.Def.Name] = sval.New(&f.Def)
 	}
-	return e, ch
+	return e, ch, backupsDir
 }
 
 // Everyone reads the server's status; administrators alone check, change
 // and upgrade it. An upgrade needs the upgrade unit, and a release without
 // a manifest to check needs force.
 func TestServerFacet(t *testing.T) {
-	e, ch := newServerEnv(t)
+	e, ch, backupsDir := newServerEnv(t)
 	st := e.ty("magpie.server")
 	e.must(serverAdmin, "magpie.server", "Server.status", nil) // the first person seen
 	info := e.fields("magpie.server", "ServerInfo", e.must(serverMember, "magpie.server", "Server.status", nil))
@@ -93,7 +94,8 @@ func TestServerFacet(t *testing.T) {
 	for _, m := range []struct {
 		method string
 		in     any
-	}{{"Server.checkRelease", nil}, {"Server.setAutoUpgrade", true}, {"Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{})}} {
+	}{{"Server.checkRelease", nil}, {"Server.setAutoUpgrade", true}, {"Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{})},
+		{"Server.backup", nil}, {"Server.backups", nil}, {"Server.restore", "magpie-backup-20260101T000000Z.tar.gz"}} {
 		_, err := e.call(serverMember, "magpie.server", m.method, m.in)
 		wantCode(t, "a member's "+m.method, err, status.PermissionDenied)
 	}
@@ -110,6 +112,26 @@ func TestServerFacet(t *testing.T) {
 
 	_, err := e.call(serverAdmin, "magpie.server", "Server.upgrade", st.MustStruct("UpgradeRequest", map[string]any{}))
 	wantCode(t, "an upgrade without the unit", err, status.FailedPrecondition)
+	if list := e.must(serverAdmin, "magpie.server", "Server.backups", nil); len(list.([]any)) != 0 {
+		t.Fatalf("backups: %v", list)
+	}
+	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	one := "magpie-backup-20260101T000000Z.tar.gz"
+	if err := os.WriteFile(filepath.Join(backupsDir, one), []byte("a backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "")
+	wantCode(t, "a restore without a name", err, status.InvalidArgument)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "../seal.key")
+	wantCode(t, "a restore outside the backups folder", err, status.NotFound)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "magpie-backup-20990101T000000Z.tar.gz")
+	wantCode(t, "a restore of one that is not there", err, status.NotFound)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", one)
+	wantCode(t, "a restore without the unit", err, status.FailedPrecondition)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.backup", nil)
+	wantCode(t, "a backup without the unit", err, status.FailedPrecondition)
 	if err := os.WriteFile(filepath.Join(ch.L.UnitDir, upgrade.UpgradePath), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +143,31 @@ func TestServerFacet(t *testing.T) {
 		st.MustStruct("UpgradeRequest", map[string]any{"force": true})))
 	if ref["kind"] != facets.UpgradeKind {
 		t.Fatalf("the job: %v", ref)
+	}
+	ref = e.fields("magpie.server", "JobRef", e.must(serverAdmin, "magpie.server", "Server.restore", one))
+	if ref["kind"] != facets.RestoreKind {
+		t.Fatalf("the restore's job: %v", ref)
+	}
+}
+
+// The backups folder is listed newest first, and is administrators'.
+func TestServerBackups(t *testing.T) {
+	e, _, dir := newServerEnv(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"magpie-backup-20260101T000000Z.tar.gz", "magpie-backup-20260201T000000Z.tar.gz", "readme.txt"}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := e.must(serverAdmin, "magpie.server", "Server.backups", nil).([]any)
+	if len(out) != 2 {
+		t.Fatalf("the list: %v", out)
+	}
+	first := e.fields("magpie.server", "Backup", out[0])
+	if first["name"] != names[1] || first["size"] != uint64(len(names[1])) {
+		t.Fatalf("newest first: %v", first)
 	}
 }

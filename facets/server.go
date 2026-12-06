@@ -15,6 +15,7 @@ import (
 	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/backups"
 	"github.com/aiviarium/magpie/interfaces"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
 	"github.com/aiviarium/magpie/release"
@@ -28,6 +29,9 @@ type Server struct {
 	Version string
 	Source  release.Source
 	Upgrade *upgrade.Channel
+	// BackupsDir is where `magpie server backup` writes, and what
+	// Server.backups lists; empty when there is none to list.
+	BackupsDir string
 
 	// handled: the hub's facets and the local socket's share the job.
 	handled sync.Once
@@ -36,6 +40,9 @@ type Server struct {
 // UpgradeKind is the job that asks the upgrade unit for an upgrade and
 // follows it until the server restarts.
 const UpgradeKind = "magpie.server.upgrade"
+
+// RestoreKind is the job that asks the unit to restore a backup.
+const RestoreKind = "magpie.server.restore"
 
 // CheckEvery is how often the release source is read.
 const CheckEvery = 6 * time.Hour
@@ -58,12 +65,16 @@ func buildServer(d Deps) (*node.Facet, error) {
 	f := &serverFacet{newBase(d, interfaces.Server, "magpie.server")}
 	d.Server.handled.Do(func() {
 		d.Platform.Jobs().Handle(UpgradeKind, api.JobHandlerFunc(f.upgradeJob), api.HandlerOptions{Once: true})
+		d.Platform.Jobs().Handle(RestoreKind, api.JobHandlerFunc(f.restoreJob), api.HandlerOptions{Once: true})
 	})
 	return f.bind(interfaces.Server, "magpie.server", map[string]handler{
 		"Server.status":         f.status,
 		"Server.checkRelease":   f.checkRelease,
 		"Server.setAutoUpgrade": f.setAutoUpgrade,
 		"Server.upgrade":        f.upgrade,
+		"Server.backup":         f.backup,
+		"Server.backups":        f.backups,
+		"Server.restore":        f.restore,
 	})
 }
 
@@ -121,7 +132,7 @@ func (f *serverFacet) info(ctx context.Context) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if s != nil {
+		if s != nil && (s.Action == "" || s.Action == upgrade.ActionUpgrade) {
 			u := map[string]any{"id": s.ID, "state": f.t.Enum("UpgradeState." + s.State), "from": s.From, "to": s.To, "at": s.At, "message": opt(s.Message)}
 			if id, err := hex.DecodeString(s.Job); err == nil && len(id) == 16 {
 				u["job"] = value.UUID(id)
@@ -249,6 +260,16 @@ func (f *serverFacet) upgradeJob(ctx context.Context, run api.JobRun) (api.Value
 	}
 	logf := func(level, text string) { _ = run.Log(ctx, api.LogLine{Level: level, Text: text}) }
 	logf("info", "asked the upgrade unit to upgrade the server")
+	st, err := f.follow(ctx, ch, id, logf)
+	if err != nil {
+		return nil, err
+	}
+	return api.Values{"from": st.From, "to": st.To, "state": st.State}, nil
+}
+
+// follow waits for the unit's operation id to end, or to restart the
+// server, copying its log, which logf may be nil to skip.
+func (f *serverFacet) follow(ctx context.Context, ch *upgrade.Channel, id string, logf func(level, text string)) (*upgrade.State, error) {
 	ctx, cancel := context.WithTimeout(ctx, UpgradeTimeout)
 	defer cancel()
 	started := time.Now()
@@ -267,21 +288,23 @@ func (f *serverFacet) upgradeJob(ctx context.Context, run api.JobRun) (api.Value
 				return nil, err
 			}
 			offset = next
-			for _, l := range lines {
-				logf(l.Level, l.Text)
+			if logf != nil {
+				for _, l := range lines {
+					logf(l.Level, l.Text)
+				}
 			}
 		}
 		switch {
 		case mine && (st.State == upgrade.Restarting || st.State == upgrade.Done):
-			if st.State == upgrade.Restarting {
-				logf("info", "the server restarts on "+st.To+" now; Server.status says how it came out")
+			if st.State == upgrade.Restarting && logf != nil {
+				logf("info", "the server restarts now; Server.status says how it came out")
 			}
-			return api.Values{"from": st.From, "to": st.To, "state": st.State}, nil
+			return st, nil
 		case mine && (st.State == upgrade.RolledBack || st.State == upgrade.Failed):
 			return nil, fail(status.FailedPrecondition, "%s", st.Message)
 		case !mine && time.Since(started) > UnitStartTimeout:
 			ch.Withdraw()
-			return nil, fail(status.Unavailable, "the upgrade unit did not start within %v; see `systemctl status %s` on the server", UnitStartTimeout, upgrade.UpgradeUnit)
+			return nil, fail(status.Unavailable, "the unit did not start within %v; see `systemctl status %s` on the server", UnitStartTimeout, upgrade.UpgradeUnit)
 		}
 		select {
 		case <-ctx.Done():
@@ -289,6 +312,111 @@ func (f *serverFacet) upgradeJob(ctx context.Context, run api.JobRun) (api.Value
 		case <-tick.C:
 		}
 	}
+}
+
+// backup asks the unit to write a backup and waits for it to end.
+func (f *serverFacet) backup(ctx context.Context, _ *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	if err := f.canStart(); err != nil {
+		return nil, err
+	}
+	ch := f.srv().Upgrade
+	id := upgrade.NewID()
+	if err := ch.Ask(upgrade.Request{ID: id, Action: upgrade.ActionBackup, By: c.Principal}); err != nil {
+		return nil, fail(status.FailedPrecondition, "%v", err)
+	}
+	defer ch.Withdraw()
+	st, err := f.follow(ctx, ch, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if st.Backup == nil {
+		return nil, fail(status.Unavailable, "the unit wrote no backup")
+	}
+	return f.mustStruct("Backup", map[string]any{"name": st.Backup.Name, "size": uint64(st.Backup.Size), "createdAt": st.Backup.CreatedAt}), nil
+}
+
+// backups lists the backups in the server's folder, newest first.
+func (f *serverFacet) backups(_ context.Context, _ *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	list, err := backups.List(f.srv().BackupsDir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, len(list))
+	for i, b := range list {
+		out[i] = f.mustStruct("Backup", map[string]any{"name": b.Name, "size": uint64(b.Size), "createdAt": b.CreatedAt})
+	}
+	return out, nil
+}
+
+// restore asks the unit to put a backup back.
+func (f *serverFacet) restore(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	in, err := call.Input()
+	if err != nil {
+		return nil, err
+	}
+	name, _ := in.(string)
+	if name == "" {
+		return nil, invalid("a restore names a backup")
+	}
+	if err := f.hasBackup(name); err != nil {
+		return nil, err
+	}
+	if err := f.canStart(); err != nil {
+		return nil, err
+	}
+	j, err := f.d.Platform.Jobs().Enqueue(ctx, api.NewJob{Kind: RestoreKind, Subject: "server://magpie", MaxAttempts: 1, CreatedBy: c.Principal,
+		Params: api.Values{"name": name, "by": c.Principal}})
+	if err != nil {
+		return nil, err
+	}
+	return f.mustStruct("JobRef", map[string]any{"id": value.UUID(j.ID), "kind": j.Kind, "subject": j.Subject}), nil
+}
+
+// hasBackup refuses a name that is not one of the backups folder's: it
+// names a file there, never a path.
+func (f *serverFacet) hasBackup(name string) error {
+	list, err := backups.List(f.srv().BackupsDir)
+	if err != nil {
+		return err
+	}
+	for _, b := range list {
+		if b.Name == name {
+			return nil
+		}
+	}
+	return fail(status.NotFound, "there is no backup %q in %s", name, f.srv().BackupsDir)
+}
+
+// restoreJob asks the unit to restore the backup and follows it until the
+// server restarts.
+func (f *serverFacet) restoreJob(ctx context.Context, run api.JobRun) (api.Value, error) {
+	job := run.Job()
+	name, _ := job.Params["name"].(string)
+	by, _ := job.Params["by"].(string)
+	if err := f.canStart(); err != nil {
+		return nil, err
+	}
+	ch := f.srv().Upgrade
+	id := upgrade.NewID()
+	if err := ch.Ask(upgrade.Request{ID: id, Action: upgrade.ActionRestore, Backup: name, Job: hex.EncodeToString(job.ID[:]), By: by}); err != nil {
+		return nil, fail(status.FailedPrecondition, "%v", err)
+	}
+	logf := func(level, text string) { _ = run.Log(ctx, api.LogLine{Level: level, Text: text}) }
+	logf("info", "asked the unit to restore "+name)
+	st, err := f.follow(ctx, ch, id, logf)
+	if err != nil {
+		return nil, err
+	}
+	return api.Values{"state": st.State}, nil
 }
 
 // WatchReleases reads the release source every CheckEvery, and upgrades

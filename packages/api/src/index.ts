@@ -3980,7 +3980,7 @@ export namespace accounts {
 
 // ---- magpie.server@1
 
-/** The server itself: the version it runs, the newest release, and upgrades to it with rollback. */
+/** The server itself: the version it runs, the newest release, upgrades to it with rollback, and backups. */
 export namespace server {
   /** Why an upgrade to a release would be refused without force. */
   export interface ReleaseBlocker {
@@ -4053,6 +4053,16 @@ export namespace server {
     canUpgrade: boolean
   }
 
+  /** A backup in the server's backups folder. */
+  export interface Backup {
+    /** Its file name, magpie-backup-<UTC time>.tar.gz. */
+    name: string
+    /** Its size in bytes. */
+    size: number
+    /** When it was made. */
+    createdAt: Date
+  }
+
   /** Every method, by Service.method. */
   export interface Methods {
     /** The version the server runs, and what the last release check found. */
@@ -4063,6 +4073,12 @@ export namespace server {
     "Server.setAutoUpgrade": { input: boolean; output: ServerInfo; kind: "unary" }
     /** Upgrades the server to a release: fetches it, checks it against the release's SHA256SUMS and their signature, dumps the database when Magpie runs it, replaces the program keeping the one before, restarts and rolls back the program and the database if the new one does not come up healthy. The job streams its log until the server restarts, which ends it; status then answers how the upgrade came out. */
     "Server.upgrade": { input: UpgradeRequest; output: JobRef; kind: "unary" }
+    /** Writes a backup into the server's backups folder: the database, every blob and the sealing key. Answers the backup it wrote. */
+    "Server.backup": { input: null; output: Backup; kind: "unary" }
+    /** The backups in the server's backups folder, newest first. */
+    "Server.backups": { input: null; output: Backup[]; kind: "unary" }
+    /** Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it. */
+    "Server.restore": { input: string; output: JobRef; kind: "unary" }
   }
 }
 
@@ -4444,12 +4460,15 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.server": {
     name: "magpie.server",
     version: "1.0.0",
-    hash: "013c1cf6a05142a8d0f23ed7ee1f299f994dcf1d82aaf2d25bd7b5f1a5a1e46c86",
+    hash: "0104ef615025bb4303a0e978f89dc2c1d7757cf4624a9e7f150215f40059af817c",
     methods: {
       "Server.status": { kind: "unary", level: "use", idempotent: true },
       "Server.checkRelease": { kind: "unary", level: "manage", idempotent: false },
       "Server.setAutoUpgrade": { kind: "unary", level: "manage", idempotent: false },
       "Server.upgrade": { kind: "unary", level: "manage", idempotent: false },
+      "Server.backup": { kind: "unary", level: "manage", idempotent: false },
+      "Server.backups": { kind: "unary", level: "manage", idempotent: true },
+      "Server.restore": { kind: "unary", level: "manage", idempotent: false },
     },
   },
 }

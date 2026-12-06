@@ -67,3 +67,39 @@ func TestTheRequestChannel(t *testing.T) {
 		t.Fatal("a version that is not one was taken")
 	}
 }
+
+// A request says what to do: an old one without an action is an upgrade,
+// and a backup or restore carries only what its action takes.
+func TestBackupRequests(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Dir: filepath.Join(root, "upgrade"), RequestDir: filepath.Join(root, "request")}
+	if err := os.MkdirAll(l.RequestDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	c := Channel{L: l}
+	if err := c.Ask(Request{ID: "b1", Action: ActionBackup}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := readRequest(l)
+	if err != nil || r.What() != ActionBackup {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, bad := range []Request{
+		{ID: "b2", Action: ActionBackup, Version: "v1.0.0"},
+		{ID: "b3", Action: ActionBackup, Force: true},
+		{ID: "r1", Action: ActionRestore, Backup: "../seal.key"},
+		{ID: "r2", Action: ActionRestore},
+		{ID: "x", Action: "reboot"},
+	} {
+		if err := c.Ask(bad); err == nil {
+			t.Errorf("took %+v", bad)
+		}
+	}
+	if err := c.Ask(Request{ID: "r3", Action: ActionRestore, Backup: "magpie-backup-20260101T000000Z.tar.gz", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = readRequest(l)
+	if err != nil || r.What() != ActionRestore || r.Backup != "magpie-backup-20260101T000000Z.tar.gz" || !r.Force {
+		t.Fatalf("%+v %v", r, err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -23,30 +24,62 @@ const (
 	Failed     = "failed"
 )
 
-// State is how the last upgrade is. It is written by Apply as root, in a
-// directory the magpie account cannot write, so magpie serve only
-// reports it.
+// Actions a request asks for.
+const (
+	ActionUpgrade = "upgrade"
+	ActionBackup  = "backup"
+	ActionRestore = "restore"
+)
+
+// State is how the last operation is. It is written by the root side, in a
+// directory the magpie account cannot write, so magpie serve only reports
+// it.
 type State struct {
-	ID      string    `json:"id"`
-	State   string    `json:"state"`
+	ID    string `json:"id"`
+	State string `json:"state"`
+	// Action is what it did: an upgrade when empty or ActionUpgrade.
+	Action  string    `json:"action,omitempty"`
 	From    string    `json:"from"`
 	To      string    `json:"to"`
 	At      time.Time `json:"at"`
 	Message string    `json:"message,omitempty"`
 	Job     string    `json:"job,omitempty"`
+	// Backup is the archive a backup wrote, or a restore put back.
+	Backup *Backup `json:"backup,omitempty"`
 }
 
-// Ended reports whether the upgrade is over: the server runs the release,
+// Backup is one backup archive.
+type Backup struct {
+	Name      string    `json:"name"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// Ended reports whether the operation is over: the server runs the release,
 // or the program before, or an admin has to look.
 func (s State) Ended() bool { return s.State == Done || s.State == RolledBack || s.State == Failed }
 
-// Request is what magpie serve asks of the upgrade unit.
+// Request is what magpie serve asks of the unit that runs as root.
 type Request struct {
 	ID string `json:"id"`
+	// Action is what to do: ActionUpgrade when empty.
+	Action string `json:"action,omitempty"`
 	// Version is a release's version; "" is the newest.
 	Version string `json:"version,omitempty"`
 	Job     string `json:"job,omitempty"`
 	By      string `json:"by,omitempty"`
+	// Backup names the archive a restore puts back, in the backups folder.
+	Backup string `json:"backup,omitempty"`
+	// Force restores over an install that holds data.
+	Force bool `json:"force,omitempty"`
+}
+
+// What is the action, with an old request's empty one read as an upgrade.
+func (r Request) What() string {
+	if r.Action == "" {
+		return ActionUpgrade
+	}
+	return r.Action
 }
 
 // Line is a line of the upgrade's log.
@@ -88,8 +121,8 @@ var ErrAsked = errors.New("an upgrade is asked for already")
 
 // Ask puts a request where the upgrade unit finds it.
 func (c Channel) Ask(r Request) error {
-	if r.Version != "" && !ValidVersion(r.Version) {
-		return fmt.Errorf("%q is not a release's version, such as 0.9.1", r.Version)
+	if err := r.check(); err != nil {
+		return err
 	}
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -104,6 +137,39 @@ func (c Channel) Ask(r Request) error {
 		return err
 	}
 	return os.Rename(tmp, f)
+}
+
+// check refuses a request that does not fit its action.
+func (r Request) check() error {
+	switch r.What() {
+	case ActionUpgrade:
+		if r.Version != "" && !ValidVersion(r.Version) {
+			return fmt.Errorf("%q is not a release's version, such as 0.9.1", r.Version)
+		}
+		if r.Backup != "" || r.Force {
+			return errors.New("an upgrade names no backup")
+		}
+	case ActionBackup:
+		if r.Version != "" || r.Backup != "" || r.Force {
+			return errors.New("a backup names no release, backup or force")
+		}
+	case ActionRestore:
+		if r.Version != "" {
+			return errors.New("a restore names no release")
+		}
+		if !validBackupName(r.Backup) {
+			return fmt.Errorf("%q is not a backup's name", r.Backup)
+		}
+	default:
+		return fmt.Errorf("%q is not an action: upgrade, backup or restore", r.Action)
+	}
+	return nil
+}
+
+// validBackupName reports whether s names a file in the backups folder,
+// with no path in it.
+func validBackupName(s string) bool {
+	return s != "" && filepath.Base(s) == s && !strings.Contains(s, "..") && strings.HasSuffix(s, ".tar.gz")
 }
 
 // Withdraw removes a request that the unit did not take.
@@ -177,10 +243,22 @@ func readRequest(l Layout) (Request, error) {
 	if err := json.NewDecoder(io.LimitReader(fd, 4096)).Decode(&r); err != nil {
 		return Request{}, fmt.Errorf("the request: %w", err)
 	}
-	if r.Version != "" && !ValidVersion(r.Version) {
-		return Request{}, fmt.Errorf("the request names %q, which is not a release's version", r.Version)
+	if err := r.check(); err != nil {
+		return Request{}, err
 	}
 	return r, nil
+}
+
+// WriteState records an operation's state for magpie serve to read.
+func WriteState(l Layout, st State) error {
+	if l.Dir == "" {
+		return nil
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(l.StateFile(), append(b, '\n'), 0o644)
 }
 
 // ReadRequest takes the request the unit was started for, in the

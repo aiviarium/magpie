@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/aiviarium/magpie/backup"
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/install"
+	"github.com/aiviarium/magpie/pg"
 )
 
 // list is a flag that may be given more than once.
@@ -84,4 +87,78 @@ func runServerStatus(ctx context.Context, e *Env, args []string) error {
 		fmt.Fprintf(e.Stdout, "documents   live\n")
 	}
 	return nil
+}
+
+// openBackup opens the database side of a backup or restore, and closes it.
+// Tests replace it.
+var openBackup = func(ctx context.Context, url, dir string) (backup.Store, func(), error) {
+	st, err := pg.OpenBackup(ctx, url, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, st.Close, nil
+}
+
+// backupStore opens what a backup reads of the install of server.json at cfgPath.
+func backupStore(ctx context.Context, cfgPath string) (*config.Server, backup.Store, func(), error) {
+	c, err := config.ReadServer(cfgPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	url, err := config.ReadSecret(c.Database.URLFile)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("the database URL: %w", err)
+	}
+	st, close, err := openBackup(ctx, url, filepath.Join(c.DataDir, "blobs"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return c, st, close, nil
+}
+
+func runServerBackup(ctx context.Context, e *Env, args []string) error {
+	fs := flags(e, "server backup")
+	out := fs.String("out", "", "write it here instead of the backups folder")
+	cfgPath := fs.String("config", config.ServerFile, "server.json")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	c, st, close, err := backupStore(ctx, *cfgPath)
+	if err != nil {
+		return err
+	}
+	defer close()
+	info, err := backup.Create(ctx, backup.Options{Config: c, Store: st, Version: e.Version, Schema: pg.NewestSchema(), System: install.Exec{}}, *out)
+	if err != nil {
+		return err
+	}
+	path := *out
+	if path == "" {
+		path = filepath.Join(c.DataDir, "backups", info.Name)
+	}
+	fmt.Fprintf(e.Stdout, "%s\n%d bytes\n", path, info.Size)
+	return nil
+}
+
+func runServerRestore(ctx context.Context, e *Env, args []string) error {
+	fs := flags(e, "server restore")
+	force := fs.Bool("force", false, "restore even when this install holds data")
+	cfgPath := fs.String("config", config.ServerFile, "server.json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(e.Stderr, "magpie server restore: name one backup")
+		return errUsage
+	}
+	path := fs.Arg(0)
+	if os.Geteuid() != 0 {
+		return errors.New("restoring a server needs root: run it with sudo")
+	}
+	c, st, close, err := backupStore(ctx, *cfgPath)
+	if err != nil {
+		return err
+	}
+	defer close()
+	return backup.Restore(ctx, backup.Options{Config: c, Store: st, Version: e.Version, Schema: pg.NewestSchema(), System: install.Exec{}}, path, *force)
 }

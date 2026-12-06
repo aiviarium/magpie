@@ -138,7 +138,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	server := &facets.Server{Version: strings.TrimPrefix(o.Version, "v"), Source: release.Source{Repo: c.Release.Repo, URL: c.Release.URL},
-		Upgrade: o.Upgrade}
+		Upgrade: o.Upgrade, BackupsDir: filepath.Join(c.DataDir, "backups")}
 	hubDeps := p.Deps(facets.Deps{Platform: st, Caller: HubCaller, AdminGroups: c.Access.Admins, Accounts: s.issuer, Server: server, Log: log})
 	hubFacets, err := facets.Build(hubDeps)
 	if err != nil {

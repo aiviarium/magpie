@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aiviarium/magpie/config"
+	"github.com/aiviarium/magpie/dbdump"
 	"github.com/aiviarium/magpie/install"
 	"github.com/aiviarium/magpie/release"
 	"github.com/aiviarium/magpie/upgrade"
@@ -46,19 +46,11 @@ type Options struct {
 
 // Database is the Postgres container an upgrade dumps before it switches
 // and restores on a rollback.
-type Database struct {
-	Container, Name string
-}
+type Database = dbdump.Database
 
 // ManagedDatabase is the database of server.json when the install runs
 // it in Docker: its URL is the install's own secret file.
-func ManagedDatabase(serverFile string) *Database {
-	c, err := config.ReadServer(serverFile)
-	if err != nil || c.Database.URLFile != filepath.Join(c.DataDir, "secrets", install.DatabaseURLFile) {
-		return nil
-	}
-	return &Database{Container: install.PostgresName, Name: install.DatabaseName}
-}
+func ManagedDatabase(serverFile string) *Database { return dbdump.Managed(serverFile) }
 
 // DefaultHealthTimeout is how long a new program has to come up.
 const DefaultHealthTimeout = 3 * time.Minute
@@ -93,11 +85,7 @@ func (r *run) log(level, format string, args ...any) {
 
 func (r *run) set(state, message string) {
 	r.st.State, r.st.Message, r.st.At = state, message, time.Now().UTC().Truncate(time.Millisecond)
-	b, _ := json.MarshalIndent(r.st, "", "  ")
-	if r.o.Layout.Dir == "" {
-		return
-	}
-	if err := writeFile(r.o.Layout.StateFile(), append(b, '\n'), 0o644); err != nil {
+	if err := upgrade.WriteState(r.o.Layout, r.st); err != nil {
 		r.log("error", "cannot record the state %s: %v", state, err)
 	}
 }
@@ -243,12 +231,8 @@ func (r *run) keepBefore(ctx context.Context) error {
 		}
 	}
 	if db := r.o.Database; db != nil {
-		const inside = "/tmp/magpie-before.dump"
-		if _, err := r.o.System.Run(ctx, nil, "docker", "exec", db.Container, "pg_dump", "-U", db.Name, "-Fc", "-f", inside, db.Name); err != nil {
-			return fmt.Errorf("dumping the database: %w", err)
-		}
-		if _, err := r.o.System.Run(ctx, nil, "docker", "cp", db.Container+":"+inside, dumpFile(l)); err != nil {
-			return fmt.Errorf("copying the database's dump out: %w", err)
+		if err := dbdump.Dump(ctx, r.o.System, *db, dumpFile(l)); err != nil {
+			return err
 		}
 		r.dumped = true
 		r.log("info", "dumped the database into %s", dumpFile(l))
@@ -268,13 +252,8 @@ func (r *run) restoreDatabase(ctx context.Context) error {
 	if err := r.systemctl(ctx, "stop", install.ServeUnit); err != nil {
 		return fmt.Errorf("stopping %s: %w", install.ServeUnit, err)
 	}
-	const inside = "/tmp/magpie-before.dump"
-	if _, err := r.o.System.Run(ctx, nil, "docker", "cp", dumpFile(r.o.Layout), db.Container+":"+inside); err != nil {
-		return fmt.Errorf("copying the dump in: %w", err)
-	}
-	if _, err := r.o.System.Run(ctx, nil, "docker", "exec", db.Container, "pg_restore", "-U", db.Name, "-d", db.Name, "--clean", "--if-exists",
-		"--single-transaction", inside); err != nil {
-		return fmt.Errorf("restoring the database: %w", err)
+	if err := dbdump.Restore(ctx, r.o.System, *db, dumpFile(r.o.Layout)); err != nil {
+		return err
 	}
 	r.log("info", "put the database back as it was before the upgrade")
 	return nil
@@ -344,42 +323,18 @@ func (r *run) restart(ctx context.Context) error {
 }
 
 func (r *run) waitHealthy(ctx context.Context, version string) error {
-	ctx, cancel := context.WithTimeout(ctx, r.o.HealthTimeout)
-	defer cancel()
 	healthy := r.o.Healthy
 	if healthy == nil {
 		healthy = r.defaultHealthy
 	}
-	var last error
-	for {
-		if last = healthy(ctx, version); last == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("the server did not run %s and link to the hub within %v: %v", version, r.o.HealthTimeout, last)
-		case <-time.After(r.o.HealthEvery):
-		}
+	if err := install.WaitHealthy(ctx, r.o.HealthTimeout, r.o.HealthEvery, func(ctx context.Context) error { return healthy(ctx, version) }); err != nil {
+		return fmt.Errorf("the server did not run %s and link to the hub: %w", version, err)
 	}
+	return nil
 }
 
 func (r *run) defaultHealthy(ctx context.Context, version string) error {
-	for _, u := range r.units() {
-		if out, err := r.o.System.Run(ctx, nil, "systemctl", "is-active", u); err != nil || strings.TrimSpace(string(out)) != "active" {
-			return fmt.Errorf("%s is not active", u)
-		}
-	}
-	st, err := install.Fetch(ctx, r.o.Layout.Socket)
-	if err != nil {
-		return err
-	}
-	switch {
-	case strings.TrimPrefix(st.Version, "v") != version:
-		return fmt.Errorf("magpie serve runs %s", st.Version)
-	case !st.Linked:
-		return errors.New("magpie serve is not linked to the hub yet")
-	}
-	return nil
+	return install.Healthy(ctx, r.o.System, r.units(), r.o.Layout.Socket, version)
 }
 
 // rollback puts back the program, server.json, the units and the
@@ -447,12 +402,4 @@ func copyFile(from, to string, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, to)
-}
-
-func writeFile(path string, b []byte, mode os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
