@@ -53,7 +53,16 @@ func (c *Collection) indexSpecs() []indexSpec {
 			out = append(out, c.spec(false, "gin", []string{col}, false))
 		case f.Type == "ref":
 			out = append(out, c.spec(false, "btree", with(col), false))
+			if f.Collection != "" {
+				// A reference is looked up across the whole collection,
+				// whatever place the referring rows are in.
+				out = append(out, c.spec(false, "btree", []string{col}, false))
+			}
 		case f.Type == "sequence":
+			if f.Group != "" {
+				out = append(out, c.spec(true, "btree", []string{quote(f.Group), col}, false))
+				break
+			}
 			per := f.Per
 			if per == "" {
 				per = d.ScopeOf()
@@ -193,6 +202,10 @@ func diff(old, nw *Collection) (alterPlan, []data.Difference) {
 			d(of.Name, "vector dimensions changed; migrate the rows first")
 		case (of.Type == "ref" || of.Type == "refs") && of.To != nf.To:
 			d(of.Name, fmt.Sprintf("reference target changed from %q to %q", of.To, nf.To))
+		case of.Type == "ref" && of.Collection != nf.Collection:
+			d(of.Name, fmt.Sprintf("reference collection changed from %q to %q", of.Collection, nf.Collection))
+		case of.Type == "sequence" && of.Group != nf.Group:
+			d(of.Name, fmt.Sprintf("sequence group changed from %q to %q", of.Group, nf.Group))
 		case of.Type == "sequence" && seqPer(of, o) != seqPer(nf, n):
 			d(of.Name, "sequence scope changed")
 		}

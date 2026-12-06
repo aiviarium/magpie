@@ -10,6 +10,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/aiviarium/magpie/data"
 
@@ -39,6 +40,8 @@ type wtx struct {
 	actor   api.Actor
 	whos    map[string]who
 	changes []change
+	// followed counts the rows a delete-for-good reached through references.
+	followed int
 }
 
 func (t *wtx) who(ctx context.Context, ns string) (who, error) {
@@ -484,6 +487,7 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 		params = append(params, a.add(w.by()))
 	}
 	full := api.Values{}
+	norm := api.Values{}
 	changes := map[string]any{}
 	for i := range c.Def.Fields {
 		f := &c.Def.Fields[i]
@@ -493,10 +497,25 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 				return nil, fmt.Errorf("%s is a sequence, which the store numbers: %w", f.Name, api.ErrInvalid)
 			}
 			per := seqPer(f, &c.Def)
+			scope := scopeKey(per, space, user)
+			if f.Group != "" {
+				gv, ok := vals[f.Group]
+				if !ok || gv == nil {
+					return nil, fmt.Errorf("%s numbers per %s, which is not set: %w", f.Name, f.Group, api.ErrInvalid)
+				}
+				ngv, err := c.Def.Field(f.Group).Normalize(gv)
+				if err != nil {
+					return nil, err
+				}
+				if ngv == nil {
+					return nil, fmt.Errorf("%s numbers per %s, which is not set: %w", f.Name, f.Group, api.ErrInvalid)
+				}
+				scope = "g:" + fmt.Sprint(ngv)
+			}
 			var n int64
 			if err := t.tx.QueryRow(ctx, `INSERT INTO magpie.sequences (app, collection, field, scope_key, value) VALUES ($1, $2, $3, $4, 1)
 				ON CONFLICT (app, collection, field, scope_key) DO UPDATE SET value = magpie.sequences.value + 1 RETURNING value`,
-				c.App, c.Def.Name, f.Name, scopeKey(per, space, user)).Scan(&n); err != nil {
+				c.App, c.Def.Name, f.Name, scope).Scan(&n); err != nil {
 				return nil, err
 			}
 			cols = append(cols, quote(f.Name))
@@ -519,9 +538,13 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 			continue
 		}
 		full[f.Name] = v
+		norm[f.Name] = nv
 		changes[f.Name] = map[string]any{"a": v}
 		cols = append(cols, quote(f.Name))
 		params = append(params, a.add(nv)+"::"+f.SQLType())
+	}
+	if err := t.checkRefs(ctx, c, norm, func(name string) bool { _, ok := norm[name]; return ok }); err != nil {
+		return nil, err
 	}
 	if !c.Def.IsLog() {
 		cols = append(cols, "_search")
@@ -550,11 +573,67 @@ func (t *wtx) insertRow(ctx context.Context, c *Collection, w who, space *[16]by
 	return r, nil
 }
 
+// checkRefs holds reference fields to rows that exist: each field with a
+// collection, whose value is set and changed, names a live row of it.
+func (t *wtx) checkRefs(ctx context.Context, c *Collection, vals api.Values, changed func(name string) bool) error {
+	for i := range c.Def.Fields {
+		f := &c.Def.Fields[i]
+		if f.Type != "ref" || f.Collection == "" || !changed(f.Name) {
+			continue
+		}
+		v, set := vals[f.Name]
+		if !set || v == nil {
+			continue
+		}
+		nv, err := f.Normalize(v)
+		if err != nil {
+			return err
+		}
+		s, _ := nv.(string)
+		if s == "" {
+			continue
+		}
+		_, idText, err := filter.ParseReference(s)
+		if err != nil {
+			return fmt.Errorf("%s: %v: %w", f.Name, err, api.ErrInvalid)
+		}
+		id, ok := filter.ParseUUID(idText)
+		if !ok {
+			return fmt.Errorf("%s: %q names no row: %w", f.Name, s, api.ErrInvalid)
+		}
+		tc, err := t.d.Collection(ctx, c.App, f.Collection)
+		if err != nil {
+			return err
+		}
+		q := "SELECT 1 FROM " + tc.Table + " WHERE id = $1"
+		if tc.Def.Trash {
+			q += " AND deleted_at IS NULL"
+		}
+		q += " FOR KEY SHARE"
+		var one int
+		err = t.tx.QueryRow(ctx, q, id).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%s names %s, which isn't in %s: %w", f.Name, s, f.Collection, api.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ---- update
 
 // lock reads a row for a write, locked, and checks the caller may read
 // it (else it is not found) and holds need on it.
 func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need api.Level) (*data.Row, error) {
+	return t.lockAs(ctx, c, w, id, need, false)
+}
+
+// lockAs is lock, without the caller's level checks when trusted: a delete
+// that follows references acts for a caller who already held delete on the
+// row that led it here.
+func (t *wtx) lockAs(ctx context.Context, c *Collection, w who, id [16]byte, need api.Level, trusted bool) (*data.Row, error) {
 	rows, err := t.tx.Query(ctx, "SELECT "+c.columns("")+" FROM "+c.Table+" WHERE id = $1 FOR UPDATE", id)
 	if err != nil {
 		return nil, err
@@ -568,6 +647,9 @@ func (t *wtx) lock(ctx context.Context, c *Collection, w who, id [16]byte, need 
 		return nil, notFound
 	}
 	r := &got[0]
+	if trusted {
+		return r, nil
+	}
 	l, err := t.d.rowLevel(ctx, c, w, r.Space, r.User, r.ID)
 	if err != nil {
 		return nil, err
@@ -598,14 +680,20 @@ func (t *wtx) update(ctx context.Context, u data.Update) (data.Result, error) {
 }
 
 func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, patch api.Values, ops []data.FieldOp, ifRev *uint64) (*data.Row, error) {
+	return t.updateRowAs(ctx, c, w, id, patch, ops, ifRev, false)
+}
+
+// updateRowAs is updateRow, without the caller's level checks when trusted,
+// for a write a delete that follows references makes on its behalf.
+func (t *wtx) updateRowAs(ctx context.Context, c *Collection, w who, id [16]byte, patch api.Values, ops []data.FieldOp, ifRev *uint64, trusted bool) (*data.Row, error) {
 	if c.Def.IsLog() {
 		return nil, fmt.Errorf("the rows of a log are only appended: %w", api.ErrInvalid)
 	}
-	old, err := t.lock(ctx, c, w, id, data.Level(c.Def.AccessOf().Write))
+	old, err := t.lockAs(ctx, c, w, id, data.Level(c.Def.AccessOf().Write), trusted)
 	if err != nil {
 		return nil, err
 	}
-	if old.DeletedAt != nil {
+	if old.DeletedAt != nil && !trusted {
 		return nil, fmt.Errorf("the row %s is in the trash; restore it first: %w", filter.FormatUUID(id), api.ErrNotFound)
 	}
 	if err := checkRev(old, ifRev); err != nil {
@@ -615,6 +703,13 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 	for k, v := range old.Values {
 		next[k] = v
 	}
+	groups := map[string]string{}
+	for i := range c.Def.Fields {
+		f := &c.Def.Fields[i]
+		if f.Type == "sequence" && f.Group != "" {
+			groups[f.Group] = f.Name
+		}
+	}
 	for name, v := range patch {
 		f := c.Def.Field(name)
 		if f == nil {
@@ -622,6 +717,9 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 		}
 		if f.Type == "sequence" {
 			return nil, fmt.Errorf("%s is a sequence, which the store numbers: %w", name, api.ErrInvalid)
+		}
+		if seq, ok := groups[name]; ok {
+			return nil, fmt.Errorf("%s groups %s's numbers and can't change: %w", name, seq, api.ErrInvalid)
 		}
 		next[name] = v
 	}
@@ -633,6 +731,9 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 		if _, both := patch[op.Field]; both {
 			return nil, fmt.Errorf("%s is in both patch and ops: %w", op.Field, api.ErrInvalid)
 		}
+		if seq, ok := groups[op.Field]; ok {
+			return nil, fmt.Errorf("%s groups %s's numbers and can't change: %w", op.Field, seq, api.ErrInvalid)
+		}
 		v, err := applyOp(f, next[op.Field], op)
 		if err != nil {
 			return nil, err
@@ -642,6 +743,7 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 	var a args
 	var sets []string
 	changes := map[string]any{}
+	changedRefs := map[string]bool{}
 	for i := range c.Def.Fields {
 		f := &c.Def.Fields[i]
 		if f.Type == "sequence" {
@@ -654,6 +756,9 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 		ov, _ := f.Normalize(old.Values[f.Name])
 		if reflect.DeepEqual(nv, ov) {
 			continue
+		}
+		if f.Collection != "" {
+			changedRefs[f.Name] = true
 		}
 		if nv == nil && f.Required {
 			return nil, fmt.Errorf("%s is required: %w", f.Name, api.ErrInvalid)
@@ -677,6 +782,9 @@ func (t *wtx) updateRow(ctx context.Context, c *Collection, w who, id [16]byte, 
 	}
 	if len(sets) == 0 {
 		return old, nil
+	}
+	if err := t.checkRefs(ctx, c, next, func(name string) bool { return changedRefs[name] }); err != nil {
+		return nil, err
 	}
 	sets = append(sets, "rev = rev + 1", "updated_at = now()", "updated_by = "+a.add(w.by()),
 		"_search = to_tsvector('simple', "+a.add(c.searchText(next))+")")
@@ -751,6 +859,59 @@ func applyOp(f *data.FieldDef, old api.Value, op data.FieldOp) (api.Value, error
 			return o + n, nil
 		}
 		return nil, bad("only numbers are incremented")
+	case "max":
+		switch f.Type {
+		case "integer":
+			n, ok := intOf(op.Value)
+			if !ok {
+				return nil, bad("it takes an integer")
+			}
+			if old == nil {
+				return n, nil
+			}
+			o, ok := intOf(old)
+			if !ok {
+				return nil, bad("the field is not a number")
+			}
+			if n > o {
+				return n, nil
+			}
+			return o, nil
+		case "number":
+			n, ok := floatOf(op.Value)
+			if !ok {
+				return nil, bad("it takes a number")
+			}
+			if old == nil {
+				return n, nil
+			}
+			o, ok := floatOf(old)
+			if !ok {
+				return nil, bad("the field is not a number")
+			}
+			if n > o {
+				return n, nil
+			}
+			return o, nil
+		case "datetime":
+			nv, err := f.Normalize(op.Value)
+			if err != nil || nv == nil {
+				return nil, bad("it takes an instant")
+			}
+			if old == nil {
+				return nv, nil
+			}
+			ov, err := f.Normalize(old)
+			if err != nil || ov == nil {
+				return nil, bad("the field is not an instant")
+			}
+			nt, ot := nv.(time.Time), ov.(time.Time)
+			if nt.After(ot) {
+				return nt, nil
+			}
+			return ot, nil
+		}
+		return nil, bad("only numbers and instants take max")
 	case "append", "removeValue":
 		if f.Type != "refs" && f.Type != "json" {
 			return nil, bad("only lists take it")
@@ -928,25 +1089,33 @@ func (t *wtx) delete(ctx context.Context, del data.Delete) (data.Result, error) 
 	if err != nil {
 		return data.Result{}, err
 	}
+	return t.deleteRow(ctx, c, w, del.ID, del.Purge, del.IfRev, false, 0)
+}
+
+// deleteRow deletes a row, to the trash or for good. A delete for good
+// follows the references to it first; trusted skips the caller's level
+// checks, for rows a cascade or a set-null reached from a delete the
+// caller was allowed to make.
+func (t *wtx) deleteRow(ctx context.Context, c *Collection, w who, id [16]byte, purge bool, ifRev *uint64, trusted bool, depth int) (data.Result, error) {
 	need := data.Level(c.Def.AccessOf().Delete)
-	if del.Purge {
+	if purge {
 		need = api.LevelManage
 	}
-	old, err := t.lock(ctx, c, w, del.ID, need)
+	old, err := t.lockAs(ctx, c, w, id, need, trusted)
 	if err != nil {
 		return data.Result{}, err
 	}
-	if err := checkRev(old, del.IfRev); err != nil {
+	if err := checkRev(old, ifRev); err != nil {
 		return data.Result{}, err
 	}
-	res := data.Result{Collection: del.Collection}
-	if c.Def.Trash && !del.Purge {
+	res := data.Result{Collection: data.Ref{Namespace: c.App, Name: c.Def.Name}}
+	if c.Def.Trash && !purge {
 		if old.DeletedAt != nil {
 			res.Row = old
 			return res, nil
 		}
 		rows, err := t.tx.Query(ctx, "UPDATE "+c.Table+" SET deleted_at = now(), rev = rev + 1, updated_at = now(), updated_by = $2 WHERE id = $1 RETURNING "+
-			c.columns(""), del.ID, w.by())
+			c.columns(""), id, w.by())
 		if err != nil {
 			return res, err
 		}
@@ -956,13 +1125,16 @@ func (t *wtx) delete(ctx context.Context, del data.Delete) (data.Result, error) 
 		}
 		res.Row = &got[0]
 		t.record(c, "delete", res.Row)
-		return res, t.history(ctx, c, w, "delete", res.Row.Rev, del.ID, map[string]any{"deletedAt": map[string]any{"a": *res.Row.DeletedAt}})
+		return res, t.history(ctx, c, w, "delete", res.Row.Rev, id, map[string]any{"deletedAt": map[string]any{"a": *res.Row.DeletedAt}})
 	}
-	if _, err := t.tx.Exec(ctx, "DELETE FROM "+c.Table+" WHERE id = $1", del.ID); err != nil {
+	if err := t.follow(ctx, c, w, id, depth); err != nil {
+		return res, err
+	}
+	if _, err := t.tx.Exec(ctx, "DELETE FROM "+c.Table+" WHERE id = $1", id); err != nil {
 		return res, err
 	}
 	if c.Def.ScopeOf() == data.ScopeGlobal {
-		uri := RowURI(c.App, c.Def.Name, del.ID)
+		uri := RowURI(c.App, c.Def.Name, id)
 		for _, q := range []string{"DELETE FROM magpie.grants WHERE resource = $1", "DELETE FROM magpie.owners WHERE resource = $1",
 			"DELETE FROM magpie.parents WHERE resource = $1 OR parent = $1"} {
 			if _, err := t.tx.Exec(ctx, q, uri); err != nil {
@@ -971,12 +1143,90 @@ func (t *wtx) delete(ctx context.Context, del data.Delete) (data.Result, error) 
 		}
 	}
 	op := "delete"
-	if del.Purge || old.DeletedAt != nil {
+	if purge || old.DeletedAt != nil {
 		op = "purge"
 	}
 	res.Row = old
 	t.record(c, op, old)
 	return res, nil
+}
+
+// MaxFollow is how many rows one delete for good reaches through
+// references, and MaxFollowDepth how deep they may nest.
+const (
+	MaxFollow      = 10000
+	MaxFollowDepth = 32
+)
+
+// follow does what the references to a row do when it is removed for
+// good: cascade removes the referring rows, set null clears the field, and
+// restrict refuses the removal.
+func (t *wtx) follow(ctx context.Context, c *Collection, w who, id [16]byte, depth int) error {
+	if depth > MaxFollowDepth {
+		return fmt.Errorf("the delete reaches too many rows: %w", api.ErrInvalid)
+	}
+	defs, err := t.d.Declared(ctx, c.App)
+	if err != nil {
+		return err
+	}
+	for _, def := range defs {
+		d := newCollection(c.App, def)
+		for i := range d.Def.Fields {
+			f := &d.Def.Fields[i]
+			if f.Type != "ref" || f.Collection != c.Def.Name {
+				continue
+			}
+			uri := f.To + "://" + ids.Hex(id)
+			switch f.OnDeleteOf() {
+			case "restrict":
+				var n int64
+				if err := t.tx.QueryRow(ctx, "SELECT count(*) FROM "+d.Table+" WHERE "+quote(f.Name)+" = $1 AND id <> $2", uri, id).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					return fmt.Errorf("%d rows of %s.%s still refer to it: %w", n, d.App, d.Def.Name, api.ErrConflict)
+				}
+			case "setNull":
+				rows, err := t.tx.Query(ctx, "SELECT id FROM "+d.Table+" WHERE "+quote(f.Name)+" = $1 AND id <> $2 FOR UPDATE", uri, id)
+				if err != nil {
+					return err
+				}
+				got, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+				if err != nil {
+					return err
+				}
+				for _, rid := range got {
+					t.followed++
+					if t.followed > MaxFollow {
+						return fmt.Errorf("the delete reaches too many rows: %w", api.ErrInvalid)
+					}
+					if _, err := t.updateRowAs(ctx, d, w, rid, api.Values{f.Name: nil}, nil, nil, true); err != nil && !errors.Is(err, api.ErrNotFound) {
+						return err
+					}
+				}
+			case "cascade":
+				rows, err := t.tx.Query(ctx, "SELECT id FROM "+d.Table+" WHERE "+quote(f.Name)+" = $1 AND id <> $2", uri, id)
+				if err != nil {
+					return err
+				}
+				got, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+				if err != nil {
+					return err
+				}
+				for _, rid := range got {
+					t.followed++
+					if t.followed > MaxFollow {
+						return fmt.Errorf("the delete reaches too many rows: %w", api.ErrInvalid)
+					}
+					// A row another path of this delete already removed is gone, not missing.
+					if _, err := t.deleteRow(ctx, d, w, rid, true, nil, true, depth+1); err != nil && !errors.Is(err, api.ErrNotFound) {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (t *wtx) restore(ctx context.Context, rs data.Restore) (data.Result, error) {

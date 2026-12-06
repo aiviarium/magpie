@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -60,6 +61,11 @@ func Run(t *testing.T, backing Backing) {
 	t.Run("storage.collections.reads.filter_fields", func(t *testing.T) { t.Parallel(); queries(t, backing(t)) })
 	t.Run("storage.collections.writes.batch_all_or_nothing", func(t *testing.T) { t.Parallel(); batchAndIdempotency(t, backing(t)) })
 	t.Run("storage.collections.writes.upsert_once", func(t *testing.T) { t.Parallel(); concurrentWrites(t, backing(t)) })
+	t.Run("storage.collections.writes.sequence_per_group", func(t *testing.T) { t.Parallel(); sequencePerGroup(t, backing(t)) })
+	t.Run("storage.collections.writes.references_exist", func(t *testing.T) { t.Parallel(); referencesExist(t, backing(t)) })
+	t.Run("storage.collections.writes.references_follow", func(t *testing.T) { t.Parallel(); referencesFollow(t, backing(t)) })
+	t.Run("storage.collections.writes.watermark_rises", func(t *testing.T) { t.Parallel(); watermarkRises(t, backing(t)) })
+	t.Run("storage.collections.reads.aggregate_against_row", func(t *testing.T) { t.Parallel(); aggregateAgainstRow(t, backing(t)) })
 	t.Run("storage.collections.feed.live_from_feed", func(t *testing.T) { t.Parallel(); liveAndFeed(t, backing(t)) })
 	t.Run("storage.access.space_parent", func(t *testing.T) { t.Parallel(); spaces(t, backing(t)) })
 	t.Run("storage.collections.schema.definition_grows", func(t *testing.T) { t.Parallel(); schemaChanges(t, backing(t)) })
@@ -102,6 +108,22 @@ const tasksManifest = `{
 // its only caller.
 const hostManifest = `{"collections": [{"name": "docs", "scope": "global", "fields": [{"name": "title", "type": "text"}]}]}`
 
+// chatManifest is an app of conversations: numbered posts of rooms, a
+// person's read marks per room, and pins that point at posts.
+const chatManifest = `{"collections": [
+  {"name": "rooms", "trash": true, "entity": {"scheme": "room", "title": "name"},
+   "fields": [{"name": "name", "type": "text"}]},
+  {"name": "posts", "fields": [
+    {"name": "room", "type": "ref", "collection": "rooms", "to": "room", "onDelete": "cascade"},
+    {"name": "n", "type": "sequence", "group": "room"},
+    {"name": "body", "type": "text"},
+    {"name": "parent", "type": "ref", "collection": "posts", "to": "post", "onDelete": "setNull"}]},
+  {"name": "marks", "scope": "user", "unique": [["room"]], "fields": [
+    {"name": "room", "type": "ref", "collection": "rooms", "to": "room", "onDelete": "cascade"},
+    {"name": "upto", "type": "integer"}]},
+  {"name": "pins", "fields": [{"name": "post", "type": "ref", "collection": "posts", "to": "post"}]}
+]}`
+
 type env struct {
 	ctx            context.Context
 	b              Backend
@@ -138,6 +160,43 @@ func setup(t *testing.T, open func() Backend) *env {
 	e.space = s.ID
 	return e
 }
+
+// chat is the chat app's collections in an env.
+type chat struct {
+	*env
+	rooms, posts, marks, pins data.Ref
+}
+
+func chatSetup(t *testing.T, open func() Backend) *chat {
+	t.Helper()
+	e := setup(t, open)
+	if err := e.d.Install(e.ctx, "chat", mustDecl(chatManifest)); err != nil {
+		t.Fatal(err)
+	}
+	return &chat{env: e,
+		rooms: data.Ref{Namespace: "chat", Name: "rooms"},
+		posts: data.Ref{Namespace: "chat", Name: "posts"},
+		marks: data.Ref{Namespace: "chat", Name: "marks"},
+		pins:  data.Ref{Namespace: "chat", Name: "pins"}}
+}
+
+// add inserts a row of a chat collection as ann, in ann's board when the
+// collection is space-scoped.
+func (c *chat) add(t *testing.T, ref data.Ref, vals api.Values) data.Row {
+	t.Helper()
+	var space *[16]byte
+	if ref != c.marks {
+		space = &c.space
+	}
+	r, err := c.d.Insert(c.ctx, c.ann, data.Insert{Collection: ref, Space: space, Values: vals}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func roomURI(id [16]byte) string { return "room://" + hex.EncodeToString(id[:]) }
+func postURI(id [16]byte) string { return "post://" + hex.EncodeToString(id[:]) }
 
 func spaceURI(id [16]byte) string { return "space://" + hex.EncodeToString(id[:]) }
 func rowURI(app, collection string, id [16]byte) string {
@@ -512,6 +571,149 @@ func queries(t *testing.T, open func() Backend) {
 	}
 }
 
+// sequencePerGroup checks a sequence numbered per a group
+// (storage.collections.writes.sequence_per_group).
+func sequencePerGroup(t *testing.T, open func() Backend) {
+	c := chatSetup(t, open)
+	ctx := c.ctx
+	a := c.add(t, c.rooms, api.Values{"name": "a"})
+	b := c.add(t, c.rooms, api.Values{"name": "b"})
+	var rows []data.Row
+	var ns []int64
+	for _, room := range []data.Row{a, a, a, b, b} {
+		r := c.add(t, c.posts, api.Values{"room": roomURI(room.ID), "body": "x"})
+		rows, ns = append(rows, r), append(ns, r.Values["n"].(int64))
+	}
+	if want := []int64{1, 2, 3, 1, 2}; !slices.Equal(ns, want) {
+		t.Fatalf("numbers %v, want %v", ns, want)
+	}
+	// A purged row's number is not given again.
+	must[data.Row](t)(c.d.Delete(ctx, c.ann, data.Delete{Collection: c.posts, ID: rows[2].ID, Purge: true}))
+	if n := c.add(t, c.posts, api.Values{"room": roomURI(a.ID), "body": "x"}).Values["n"]; n != int64(4) {
+		t.Fatalf("after a purge: %v", n)
+	}
+	// No group is no row.
+	_, err := c.d.Insert(ctx, c.ann, data.Insert{Collection: c.posts, Space: &c.space, Values: api.Values{"body": "x"}}, "")
+	is(t, err, api.ErrInvalid, "a post with no room")
+	// The group does not move.
+	first := c.add(t, c.posts, api.Values{"room": roomURI(b.ID), "body": "x"})
+	_, err = c.d.Update(ctx, c.ann, data.Update{Collection: c.posts, ID: first.ID, Patch: api.Values{"room": roomURI(a.ID)}}, "")
+	is(t, err, api.ErrInvalid, "moving a post's room")
+}
+
+// referencesExist checks that a reference names a row that exists
+// (storage.collections.writes.references_exist).
+func referencesExist(t *testing.T, open func() Backend) {
+	c := chatSetup(t, open)
+	ctx := c.ctx
+	missing := roomURI(ids.New())
+	_, err := c.d.Insert(ctx, c.ann, data.Insert{Collection: c.posts, Space: &c.space, Values: api.Values{"room": missing, "body": "x"}}, "")
+	is(t, err, api.ErrNotFound, "a post of no room")
+	room := c.add(t, c.rooms, api.Values{"name": "r"})
+	must[data.Row](t)(c.d.Delete(ctx, c.ann, data.Delete{Collection: c.rooms, ID: room.ID}))
+	_, err = c.d.Insert(ctx, c.ann, data.Insert{Collection: c.posts, Space: &c.space, Values: api.Values{"room": roomURI(room.ID), "body": "x"}}, "")
+	is(t, err, api.ErrNotFound, "a post of a room in the trash")
+	other := c.add(t, c.rooms, api.Values{"name": "o"})
+	mark := c.add(t, c.marks, api.Values{"room": roomURI(other.ID)})
+	_, err = c.d.Update(ctx, c.ann, data.Update{Collection: c.marks, ID: mark.ID, Patch: api.Values{"room": missing}}, "")
+	is(t, err, api.ErrNotFound, "an update to no room")
+}
+
+// referencesFollow checks what references do when their row is removed for
+// good (storage.collections.writes.references_follow).
+func referencesFollow(t *testing.T, open func() Backend) {
+	c := chatSetup(t, open)
+	ctx := c.ctx
+	room := c.add(t, c.rooms, api.Values{"name": "r"})
+	p := c.add(t, c.posts, api.Values{"room": roomURI(room.ID), "body": "p"})
+	reply := c.add(t, c.posts, api.Values{"room": roomURI(room.ID), "body": "re", "parent": postURI(p.ID)})
+	mark := c.add(t, c.marks, api.Values{"room": roomURI(room.ID), "upto": int64(1)})
+	pin := c.add(t, c.pins, api.Values{"post": postURI(p.ID)})
+
+	// Restrict: the purge is refused, and nothing changed.
+	_, err := c.d.Delete(ctx, c.ann, data.Delete{Collection: c.posts, ID: p.ID, Purge: true})
+	is(t, err, api.ErrConflict, "a pinned post")
+	if err == nil || !strings.Contains(err.Error(), "1 rows") {
+		t.Fatalf("the conflict names the rows: %v", err)
+	}
+	if got := must[[]data.Row](t)(c.d.Get(ctx, c.ann, c.posts, [][16]byte{p.ID}, false)); len(got) != 1 {
+		t.Fatal("the pinned post is gone")
+	}
+	must[data.Row](t)(c.d.Delete(ctx, c.ann, data.Delete{Collection: c.pins, ID: pin.ID, Purge: true}))
+
+	// Set null: the reply stays, without its parent, at a new revision.
+	before := reply.Rev
+	must[data.Row](t)(c.d.Delete(ctx, c.ann, data.Delete{Collection: c.posts, ID: p.ID, Purge: true}))
+	got := must[[]data.Row](t)(c.d.Get(ctx, c.ann, c.posts, [][16]byte{reply.ID}, false))
+	if len(got) != 1 || got[0].Values["parent"] != nil || got[0].Rev != before+1 {
+		t.Fatalf("the reply after its parent went: %+v", got)
+	}
+
+	// Cascade: the room's posts and ann's mark go with it.
+	must[data.Row](t)(c.d.Delete(ctx, c.ann, data.Delete{Collection: c.rooms, ID: room.ID, Purge: true}))
+	if got := must[[]data.Row](t)(c.d.Get(ctx, c.ann, c.posts, [][16]byte{reply.ID}, false)); len(got) != 0 {
+		t.Fatalf("the post after its room went: %+v", got)
+	}
+	if got := must[[]data.Row](t)(c.d.Get(ctx, c.ann, c.marks, [][16]byte{mark.ID}, false)); len(got) != 0 {
+		t.Fatalf("the mark after its room went: %+v", got)
+	}
+}
+
+// watermarkRises checks that a max op only moves a field forward
+// (storage.collections.writes.watermark_rises).
+func watermarkRises(t *testing.T, open func() Backend) {
+	c := chatSetup(t, open)
+	ctx := c.ctx
+	room := c.add(t, c.rooms, api.Values{"name": "r"})
+	mark := c.add(t, c.marks, api.Values{"room": roomURI(room.ID)})
+	raise := func(id [16]byte, v int64) data.Row {
+		return must[data.Row](t)(c.d.Update(ctx, c.ann, data.Update{Collection: c.marks, ID: id,
+			Ops: []data.FieldOp{{Field: "upto", Op: "max", Value: v}}}, ""))
+	}
+	if r := raise(mark.ID, 5); r.Values["upto"] != int64(5) {
+		t.Fatalf("max on an unset field: %+v", r)
+	}
+	if r := raise(mark.ID, 3); r.Values["upto"] != int64(5) {
+		t.Fatalf("max went back: %+v", r)
+	}
+	if r := raise(mark.ID, 7); r.Values["upto"] != int64(7) {
+		t.Fatalf("max did not rise: %+v", r)
+	}
+	post := c.add(t, c.posts, api.Values{"room": roomURI(room.ID), "body": "x"})
+	_, err := c.d.Update(ctx, c.ann, data.Update{Collection: c.posts, ID: post.ID,
+		Ops: []data.FieldOp{{Field: "body", Op: "max", Value: "y"}}}, "")
+	is(t, err, api.ErrInvalid, "max on text")
+}
+
+// aggregateAgainstRow checks an aggregate joined on a shared reference
+// (storage.collections.reads.aggregate_against_row).
+func aggregateAgainstRow(t *testing.T, open func() Backend) {
+	c := chatSetup(t, open)
+	ctx := c.ctx
+	a := c.add(t, c.rooms, api.Values{"name": "a"})
+	b := c.add(t, c.rooms, api.Values{"name": "b"})
+	none := c.add(t, c.rooms, api.Values{"name": "none"})
+	for range 5 {
+		c.add(t, c.posts, api.Values{"room": roomURI(a.ID), "body": "x"})
+	}
+	for range 3 {
+		c.add(t, c.posts, api.Values{"room": roomURI(b.ID), "body": "x"})
+	}
+	c.add(t, c.posts, api.Values{"room": roomURI(none.ID), "body": "x"})
+	c.add(t, c.marks, api.Values{"room": roomURI(a.ID), "upto": int64(2)})
+	c.add(t, c.marks, api.Values{"room": roomURI(b.ID), "upto": int64(3)})
+	// Another person's marks are not ann's.
+	if _, err := c.d.Insert(ctx, c.bob, data.Insert{Collection: c.marks, Values: api.Values{"room": roomURI(a.ID), "upto": int64(10)}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	g := must[[]data.Group](t)(c.d.Aggregate(ctx, c.ann, data.Aggregate{Collection: c.posts,
+		Join:    &data.Join{Collection: "marks", On: [2]string{"room", "room"}, Against: []data.Against{{Field: "n", Op: "gt", Joined: "upto"}}},
+		GroupBy: []string{"room"}, Measures: []data.Measure{{Op: "count", As: "n"}}}))
+	if len(g) != 1 || g[0].Group["room"] != roomURI(a.ID) || g[0].Values["n"] != int64(3) {
+		t.Fatalf("the joined aggregate: %+v", g)
+	}
+}
+
 // batchAndIdempotency checks batches and idempotency keys
 // (storage.collections.writes.batch_all_or_nothing, storage.collections.writes.idempotent_writes).
 func batchAndIdempotency(t *testing.T, open func() Backend) {
@@ -823,6 +1025,9 @@ func definitions(t *testing.T, open func() Backend) {
 		`[{"name": "a", "indexes": [["nosuch"]], "fields": []}]`,
 		`[{"name": "a", "scope": "planet", "fields": []}]`,
 		`[{"name": "a", "entity": {"scheme": "space", "title": "t"}, "fields": [{"name": "t", "type": "text"}]}]`,
+		`[{"name": "a", "fields": [{"name": "r", "type": "ref", "collection": "nosuch"}]}]`,
+		`[{"name": "a", "fields": [{"name": "r", "type": "ref", "onDelete": "cascade"}]}]`,
+		`[{"name": "a", "fields": [{"name": "n", "type": "sequence", "group": "nosuch"}]}]`,
 	}
 	for _, b := range bad {
 		if _, err := data.ParseCollections([]byte(b)); !errors.Is(err, api.ErrInvalid) {
