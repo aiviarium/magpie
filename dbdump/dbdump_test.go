@@ -31,8 +31,31 @@ func TestCommands(t *testing.T) {
 	}
 	want := "docker exec magpie-postgres pg_dump -U magpie -Fc -f /tmp/magpie-before.dump magpie|" +
 		"docker cp magpie-postgres:/tmp/magpie-before.dump /tmp/out.dump|" +
+		"docker exec magpie-postgres rm -f /tmp/magpie-before.dump|" +
 		"docker cp /tmp/in.dump magpie-postgres:/tmp/magpie-before.dump|" +
-		"docker exec magpie-postgres pg_restore -U magpie -d magpie --clean --if-exists --single-transaction /tmp/magpie-before.dump"
+		"docker exec magpie-postgres pg_restore -U magpie -d magpie --clean --if-exists --single-transaction /tmp/magpie-before.dump|" +
+		"docker exec magpie-postgres rm -f /tmp/magpie-before.dump"
+	if got := strings.Join(sys.cmds, "|"); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestInsideNamesTheContainerFile(t *testing.T) {
+	ctx := context.Background()
+	sys := &recorded{}
+	db := Database{Container: "magpie-postgres", Name: "magpie", Inside: "/tmp/magpie-backup-123.dump"}
+	if err := Dump(ctx, sys, db, "/tmp/out.dump"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(ctx, sys, db, "/tmp/in.dump"); err != nil {
+		t.Fatal(err)
+	}
+	want := "docker exec magpie-postgres pg_dump -U magpie -Fc -f /tmp/magpie-backup-123.dump magpie|" +
+		"docker cp magpie-postgres:/tmp/magpie-backup-123.dump /tmp/out.dump|" +
+		"docker exec magpie-postgres rm -f /tmp/magpie-backup-123.dump|" +
+		"docker cp /tmp/in.dump magpie-postgres:/tmp/magpie-backup-123.dump|" +
+		"docker exec magpie-postgres pg_restore -U magpie -d magpie --clean --if-exists --single-transaction /tmp/magpie-backup-123.dump|" +
+		"docker exec magpie-postgres rm -f /tmp/magpie-backup-123.dump"
 	if got := strings.Join(sys.cmds, "|"); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

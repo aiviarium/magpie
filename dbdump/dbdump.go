@@ -23,6 +23,10 @@ type Database struct {
 	Container, Name string
 	// URL reaches a Postgres elsewhere, with its password.
 	URL string
+	// Inside is the dump's file in the container; empty is the
+	// upgrader's name. A backup names one of its own, so the two cannot
+	// collide.
+	Inside string
 }
 
 // Managed is the database of server.json when the install runs it in
@@ -75,29 +79,43 @@ func Restore(ctx context.Context, sys install.System, d Database, path string) e
 	return restoreURL(ctx, sys, d.URL, path)
 }
 
-// inside is where the dump waits in the container.
+// inside is where the upgrader's dump waits in the container.
 const inside = "/tmp/magpie-before.dump"
 
+// dumpName is the dump's file in the container.
+func (d Database) dumpName() string {
+	if d.Inside != "" {
+		return d.Inside
+	}
+	return inside
+}
+
 // dumpDocker writes the container's database into path, as the upgrader
-// kept it before an upgrade.
+// kept it before an upgrade, and removes the container's copy.
 func dumpDocker(ctx context.Context, sys install.System, d Database, path string) error {
-	if _, err := sys.Run(ctx, nil, "docker", "exec", d.Container, "pg_dump", "-U", d.Name, "-Fc", "-f", inside, d.Name); err != nil {
+	name := d.dumpName()
+	if _, err := sys.Run(ctx, nil, "docker", "exec", d.Container, "pg_dump", "-U", d.Name, "-Fc", "-f", name, d.Name); err != nil {
 		return fmt.Errorf("dumping the database: %w", err)
 	}
-	if _, err := sys.Run(ctx, nil, "docker", "cp", d.Container+":"+inside, path); err != nil {
+	if _, err := sys.Run(ctx, nil, "docker", "cp", d.Container+":"+name, path); err != nil {
 		return fmt.Errorf("copying the database's dump out: %w", err)
 	}
+	// A whole copy of the database does not stay in the container's /tmp.
+	_, _ = sys.Run(ctx, nil, "docker", "exec", d.Container, "rm", "-f", name)
 	return nil
 }
 
 // restoreDocker puts path back into the container's database, with magpie
-// serve stopped.
+// serve stopped, and removes the container's copy.
 func restoreDocker(ctx context.Context, sys install.System, d Database, path string) error {
-	if _, err := sys.Run(ctx, nil, "docker", "cp", path, d.Container+":"+inside); err != nil {
+	name := d.dumpName()
+	if _, err := sys.Run(ctx, nil, "docker", "cp", path, d.Container+":"+name); err != nil {
 		return fmt.Errorf("copying the dump in: %w", err)
 	}
-	if _, err := sys.Run(ctx, nil, "docker", "exec", d.Container, "pg_restore", "-U", d.Name, "-d", d.Name, "--clean", "--if-exists",
-		"--single-transaction", inside); err != nil {
+	_, err := sys.Run(ctx, nil, "docker", "exec", d.Container, "pg_restore", "-U", d.Name, "-d", d.Name, "--clean", "--if-exists",
+		"--single-transaction", name)
+	_, _ = sys.Run(context.WithoutCancel(ctx), nil, "docker", "exec", d.Container, "rm", "-f", name)
+	if err != nil {
 		return fmt.Errorf("restoring the database: %w", err)
 	}
 	return nil
