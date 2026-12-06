@@ -29,7 +29,7 @@ func commands() []command {
 	return []command{
 		{"serve", "[--config FILE] [--socket PATH]", "run Magpie: node magpie of its hub, and the local socket", runServe},
 		{"account invite", "--local [--admin] [--name NAME] [--email ADDRESS] [--hours N]", "invite a person to Magpie's own sign-in", runAccountInvite},
-		{"server install", "--hub LINK [--sign-in --host NAME] | --own-hub --host NAME [FLAGS]", "install Magpie on this server, joining a hub or with a hub of its own (--plan prints what would be done)", runServerInstall},
+		{"server install", "[USER@ADDRESS] --hub LINK [--sign-in --host NAME] | --own-hub --host NAME [FLAGS]", "install Magpie on this server or, over SSH, another one, joining a hub or with a hub of its own (--plan prints what would be done)", runServerInstall},
 		{"server status", "[--json] [--socket PATH]", "how magpie serve is: its version, the store's schema and its link to the hub", runServerStatus},
 		{"server check-release", "[--local]", "look for a newer release now, and show the server's version and last upgrade", runServerCheckRelease},
 		{"server set-auto-upgrade", "on|off [--local]", "let the server upgrade itself to newer releases, or not", runServerSetAutoUpgrade},
