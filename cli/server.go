@@ -22,9 +22,14 @@ func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
 func runServerInstall(ctx context.Context, e *Env, args []string) error {
+	var target string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		target, args = args[0], args[1:]
+	}
 	fs := flags(e, "server install")
 	var a install.Answers
 	plan := fs.Bool("plan", false, "print what would be done and change nothing")
+	yes := fs.Bool("yes", false, "take the defaults and ask nothing")
 	fs.StringVar(&a.Hub, "hub", "", "the hub to join: its sparrow://node link, with id=magpie and pin=")
 	fs.StringVar(&a.HubAdminTokenFile, "hub-admin-token-file", "", "a file with a hub administrator's bearer token, used once to add slice magpie to the hub's document when it lacks it")
 	fs.StringVar(&a.DatabaseURLFile, "database-url-file", "", "a file with the postgres:// URL of a database that exists, readable by the magpie account; without it Postgres runs in Docker")
@@ -45,10 +50,28 @@ func runServerInstall(ctx context.Context, e *Env, args []string) error {
 	fs.Var(&redirects, "redirect", "with the sign-in: a redirect besides loopback ones that people may sign in to, such as a web client's https://HOST:PORT/; repeatable")
 	fs.Var(&admins, "admin-group", "a group that administers Magpie, group:NAME@ISSUER; repeatable")
 	fs.Var(&members, "member-group", "a group that uses Magpie, group:NAME@ISSUER; repeatable")
-	if err := parse(fs, args); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	switch {
+	case fs.NArg() == 1 && target == "":
+		target = fs.Arg(0)
+	case fs.NArg() > 0:
+		fmt.Fprintf(fs.Output(), "magpie server install: unexpected %q\n", fs.Arg(0))
+		return errUsage
+	}
 	a.AdminGroups, a.MemberGroups, a.Redirects = admins, members, redirects
+	if target != "" {
+		if !strings.Contains(target, "@") {
+			target = "root@" + target
+		}
+		err := install.InstallRemote(ctx, install.RemoteOptions{Target: target, Answers: a, Yes: *yes, Plan: *plan, Out: e.Stdout, Version: e.Version})
+		if install.IsUsage(err) {
+			fmt.Fprintln(e.Stderr, "magpie:", err)
+			return errUsage
+		}
+		return err
+	}
 	if !*plan && os.Geteuid() != 0 {
 		return errors.New("installing a server needs root: run it with sudo")
 	}
