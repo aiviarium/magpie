@@ -418,7 +418,7 @@ func (d *Data) Aggregate(ctx context.Context, a api.Actor, q data.Aggregate) ([]
 	}
 	from := c.Table
 	if q.Join != nil {
-		jwhere, err := d.where(ctx, jc, w, &data.Query{Collection: data.Ref{Namespace: c.App, Name: jc.Def.Name}, Spaces: q.Spaces}, &ar, "j")
+		jwhere, err := d.where(ctx, jc, w, &data.Query{Collection: data.Ref{Namespace: c.App, Name: jc.Def.Name}, Spaces: q.Spaces, Where: q.Join.Where}, &ar, "j")
 		if err != nil {
 			return nil, err
 		}
