@@ -48,3 +48,30 @@ func TestUserNamespace(t *testing.T) {
 		t.Errorf("namespace %q", got)
 	}
 }
+
+func TestNodeApp(t *testing.T) {
+	for _, c := range []struct {
+		principal, want string
+		ok              bool
+	}{
+		{"node:host.0a1b", "host-0a1b", true},
+		{"node:docs", "docs", true},
+		{"user:ada", "", false},
+		{"node:", "", false},
+		{"group:ops", "", false},
+	} {
+		got, ok := api.NodeApp(c.principal)
+		if got != c.want || ok != c.ok {
+			t.Errorf("NodeApp(%q) = %q, %v; want %q, %v", c.principal, got, ok, c.want, c.ok)
+		}
+	}
+	if !api.IsNodeOf("node:host.0a1b", "host-0a1b") {
+		t.Error("host-0a1b is not node:host.0a1b's")
+	}
+	if api.IsNodeOf("node:host.0a1b", "host.0a1b") {
+		t.Error("the app name keeps its dots")
+	}
+	if api.IsNodeOf("node:docs", "host-0a1b") {
+		t.Error("another node owns host-0a1b")
+	}
+}

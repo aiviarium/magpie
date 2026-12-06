@@ -65,8 +65,8 @@ func buildSources(d Deps) (*node.Facet, error) {
 
 // app is the app a node caller is, node:<app>, or "".
 func (c caller) app() string {
-	app, _ := strings.CutPrefix(c.Principal, "node:")
-	if app == c.Principal {
+	app, ok := api.NodeApp(c.Principal)
+	if !ok {
 		return ""
 	}
 	return app

@@ -45,6 +45,10 @@ const tasksManifest = `{
     {"name": "secrets", "scope": "global", "access": {"admin": true}, "fields": [{"name": "v", "type": "text"}]}
   ]}`
 
+// hostManifest is a host node's own app: a global collection it writes as
+// its only caller.
+const hostManifest = `{"collections": [{"name": "docs", "scope": "global", "fields": [{"name": "title", "type": "text"}]}]}`
+
 type env struct {
 	ctx            context.Context
 	st             *store.Store
@@ -346,6 +350,17 @@ func TestAccess(t *testing.T) {
 	_, err = e.d.Insert(ctx, other, data.Insert{Collection: e.tasksRef, Space: &e.space, Values: api.Values{"title": "x"}}, "")
 	if !errors.Is(err, api.ErrDenied) && !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("another app's node writes tasks: %v", err)
+	}
+
+	// A host node's id has dots; its app namespace writes them as dashes.
+	if err := e.d.Install(ctx, "host-0a1b", mustDecl(hostManifest)); err != nil {
+		t.Fatal(err)
+	}
+	host := api.Actor{Principal: "node:host.0a1b"}
+	hostDocs := data.Ref{Namespace: "host-0a1b", Name: "docs"}
+	must[data.Row](t)(e.d.Insert(ctx, host, data.Insert{Collection: hostDocs, Values: api.Values{"title": "by its host"}}, ""))
+	if p := must[data.Page](t)(e.d.Find(ctx, host, data.Query{Collection: hostDocs})); len(p.Rows) != 1 {
+		t.Fatalf("the host does not read its global row: %+v", p.Rows)
 	}
 
 	// Collections for administrators.

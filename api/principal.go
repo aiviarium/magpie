@@ -53,3 +53,20 @@ func UserNamespace(principal string) string {
 	id := strings.TrimPrefix(principal, "user:")
 	return "user." + strings.NewReplacer("@", "-at-", "%", "-").Replace(id)
 }
+
+// NodeApp is the app namespace a node principal owns: its id with each
+// "." written "-" (node:host.0a1b declares host-0a1b). ok is false for a
+// principal that is no node.
+func NodeApp(principal string) (app string, ok bool) {
+	id, ok := strings.CutPrefix(principal, "node:")
+	if !ok || id == "" {
+		return "", false
+	}
+	return strings.ReplaceAll(id, ".", "-"), true
+}
+
+// IsNodeOf reports whether principal is the node that owns app.
+func IsNodeOf(principal, app string) bool {
+	owner, ok := NodeApp(principal)
+	return ok && owner == app
+}

@@ -99,8 +99,8 @@ func (c caller) who() documents.Who { return documents.Who{Principal: c.by()} }
 // ownScheme reports whether an entity is of the calling node's own
 // scheme: <app> or <app>.<more>.
 func (c caller) ownScheme(uri string) bool {
-	app, ok := strings.CutPrefix(c.Principal, "node:")
-	if !ok || app == "" {
+	app, ok := api.NodeApp(c.Principal)
+	if !ok {
 		return false
 	}
 	scheme, _, ok := strings.Cut(uri, "://")

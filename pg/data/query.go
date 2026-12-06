@@ -304,7 +304,7 @@ func (d *Data) include(ctx context.Context, c *Collection, w who, rows []data.Ro
 				ids = ids[:data.MaxInclude]
 			}
 			// An app's node holds every row of its own namespace only.
-			if w.own && w.Principal != "node:"+tc.App {
+			if w.own && !api.IsNodeOf(w.Principal, tc.App) {
 				continue
 			}
 			tw := w

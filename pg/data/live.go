@@ -240,7 +240,7 @@ func (d *Data) Changes(ctx context.Context, a api.Actor, refs []data.Ref, after 
 	byName := map[string]*Collection{}
 	var apps, names []string
 	for _, ref := range refs {
-		if !a.Trusted() && a.Principal != "node:"+ref.Namespace {
+		if !a.Trusted() && !api.IsNodeOf(a.Principal, ref.Namespace) {
 			return fmt.Errorf("the feed of %s is %s's: %w", ref, ref.Namespace, api.ErrDenied)
 		}
 		c, err := d.Collection(ctx, ref.Namespace, ref.Name)
