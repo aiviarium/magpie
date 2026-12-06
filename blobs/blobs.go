@@ -74,6 +74,8 @@ type Storage interface {
 	Delete(ctx context.Context, id [16]byte, last func(sum []byte)) (bool, error)
 	// WithSHA256 answers the blobs with these bytes, oldest first.
 	WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error)
+	// List answers every blob's record, oldest first, for a backup.
+	List(ctx context.Context) ([]Blob, error)
 }
 
 // Options configure Blobs.
@@ -227,4 +229,42 @@ func (b *Blobs) Run(ctx context.Context) error {
 // WithSHA256 returns the blobs whose bytes have this SHA-256, oldest first.
 func (b *Blobs) WithSHA256(ctx context.Context, sum []byte) ([][16]byte, error) {
 	return b.o.Storage.WithSHA256(ctx, sum)
+}
+
+// List returns every blob's record, oldest first, for a backup.
+func (b *Blobs) List(ctx context.Context) ([]Blob, error) {
+	return b.o.Storage.List(ctx)
+}
+
+// Restore puts a blob's bytes back by their SHA-256, for a restore: its
+// record comes from the database's dump, so only the file is written. The
+// bytes are written aside and moved in place, as Put does.
+func (b *Blobs) Restore(sum []byte, r io.Reader) error {
+	if len(sum) != sha256.Size {
+		return fmt.Errorf("%w: a SHA-256 is %d bytes, not %d", api.ErrInvalid, sha256.Size, len(sum))
+	}
+	tmp, err := os.CreateTemp(b.o.Dir, ".restore-*")
+	if err != nil {
+		return fmt.Errorf("blobs: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), r); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if !bytes.Equal(h.Sum(nil), sum) {
+		return fmt.Errorf("%w: its SHA-256 is %x", ErrMismatch, h.Sum(nil))
+	}
+	dst := b.file(sum)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
 }
