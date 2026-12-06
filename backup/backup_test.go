@@ -272,18 +272,34 @@ func TestRestoreRefusals(t *testing.T) {
 
 	// A format this magpie does not read.
 	bad := filepath.Join(dir, "bad.tar.gz")
-	f, err := os.Create(bad)
+	b, _ := json.Marshal(backup.Manifest{Format: 2})
+	writeArchive(t, bad, entry{backup.ManifestName, b})
+	if err := backup.Restore(ctx, opts(), bad, false); err == nil || !strings.Contains(err.Error(), "format 2") {
+		t.Fatalf("a format from later: %v", err)
+	}
+}
+
+// entry is one file of an archive the tests write by hand.
+type entry struct {
+	name string
+	data []byte
+}
+
+func writeArchive(t *testing.T, path string, entries ...entry) {
+	t.Helper()
+	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
-	b, _ := json.Marshal(backup.Manifest{Format: 2})
-	if err := tw.WriteHeader(&tar.Header{Name: backup.ManifestName, Mode: 0o600, Size: int64(len(b))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(b); err != nil {
-		t.Fatal(err)
+	for _, e := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -294,8 +310,74 @@ func TestRestoreRefusals(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := backup.Restore(ctx, opts(), bad, false); err == nil || !strings.Contains(err.Error(), "format 2") {
-		t.Fatalf("a format from later: %v", err)
+}
+
+// A restore reads the whole archive before it stops the server: one cut
+// short, one with a blob that is not what its name says, or one without a
+// database or a sealing key, changes nothing.
+func TestRestoreRefusesAnUnverifiedArchive(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	c, st, sys := install(t, filepath.Join(dir, "one"))
+	out := filepath.Join(dir, "one", "backups", "made.tar.gz")
+	if _, err := backup.Create(ctx, backup.Options{Config: c, Store: st, Version: "0.2.0", System: sys, Now: func() time.Time { return at }}, out); err != nil {
+		t.Fatal(err)
+	}
+	opts := func() backup.Options {
+		c2, st2, sys2 := install(t, filepath.Join(dir, "two"))
+		st2.list, st2.files = st.list, st.files
+		return backup.Options{Config: c2, Store: st2, Version: "0.2.0", System: sys2, Healthy: func(context.Context) error { return nil }}
+	}
+
+	whole, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := filepath.Join(dir, "cut.tar.gz")
+	if err := os.WriteFile(cut, whole[:len(whole)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := opts()
+	if err := backup.Restore(ctx, o, cut, true); err == nil {
+		t.Fatal("an archive cut short was taken")
+	}
+	if got := o.System.(*fakeSystem).commands(); got != "" {
+		t.Fatalf("an archive cut short changed something: %s", got)
+	}
+
+	good := []byte("good")
+	sum := sha256.Sum256(good)
+	m, _ := json.Marshal(backup.Manifest{Format: backup.Format, SchemaVersion: 3, Database: backup.DatabasePostgres, Blobs: backup.BlobsFilesystem})
+	bad := filepath.Join(dir, "bad.tar.gz")
+	writeArchive(t, bad,
+		entry{backup.ManifestName, m},
+		entry{backup.DatabaseName, []byte("a dump")},
+		entry{backup.BlobsDir + hex.EncodeToString(sum[:]), []byte("not good")},
+		entry{backup.SealKeyName, []byte("a key")})
+	o = opts()
+	if err := backup.Restore(ctx, o, bad, true); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("a blob that is not its name's: %v", err)
+	}
+	if got := o.System.(*fakeSystem).commands(); got != "" {
+		t.Fatalf("a blob that is not its name's changed something: %s", got)
+	}
+
+	for _, missing := range []string{backup.DatabaseName, backup.SealKeyName} {
+		var entries []entry
+		for _, e := range []entry{{backup.ManifestName, m}, {backup.DatabaseName, []byte("a dump")}, {backup.SealKeyName, []byte("a key")}} {
+			if e.name != missing {
+				entries = append(entries, e)
+			}
+		}
+		p := filepath.Join(dir, strings.ReplaceAll(missing, "/", "-")+".tar.gz")
+		writeArchive(t, p, entries...)
+		o = opts()
+		if err := backup.Restore(ctx, o, p, true); err == nil || !strings.Contains(err.Error(), "holds no") {
+			t.Fatalf("without %s: %v", missing, err)
+		}
+		if got := o.System.(*fakeSystem).commands(); got != "" {
+			t.Fatalf("without %s it changed something: %s", missing, got)
+		}
 	}
 }
 

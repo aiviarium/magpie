@@ -71,8 +71,7 @@ type Store interface {
 	// Restore writes a blob's file back, by its SHA-256: its record
 	// comes from the database's dump.
 	Restore(sum []byte, r io.Reader) error
-	// HasData reports whether the install holds a collection, an entity
-	// or a blob.
+	// HasData reports whether the install holds an entity or a blob.
 	HasData(ctx context.Context) (bool, error)
 	// Schema is the store's schema version.
 	Schema(ctx context.Context) (int, error)
@@ -212,7 +211,12 @@ func database(o Options) (dbdump.Database, error) {
 	if err != nil {
 		return dbdump.Database{}, fmt.Errorf("the database URL: %w", err)
 	}
-	return dbdump.Of(o.Config, url), nil
+	db := dbdump.Of(o.Config, url)
+	if db.Docker() {
+		// A name per run, so a backup and an upgrade's dump cannot collide.
+		db.Inside = fmt.Sprintf("/tmp/magpie-backup-%d.dump", time.Now().UnixNano())
+	}
+	return db, nil
 }
 
 func writeDatabase(ctx context.Context, o Options, sys install.System, dir string, tw *tar.Writer, now time.Time) error {
@@ -288,8 +292,8 @@ func writeSealKey(path string, tw *tar.Writer, now time.Time) error {
 
 // Restore puts the backup at path back: the database, the blobs and the
 // sealing key, with the server stopped and started again around it. It
-// refuses an archive of another format or a newer schema, and an install
-// that holds data already unless force.
+// refuses an archive of another format or a newer schema, an archive that
+// does not verify, and an install that holds data already unless force.
 func Restore(ctx context.Context, o Options, path string, force bool) error {
 	if o.Config == nil || o.Store == nil {
 		return errors.New("backup: server.json and the store are required")
@@ -298,29 +302,11 @@ func Restore(ctx context.Context, o Options, path string, force bool) error {
 	if sys == nil {
 		sys = install.Exec{}
 	}
-	f, err := os.Open(path)
+	// The whole archive is read before anything is changed: one cut short
+	// or damaged must not replace the database and some blobs.
+	m, err := verify(path)
 	if err != nil {
 		return err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return fmt.Errorf("backup: %s is not a backup: %w", path, err)
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	m, err := readManifest(tr)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	if m.Format != Format {
-		return fmt.Errorf("backup: %s is format %d; this magpie reads format %d", path, m.Format, Format)
-	}
-	if m.Database != DatabasePostgres {
-		return fmt.Errorf("backup: %s holds a %s database; this magpie runs postgres", path, m.Database)
-	}
-	if m.Blobs != BlobsFilesystem {
-		return fmt.Errorf("backup: %s holds %s blobs; this magpie keeps them on the filesystem", path, m.Blobs)
 	}
 	schema := o.Schema
 	if schema == 0 {
@@ -362,7 +348,20 @@ func Restore(ctx context.Context, o Options, path string, force bool) error {
 	if o.OnStop != nil {
 		o.OnStop()
 	}
-	var gotDatabase, gotKey bool
+	// The verified archive again, this time put back. Store.Restore checks
+	// each blob's SHA-256 as it writes it (blobs.Restore does), so a blob
+	// that changed since the first pass is still refused.
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("backup: %s is not a backup: %w", path, err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -372,11 +371,14 @@ func Restore(ctx context.Context, o Options, path string, force bool) error {
 			return fmt.Errorf("backup: reading %s: %w", path, err)
 		}
 		switch {
+		case h.Name == ManifestName:
+			if _, err := io.Copy(io.Discard, tr); err != nil {
+				return err
+			}
 		case h.Name == DatabaseName:
 			if err := restoreDatabase(ctx, o, sys, db, tr, h.Size); err != nil {
 				return err
 			}
-			gotDatabase = true
 		case strings.HasPrefix(h.Name, BlobsDir):
 			sum, err := hex.DecodeString(strings.TrimPrefix(h.Name, BlobsDir))
 			if err != nil || len(sum) != sha256.Size {
@@ -392,7 +394,6 @@ func Restore(ctx context.Context, o Options, path string, force bool) error {
 			if err := restoreSealKey(o.Config.SecretKeyFile, io.LimitReader(tr, h.Size)); err != nil {
 				return err
 			}
-			gotKey = true
 		default:
 			// A file a later format added: it is skipped.
 			if _, err := io.Copy(io.Discard, tr); err != nil {
@@ -400,16 +401,79 @@ func Restore(ctx context.Context, o Options, path string, force bool) error {
 			}
 		}
 	}
-	if !gotDatabase {
-		return errors.New("backup: the archive holds no database")
-	}
-	if !gotKey {
-		return errors.New("backup: the archive holds no sealing key")
-	}
 	if err := start(); err != nil {
 		return err
 	}
 	return o.wait(ctx, sys)
+}
+
+// verify reads a whole archive and checks it can be restored: the
+// manifest first, one this magpie reads, a database and a sealing key in
+// it, and every blob's bytes against the SHA-256 its name gives. It
+// changes nothing.
+func verify(path string) (Manifest, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("backup: %s is not a backup: %w", path, err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	m, err := readManifest(tr)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if m.Format != Format {
+		return Manifest{}, fmt.Errorf("backup: %s is format %d; this magpie reads format %d", path, m.Format, Format)
+	}
+	if m.Database != DatabasePostgres {
+		return Manifest{}, fmt.Errorf("backup: %s holds a %s database; this magpie runs postgres", path, m.Database)
+	}
+	if m.Blobs != BlobsFilesystem {
+		return Manifest{}, fmt.Errorf("backup: %s holds %s blobs; this magpie keeps them on the filesystem", path, m.Blobs)
+	}
+	var gotDatabase, gotKey bool
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return Manifest{}, fmt.Errorf("backup: reading %s: %w", path, err)
+		}
+		switch {
+		case h.Name == DatabaseName:
+			gotDatabase = true
+		case h.Name == SealKeyName:
+			gotKey = true
+		case strings.HasPrefix(h.Name, BlobsDir):
+			want, err := hex.DecodeString(strings.TrimPrefix(h.Name, BlobsDir))
+			if err != nil || len(want) != sha256.Size {
+				return Manifest{}, fmt.Errorf("backup: %s names a blob %q that is not a SHA-256", path, h.Name)
+			}
+			sum := sha256.New()
+			if _, err := io.Copy(sum, io.LimitReader(tr, h.Size)); err != nil {
+				return Manifest{}, fmt.Errorf("backup: reading %s: %w", path, err)
+			}
+			if !bytes.Equal(sum.Sum(nil), want) {
+				return Manifest{}, fmt.Errorf("backup: %s: blob %s does not have the bytes its SHA-256 names", path, h.Name)
+			}
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return Manifest{}, fmt.Errorf("backup: reading %s: %w", path, err)
+		}
+	}
+	if !gotDatabase {
+		return Manifest{}, fmt.Errorf("backup: %s holds no database", path)
+	}
+	if !gotKey {
+		return Manifest{}, fmt.Errorf("backup: %s holds no sealing key", path)
+	}
+	return m, nil
 }
 
 func (o Options) service() string {
