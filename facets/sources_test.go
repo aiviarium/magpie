@@ -416,6 +416,38 @@ func TestSources(t *testing.T) {
 	}
 }
 
+// TestSourcesChangedEvents holds the event a repository's registration and
+// removal send: the space's people hear it, named for the repository.
+func TestSourcesChangedEvents(t *testing.T) {
+	e := newSourceEnv(t)
+	so := e.so
+	events := e.st.Events().Subscribe(e.ctx, api.Actor{Principal: mo}, []string{facets.SourcesChangedEvent})
+	reg := func(as string) map[string]any {
+		out, err := e.call(as, "magpie.sources", "Repositories.register", so.MustStruct("RegisterRepository", map[string]any{
+			"name": "Game", "provider": "depot.vcs", "locator": "depot/game", "space": value.UUID(e.project)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.fields("magpie.sources", "Repository", out)
+	}
+	next := func(change string) {
+		t.Helper()
+		select {
+		case ev := <-events:
+			pl, _ := ev.Payload.(map[string]any)
+			if ev.Name != facets.SourcesChangedEvent || pl["change"] != change || ev.Audience.Space != facets.SpaceURI(e.project) {
+				t.Fatalf("%s event: %+v", change, ev)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %s event", change)
+		}
+	}
+	repo := reg(mo)
+	next("registered")
+	e.must(ada, "magpie.sources", "Repositories.removeRepository", repo["id"])
+	next("removed")
+}
+
 func TestSpaceSources(t *testing.T) {
 	e := newSourceEnv(t)
 	so := e.so

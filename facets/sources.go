@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -265,6 +266,25 @@ func strPtr(m map[string]any, k string) *string {
 
 // ---- Repositories
 
+// SourcesChangedEvent is published on magpie.events when a repository is
+// registered or removed. It names the repository and the change, not what
+// else changed: a listener reads the space's sources again.
+const SourcesChangedEvent = "magpie.sources.changed"
+
+// changed tells the listeners of a repository's registration or removal.
+func (f *sourcesFacet) changed(ctx context.Context, r sources.Repository, change string) {
+	p := map[string]any{"repository": api.UUID(r.ID), "change": change}
+	var aud api.Audience
+	if r.Space != nil {
+		aud.Space = SpaceURI(*r.Space)
+		p["space"] = aud.Space
+	} else {
+		aud.Principals = []string{r.CreatedBy}
+	}
+	f.d.Platform.Events().Publish(ctx, api.Event{Name: SourcesChangedEvent, At: time.Now().UTC(), Source: r.CreatedBy,
+		Payload: p, Audience: aud})
+}
+
 func (f *sourcesFacet) register(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
 	in, err := f.input(call, "RegisterRepository")
 	if err != nil {
@@ -294,6 +314,7 @@ func (f *sourcesFacet) register(ctx context.Context, call *session.ServerCall, c
 	if err != nil {
 		return nil, err
 	}
+	f.changed(ctx, r, "registered")
 	return f.repoOut(r, l), nil
 }
 
@@ -368,7 +389,11 @@ func (f *sourcesFacet) removeRepository(ctx context.Context, call *session.Serve
 	if err != nil {
 		return nil, err
 	}
-	return nil, f.d.Sources.RemoveRepository(ctx, r.ID)
+	if err := f.d.Sources.RemoveRepository(ctx, r.ID); err != nil {
+		return nil, err
+	}
+	f.changed(ctx, r, "removed")
+	return nil, nil
 }
 
 // ---- Changes
