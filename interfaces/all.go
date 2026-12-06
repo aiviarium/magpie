@@ -73,7 +73,7 @@ var Accounts = define("magpie.accounts", "1.0.0", "magpie.accounts on node magpi
 
 // Server is the server itself and its upgrades.
 var Server = define("magpie.server", "1.0.0", "magpie.server on node magpie",
-	"The server itself: the version it runs, the newest release, and upgrades to it with rollback.")
+	"The server itself: the version it runs, the newest release, upgrades to it with rollback, and backups.")
 
 // Local is what only the local socket publishes.
 var Local = defineInternal("magpie.local", "1.0.0", "magpie.local on the local socket",

@@ -53,4 +53,13 @@ func TestUsage(t *testing.T) {
 	if code, out, _ := run("help", "--markdown"); code != 0 || !strings.Contains(out, "## magpie version") || !strings.Contains(out, "`--json`") {
 		t.Fatalf("help --markdown: %d %q", code, out)
 	}
+	if code, out, errs := run("help", "server", "backup"); code != 0 || !strings.Contains(out, "--out") {
+		t.Fatalf("help server backup: %d %q %q", code, out, errs)
+	}
+	if code, _, _ := run("server", "restore"); code != 2 {
+		t.Fatalf("a restore without a backup: %d", code)
+	}
+	if code, _, _ := run("server", "backup", "extra"); code != 2 {
+		t.Fatalf("a backup with an argument: %d", code)
+	}
 }

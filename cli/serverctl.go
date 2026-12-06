@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,10 +15,13 @@ import (
 	"github.com/aiviarium/sparrow/go/transport/pipe"
 	"github.com/aiviarium/sparrow/go/value"
 
+	"github.com/aiviarium/magpie/backup"
+	"github.com/aiviarium/magpie/backups"
 	"github.com/aiviarium/magpie/config"
 	"github.com/aiviarium/magpie/hubclient"
 	"github.com/aiviarium/magpie/install"
 	"github.com/aiviarium/magpie/interfaces/conform/sval"
+	"github.com/aiviarium/magpie/pg"
 	"github.com/aiviarium/magpie/release"
 	"github.com/aiviarium/magpie/upgrade"
 	"github.com/aiviarium/magpie/upgrade/apply"
@@ -254,7 +258,8 @@ func runServerUpgrade(ctx context.Context, e *Env, args []string) error {
 }
 
 // runServerUpgradeApply is the upgrade unit's: it takes magpie serve's
-// request and upgrades as root.
+// request and does it as root: an upgrade, or a backup or restore the
+// magpie.server facet asked for.
 func runServerUpgradeApply(ctx context.Context, e *Env, args []string) error {
 	fs := flags(e, "server upgrade-apply")
 	if err := parse(fs, args); err != nil {
@@ -270,6 +275,12 @@ func runServerUpgradeApply(ctx context.Context, e *Env, args []string) error {
 	}
 	ch.Withdraw() // the path unit fires again while the request is there
 	l := ch.L
+	switch req.What() {
+	case upgrade.ActionBackup:
+		return backupApply(ctx, e, l, req)
+	case upgrade.ActionRestore:
+		return restoreApply(ctx, e, l, req)
+	}
 	c, err := config.ReadServer(l.ServerFile)
 	if err != nil {
 		return err
@@ -282,6 +293,79 @@ func runServerUpgradeApply(ctx context.Context, e *Env, args []string) error {
 	}
 	fmt.Fprintf(e.Stdout, "%s: %s\n", st.State, st.Message)
 	return nil
+}
+
+// backupApply writes a backup the magpie.server facet asked for, and
+// records how it went for it to read.
+func backupApply(ctx context.Context, e *Env, l upgrade.Layout, req upgrade.Request) error {
+	st := upgrade.State{ID: req.ID, Action: upgrade.ActionBackup, State: upgrade.Running, At: time.Now().UTC()}
+	_ = upgrade.WriteState(l, st)
+	info, err := serverBackup(ctx, l.ServerFile, e.Version)
+	st.At = time.Now().UTC()
+	if err != nil {
+		st.State, st.Message = upgrade.Failed, err.Error()
+	} else {
+		st.State, st.Message = upgrade.Done, fmt.Sprintf("wrote %s (%d bytes)", info.Name, info.Size)
+		st.Backup = &upgrade.Backup{Name: info.Name, Size: info.Size, CreatedAt: info.CreatedAt}
+	}
+	if werr := upgrade.WriteState(l, st); werr != nil {
+		return errors.Join(err, werr)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(e.Stdout, st.Message)
+	return nil
+}
+
+// restoreApply puts a backup back the magpie.server facet asked for. The
+// state says restarting before the server is stopped, so the call that
+// follows it ends, and done once the server is healthy again.
+func restoreApply(ctx context.Context, e *Env, l upgrade.Layout, req upgrade.Request) error {
+	st := upgrade.State{ID: req.ID, Action: upgrade.ActionRestore, State: upgrade.Running, At: time.Now().UTC()}
+	_ = upgrade.WriteState(l, st)
+	err := func() error {
+		c, store, close, err := backupStore(ctx, l.ServerFile)
+		if err != nil {
+			return err
+		}
+		defer close()
+		path := filepath.Join(c.DataDir, "backups", req.Backup)
+		if list, err := backups.List(filepath.Dir(path)); err == nil {
+			for _, b := range list {
+				if b.Name == req.Backup {
+					st.Backup = &upgrade.Backup{Name: b.Name, Size: b.Size, CreatedAt: b.CreatedAt}
+				}
+			}
+		}
+		return backup.Restore(ctx, backup.Options{
+			Config: c, Store: store, Version: e.Version, Schema: pg.NewestSchema(), System: install.Exec{}, Service: install.ServeUnit, Socket: l.Socket,
+			OnStop: func() {
+				st.State, st.At = upgrade.Restarting, time.Now().UTC()
+				_ = upgrade.WriteState(l, st)
+			},
+		}, path, req.Force)
+	}()
+	st.At = time.Now().UTC()
+	if err != nil {
+		st.State, st.Message = upgrade.Failed, err.Error()
+	} else {
+		st.State, st.Message = upgrade.Done, "restored "+req.Backup
+	}
+	if werr := upgrade.WriteState(l, st); werr != nil {
+		return errors.Join(err, werr)
+	}
+	return err
+}
+
+// serverBackup writes a backup of the install of server.json at cfgPath.
+func serverBackup(ctx context.Context, cfgPath, version string) (backups.Info, error) {
+	c, store, close, err := backupStore(ctx, cfgPath)
+	if err != nil {
+		return backups.Info{}, err
+	}
+	defer close()
+	return backup.Create(ctx, backup.Options{Config: c, Store: store, Version: version, Schema: pg.NewestSchema(), System: install.Exec{}}, "")
 }
 
 // runServerRefresh brings the units and Bun in step with this binary.

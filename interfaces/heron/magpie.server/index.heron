@@ -14,6 +14,22 @@ server: service {
   set_auto_upgrade(request: Bool): call(ServerInfo)
   /// Upgrades the server to a release: fetches it, checks it against the release's SHA256SUMS and their signature, dumps the database when Magpie runs it, replaces the program keeping the one before, restarts and rolls back the program and the database if the new one does not come up healthy. The job streams its log until the server restarts, which ends it; status then answers how the upgrade came out.
   upgrade(request: UpgradeRequest): call(JobRef)
+  /// Writes a backup into the server's backups folder: the database, every blob and the sealing key. Answers the backup it wrote.
+  backup(): call(Backup)
+  /// The backups in the server's backups folder, newest first.
+  backups(): call(List(Backup))
+  /// Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it.
+  restore(name: String): call(JobRef)
+}
+
+/// A backup in the server's backups folder.
+Backup: type {
+  /// Its file name, magpie-backup-\<UTC time>.tar.gz.
+  name: String
+  /// Its size in bytes.
+  size: u64
+  /// When it was made.
+  created_at: Timestamp
 }
 
 /// Why an upgrade to a release would be refused without force.
@@ -114,6 +130,17 @@ magpie_server_v1: sparrow.interface("magpie.server", version = "1.0.0", case = c
       annotation("magpie.errors", ["invalid_argument", "failed_precondition", "unavailable"])
       annotation("sparrow.level", "manage")
     }
+    backup = method(4) {
+      annotation("magpie.errors", ["failed_precondition", "unavailable"])
+      annotation("sparrow.level", "manage")
+    }
+    backups = method<idempotent>(5) {
+      annotation("sparrow.level", "manage")
+    }
+    restore = method<unwrap>(6) {
+      annotation("magpie.errors", ["invalid_argument", "failed_precondition", "unavailable"])
+      annotation("sparrow.level", "manage")
+    }
   }
 
   Uri = alias(65)
@@ -125,4 +152,5 @@ magpie_server_v1: sparrow.interface("magpie.server", version = "1.0.0", case = c
   Upgrade = struct(131)
   UpgradeRequest = struct(132)
   ServerInfo = struct(133)
+  Backup = struct(134)
 }

@@ -36,6 +36,8 @@ func commands() []command {
 		{"server upgrade", "[--version V] [--force] [--local]", "upgrade the server to a release, rolling back if it does not come up", runServerUpgrade},
 		{"server upgrade-apply", "", "the upgrade unit's: upgrade as root as magpie serve asked", runServerUpgradeApply},
 		{"server refresh", "", "bring the units and Bun in step with this program (the upgrade runs it)", runServerRefresh},
+		{"server backup", "[--out PATH]", "write a backup of the database, every blob and the sealing key", runServerBackup},
+		{"server restore", "PATH [--force]", "put a backup back, with the server stopped and started around it", runServerRestore},
 		{"login", "[--hub URL --pin PIN [--sign-in-ca-pin PIN]] [--device]", "sign in to the hub for the server commands", runLogin},
 		{"logout", "", "forget the hub's sign-in", runLogout},
 		{"version", "[--json]", "print the version, or with --json the release manifest (release.json)", runVersion},
