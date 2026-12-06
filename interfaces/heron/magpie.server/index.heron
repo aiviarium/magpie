@@ -20,6 +20,10 @@ server: service {
   backups(): call(List(Backup))
   /// Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it.
   restore(name: String): call(JobRef)
+  /// A backup's bytes from the server's backups folder, as a byte stream.
+  download_backup(name: String): call(BackupData)
+  /// Keeps a backup in the server's backups folder from a byte stream, refusing a name that is there already or isn't magpie-backup-\<UTC time>.tar.gz. Answers the backup it kept.
+  upload_backup(request: BackupPut): call(Backup)
 }
 
 /// A backup in the server's backups folder.
@@ -30,6 +34,24 @@ Backup: type {
   size: u64
   /// When it was made.
   created_at: Timestamp
+}
+
+/// A backup's bytes.
+BackupData: type {
+  /// The backup.
+  backup: Backup
+  /// Its bytes.
+  data: sparrow.ByteStream
+}
+
+/// A backup to keep.
+BackupPut: type {
+  /// Its file name, magpie-backup-\<UTC time>.tar.gz.
+  name: String
+  /// Its size in bytes.
+  size: u64
+  /// Its bytes.
+  data: sparrow.ByteStream
 }
 
 /// Why an upgrade to a release would be refused without force.
@@ -141,6 +163,14 @@ magpie_server_v1: sparrow.interface("magpie.server", version = "1.0.0", case = c
       annotation("magpie.errors", ["invalid_argument", "failed_precondition", "unavailable"])
       annotation("sparrow.level", "manage")
     }
+    download_backup = method(7) {
+      annotation("magpie.errors", ["not_found", "unavailable"])
+      annotation("sparrow.level", "manage")
+    }
+    upload_backup = method<unwrap>(8) {
+      annotation("magpie.errors", ["invalid_argument", "already_exists", "unavailable"])
+      annotation("sparrow.level", "manage")
+    }
   }
 
   Uri = alias(65)
@@ -153,4 +183,6 @@ magpie_server_v1: sparrow.interface("magpie.server", version = "1.0.0", case = c
   UpgradeRequest = struct(132)
   ServerInfo = struct(133)
   Backup = struct(134)
+  BackupData = struct(135)
+  BackupPut = struct(136)
 }
