@@ -204,7 +204,7 @@ func InstallRemote(ctx context.Context, o RemoteOptions) error {
 		}
 		sum, ok := sums[name]
 		if !ok {
-			return fmt.Errorf("Magpie %s has no %s", tag, name)
+			return fmt.Errorf("magpie %s has no %s", tag, name)
 		}
 		if dir, err = os.MkdirTemp("", "magpie-install-"); err != nil {
 			return err
@@ -316,7 +316,7 @@ func (o *RemoteOptions) installArgs(ctx context.Context, remote bool) ([]string,
 func systemOf(system, machine string) (osName, arch string, err error) {
 	osName = strings.ToLower(strings.TrimSpace(system))
 	if osName != "linux" {
-		return "", "", fmt.Errorf("Magpie installs on Linux; the server is %s", strings.TrimSpace(system))
+		return "", "", fmt.Errorf("magpie installs on Linux; the server is %s", strings.TrimSpace(system))
 	}
 	switch strings.TrimSpace(machine) {
 	case "x86_64", "amd64":
@@ -324,7 +324,7 @@ func systemOf(system, machine string) (osName, arch string, err error) {
 	case "aarch64", "arm64":
 		return "linux", "arm64", nil
 	}
-	return "", "", fmt.Errorf("Magpie has no release for %s", strings.TrimSpace(machine))
+	return "", "", fmt.Errorf("magpie has no release for %s", strings.TrimSpace(machine))
 }
 
 type usageErrorT struct{ error }

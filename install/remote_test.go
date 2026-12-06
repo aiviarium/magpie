@@ -22,7 +22,6 @@ type fakeServer struct {
 	files    map[string][]byte
 	cmds     []string
 	installs []string
-	program  []byte
 }
 
 func (f *fakeServer) ssh(_ context.Context, stdin io.Reader, out io.Writer, args ...string) ([]byte, error) {
