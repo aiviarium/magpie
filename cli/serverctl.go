@@ -331,12 +331,17 @@ func restoreApply(ctx context.Context, e *Env, l upgrade.Layout, req upgrade.Req
 		}
 		defer close()
 		path := filepath.Join(c.DataDir, "backups", req.Backup)
+		found := false
 		if list, err := backups.List(filepath.Dir(path)); err == nil {
 			for _, b := range list {
 				if b.Name == req.Backup {
+					found = true
 					st.Backup = &upgrade.Backup{Name: b.Name, Size: b.Size, CreatedAt: b.CreatedAt}
 				}
 			}
+		}
+		if !found {
+			return fmt.Errorf("there is no backup %q in %s", req.Backup, filepath.Dir(path))
 		}
 		return backup.Restore(ctx, backup.Options{
 			Config: c, Store: store, Version: e.Version, Schema: pg.NewestSchema(), System: install.Exec{}, Service: install.ServeUnit, Socket: l.Socket,

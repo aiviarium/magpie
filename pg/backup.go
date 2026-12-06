@@ -50,12 +50,13 @@ func (s *BackupStore) Open(b blobs.Blob, offset, length uint64) (io.ReadCloser, 
 // Restore writes a blob's file back by its SHA-256.
 func (s *BackupStore) Restore(sum []byte, r io.Reader) error { return s.blobs.Restore(sum, r) }
 
-// HasData reports whether the install holds a collection an app declared,
-// an entity or a blob. A database with no schema yet holds nothing.
+// HasData reports whether the install holds data a restore would replace:
+// an entity or a blob. Apps declare their collections at every start, so a
+// declaration is not data.
 func (s *BackupStore) HasData(ctx context.Context) (bool, error) {
 	var has bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM magpie.app_schemas WHERE jsonb_array_length(collections) > 0)
-		OR EXISTS (SELECT 1 FROM magpie.entities) OR EXISTS (SELECT 1 FROM magpie.blobs)`).Scan(&has)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM magpie.entities)
+		OR EXISTS (SELECT 1 FROM magpie.blobs)`).Scan(&has)
 	if noSchema(err) {
 		return false, nil
 	}

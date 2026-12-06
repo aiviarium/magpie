@@ -367,6 +367,9 @@ func (f *serverFacet) restore(ctx context.Context, call *session.ServerCall, c c
 	if name == "" {
 		return nil, invalid("a restore names a backup")
 	}
+	if err := f.hasBackup(name); err != nil {
+		return nil, err
+	}
 	if err := f.canStart(); err != nil {
 		return nil, err
 	}
@@ -376,6 +379,21 @@ func (f *serverFacet) restore(ctx context.Context, call *session.ServerCall, c c
 		return nil, err
 	}
 	return f.mustStruct("JobRef", map[string]any{"id": value.UUID(j.ID), "kind": j.Kind, "subject": j.Subject}), nil
+}
+
+// hasBackup refuses a name that is not one of the backups folder's: it
+// names a file there, never a path.
+func (f *serverFacet) hasBackup(name string) error {
+	list, err := backups.List(f.srv().BackupsDir)
+	if err != nil {
+		return err
+	}
+	for _, b := range list {
+		if b.Name == name {
+			return nil
+		}
+	}
+	return fail(status.NotFound, "there is no backup %q in %s", name, f.srv().BackupsDir)
 }
 
 // restoreJob asks the unit to restore the backup and follows it until the

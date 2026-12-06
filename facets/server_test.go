@@ -84,7 +84,7 @@ func newServerEnv(t *testing.T) (*env, upgrade.Channel, string) {
 // and upgrade it. An upgrade needs the upgrade unit, and a release without
 // a manifest to check needs force.
 func TestServerFacet(t *testing.T) {
-	e, ch, _ := newServerEnv(t)
+	e, ch, backupsDir := newServerEnv(t)
 	st := e.ty("magpie.server")
 	e.must(serverAdmin, "magpie.server", "Server.status", nil) // the first person seen
 	info := e.fields("magpie.server", "ServerInfo", e.must(serverMember, "magpie.server", "Server.status", nil))
@@ -115,9 +115,20 @@ func TestServerFacet(t *testing.T) {
 	if list := e.must(serverAdmin, "magpie.server", "Server.backups", nil); len(list.([]any)) != 0 {
 		t.Fatalf("backups: %v", list)
 	}
+	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	one := "magpie-backup-20260101T000000Z.tar.gz"
+	if err := os.WriteFile(filepath.Join(backupsDir, one), []byte("a backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "")
 	wantCode(t, "a restore without a name", err, status.InvalidArgument)
-	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "magpie-backup-20260101T000000Z.tar.gz")
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "../seal.key")
+	wantCode(t, "a restore outside the backups folder", err, status.NotFound)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", "magpie-backup-20990101T000000Z.tar.gz")
+	wantCode(t, "a restore of one that is not there", err, status.NotFound)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.restore", one)
 	wantCode(t, "a restore without the unit", err, status.FailedPrecondition)
 	_, err = e.call(serverAdmin, "magpie.server", "Server.backup", nil)
 	wantCode(t, "a backup without the unit", err, status.FailedPrecondition)
@@ -133,7 +144,7 @@ func TestServerFacet(t *testing.T) {
 	if ref["kind"] != facets.UpgradeKind {
 		t.Fatalf("the job: %v", ref)
 	}
-	ref = e.fields("magpie.server", "JobRef", e.must(serverAdmin, "magpie.server", "Server.restore", "magpie-backup-20260101T000000Z.tar.gz"))
+	ref = e.fields("magpie.server", "JobRef", e.must(serverAdmin, "magpie.server", "Server.restore", one))
 	if ref["kind"] != facets.RestoreKind {
 		t.Fatalf("the restore's job: %v", ref)
 	}
