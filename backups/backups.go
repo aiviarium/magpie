@@ -64,3 +64,9 @@ func List(dir string) ([]Info, error) {
 
 // Path is a backup's file in dir.
 func Path(dir, name string) string { return filepath.Join(dir, name) }
+
+// Valid reports whether name is a backup's own file name,
+// magpie-backup-<UTC time>.tar.gz, with no folder in it.
+func Valid(name string) bool {
+	return name == filepath.Base(name) && strings.HasPrefix(name, Prefix) && strings.HasSuffix(name, Suffix)
+}

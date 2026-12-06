@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -75,6 +77,8 @@ func buildServer(d Deps) (*node.Facet, error) {
 		"Server.backup":         f.backup,
 		"Server.backups":        f.backups,
 		"Server.restore":        f.restore,
+		"Server.downloadBackup": f.downloadBackup,
+		"Server.uploadBackup":   f.uploadBackup,
 	})
 }
 
@@ -338,6 +342,11 @@ func (f *serverFacet) backup(ctx context.Context, _ *session.ServerCall, c calle
 	return f.mustStruct("Backup", map[string]any{"name": st.Backup.Name, "size": uint64(st.Backup.Size), "createdAt": st.Backup.CreatedAt}), nil
 }
 
+// backupOut is a backup as the interface has it.
+func (f *serverFacet) backupOut(b backups.Info) any {
+	return f.mustStruct("Backup", map[string]any{"name": b.Name, "size": uint64(b.Size), "createdAt": b.CreatedAt})
+}
+
 // backups lists the backups in the server's folder, newest first.
 func (f *serverFacet) backups(_ context.Context, _ *session.ServerCall, c caller) (any, error) {
 	if err := needAdmin(c); err != nil {
@@ -349,7 +358,7 @@ func (f *serverFacet) backups(_ context.Context, _ *session.ServerCall, c caller
 	}
 	out := make([]any, len(list))
 	for i, b := range list {
-		out[i] = f.mustStruct("Backup", map[string]any{"name": b.Name, "size": uint64(b.Size), "createdAt": b.CreatedAt})
+		out[i] = f.backupOut(b)
 	}
 	return out, nil
 }
@@ -367,7 +376,7 @@ func (f *serverFacet) restore(ctx context.Context, call *session.ServerCall, c c
 	if name == "" {
 		return nil, invalid("a restore names a backup")
 	}
-	if err := f.hasBackup(name); err != nil {
+	if _, err := f.backupNamed(name); err != nil {
 		return nil, err
 	}
 	if err := f.canStart(); err != nil {
@@ -381,19 +390,115 @@ func (f *serverFacet) restore(ctx context.Context, call *session.ServerCall, c c
 	return f.mustStruct("JobRef", map[string]any{"id": value.UUID(j.ID), "kind": j.Kind, "subject": j.Subject}), nil
 }
 
-// hasBackup refuses a name that is not one of the backups folder's: it
-// names a file there, never a path.
-func (f *serverFacet) hasBackup(name string) error {
+// backupNamed finds a backup in the server's folder by name, which names
+// a file there, never a path.
+func (f *serverFacet) backupNamed(name string) (backups.Info, error) {
 	list, err := backups.List(f.srv().BackupsDir)
 	if err != nil {
-		return err
+		return backups.Info{}, err
 	}
 	for _, b := range list {
 		if b.Name == name {
-			return nil
+			return b, nil
 		}
 	}
-	return fail(status.NotFound, "there is no backup %q in %s", name, f.srv().BackupsDir)
+	return backups.Info{}, fail(status.NotFound, "there is no backup %q in %s", name, f.srv().BackupsDir)
+}
+
+// backupToken is the byte token a backup's bytes go out and come in on.
+const backupToken = 1
+
+// downloadBackup streams a backup from the server's backups folder: its
+// record first, then its bytes.
+func (f *serverFacet) downloadBackup(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	in, err := f.input(call, "DownloadBackupInput")
+	if err != nil {
+		return nil, err
+	}
+	name := sval.String(in, "name")
+	if name == "" {
+		return nil, invalid("a download names a backup")
+	}
+	b, err := f.backupNamed(name)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(backups.Path(f.srv().BackupsDir, b.Name))
+	if err != nil {
+		return nil, fail(status.Unavailable, "cannot read the backup %q: %v", b.Name, err)
+	}
+	defer file.Close()
+	out := f.mustStruct("BackupData", map[string]any{"backup": f.backupOut(b), "data": value.Token(backupToken)})
+	if err := call.Respond(ctx, out); err != nil {
+		return nil, err
+	}
+	w := call.Writer(ctx, backupToken)
+	if _, err := io.Copy(w, file); err != nil {
+		return nil, err
+	}
+	return nil, w.Close()
+}
+
+// uploadBackup keeps a backup from a byte stream: it writes <name>.part and
+// renames it only when every byte arrived.
+func (f *serverFacet) uploadBackup(ctx context.Context, call *session.ServerCall, c caller) (any, error) {
+	if err := needAdmin(c); err != nil {
+		return nil, err
+	}
+	in, err := f.input(call, "BackupPut")
+	if err != nil {
+		return nil, err
+	}
+	name := sval.String(in, "name")
+	size := sval.Uint(in, "size")
+	if !backups.Valid(name) {
+		return nil, invalid("a backup's name is magpie-backup-<UTC time>.tar.gz, with no path")
+	}
+	dir := f.srv().BackupsDir
+	if dir == "" {
+		return nil, fail(status.Unavailable, "the server has no backups folder")
+	}
+	if _, err := os.Stat(backups.Path(dir, name)); err == nil {
+		return nil, fail(status.AlreadyExists, "the backup %q is there already", name)
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	tok, ok := in["data"].(value.Token)
+	if !ok {
+		return nil, invalid("a backup's data is a byte stream")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fail(status.Unavailable, "cannot make the backups folder: %v", err)
+	}
+	part := backups.Path(dir, name+".part")
+	file, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fail(status.Unavailable, "cannot write the backup: %v", err)
+	}
+	n, err := io.Copy(file, readerCtx{ctx, call.Reader(uint64(tok))})
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(part)
+		return nil, err
+	}
+	if uint64(n) != size {
+		_ = os.Remove(part)
+		return nil, invalid("the backup is %d bytes, not the %d it said", n, size)
+	}
+	if err := os.Rename(part, backups.Path(dir, name)); err != nil {
+		_ = os.Remove(part)
+		return nil, err
+	}
+	fi, err := os.Stat(backups.Path(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	return f.backupOut(backups.Info{Name: name, Size: fi.Size(), CreatedAt: fi.ModTime().UTC()}), nil
 }
 
 // restoreJob asks the unit to restore the backup and follows it until the

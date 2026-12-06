@@ -6,7 +6,7 @@ The server itself: the version it runs, the newest release, upgrades to it with 
 
 - Version: 1.0.0
 - Implemented by: magpie.server on node magpie
-- Hash: `0104ef615025bb4303a0e978f89dc2c1d7757cf4624a9e7f150215f40059af817c`
+- Hash: `012498052008ca220890e5ee713a87ada9b6a773be6c9ddd6d894fc77bc1ff6247`
 - Vectors: [vectors/magpie.server@1.json](../vectors/magpie.server@1.json)
 
 Every method needs `use` on the facet unless it says `manage`. Errors are core status codes. Their details are the core library's ErrorDetail (type 82), which conform.Facet adds to every facet.
@@ -24,6 +24,8 @@ The server itself.
 | 4 | `backup` | unit | [Backup](#backup) | manage | failed_precondition, unavailable | Writes a backup into the server's backups folder: the database, every blob and the sealing key. Answers the backup it wrote. |
 | 5 | `backups` | unit | list<[Backup](#backup)> | manage |  | The backups in the server's backups folder, newest first. (idempotent) |
 | 6 | `restore` | string | [JobRef](#jobref) | manage | invalid_argument, failed_precondition, unavailable | Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it. |
+| 7 | `downloadBackup` | [DownloadBackupInput](#downloadbackupinput) | [BackupData](#backupdata) | manage | not_found, unavailable | A backup's bytes from the server's backups folder, as a byte stream. |
+| 8 | `uploadBackup` | [BackupPut](#backupput) | [Backup](#backup) | manage | invalid_argument, already_exists, unavailable | Keeps a backup in the server's backups folder from a byte stream, refusing a name that is there already or isn't magpie-backup-<UTC time>.tar.gz. Answers the backup it kept. |
 
 ## Types
 
@@ -129,4 +131,31 @@ struct 134. A backup in the server's backups folder.
 | 0 | `name` | string | Its file name, magpie-backup-<UTC time>.tar.gz. |
 | 1 | `size` | uint | Its size in bytes. |
 | 2 | `createdAt` | timestamp | When it was made. |
+
+### BackupData
+
+struct 135. A backup's bytes.
+
+| Tag | Field | Type | |
+|---|---|---|---|
+| 0 | `backup` | [Backup](#backup) | The backup. |
+| 1 | `data` | bytes stream | Its bytes. |
+
+### BackupPut
+
+struct 136. A backup to keep.
+
+| Tag | Field | Type | |
+|---|---|---|---|
+| 0 | `name` | string | Its file name, magpie-backup-<UTC time>.tar.gz. |
+| 1 | `size` | uint | Its size in bytes. |
+| 2 | `data` | bytes stream | Its bytes. |
+
+### DownloadBackupInput
+
+struct 137. 
+
+| Tag | Field | Type | |
+|---|---|---|---|
+| 0 | `name` | string |  |
 

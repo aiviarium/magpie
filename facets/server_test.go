@@ -1,7 +1,9 @@
 package facets_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"github.com/aiviarium/sparrow/go/session"
 	"github.com/aiviarium/sparrow/go/status"
 	"github.com/aiviarium/sparrow/go/transport/mem"
+	"github.com/aiviarium/sparrow/go/value"
 
 	"github.com/aiviarium/magpie/api"
 	"github.com/aiviarium/magpie/api/apitest"
@@ -169,5 +172,79 @@ func TestServerBackups(t *testing.T) {
 	first := e.fields("magpie.server", "Backup", out[0])
 	if first["name"] != names[1] || first["size"] != uint64(len(names[1])) {
 		t.Fatalf("newest first: %v", first)
+	}
+}
+
+// A backup goes out of the folder and back in as a byte stream; a bad,
+// taken or short one leaves nothing.
+func TestServerBackupTransfer(t *testing.T) {
+	e, _, dir := newServerEnv(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archive := []byte("a made-up backup archive, not a real tar")
+	one := "magpie-backup-20260101T000000Z.tar.gz"
+	if err := os.WriteFile(filepath.Join(dir, one), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := e.ty("magpie.server")
+
+	// Download streams the backup's record and its bytes.
+	cc := e.open(serverAdmin, "magpie.server", "Server.downloadBackup", st.MustStruct("DownloadBackupInput", map[string]any{"name": one}))
+	out, err := cc.Response(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd := e.fields("magpie.server", "BackupData", out)
+	if rec := e.fields("magpie.server", "Backup", bd["backup"]); rec["name"] != one || rec["size"] != uint64(len(archive)) {
+		t.Fatalf("the download's record: %v", rec)
+	}
+	var got bytes.Buffer
+	if _, err := io.Copy(&got, readCtx{e.ctx, cc.Reader(uint64(bd["data"].(value.Token)))}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Bytes(), archive) {
+		t.Fatalf("downloaded %q", got.Bytes())
+	}
+	_, err = e.call(serverAdmin, "magpie.server", "Server.downloadBackup", st.MustStruct("DownloadBackupInput", map[string]any{"name": "../seal.key"}))
+	wantCode(t, "a download outside the backups folder", err, status.NotFound)
+
+	// Upload reads a byte stream into a new backup.
+	put := func(name string, data []byte, size int) (any, error) {
+		in := st.MustStruct("BackupPut", map[string]any{"name": name, "size": uint64(size), "data": value.Token(1)})
+		cc := e.open(serverAdmin, "magpie.server", "Server.uploadBackup", in)
+		w := cc.Writer(e.ctx, 1)
+		go func() {
+			_, _ = w.Write(data)
+			_ = w.Close()
+		}()
+		return cc.Response(e.ctx)
+	}
+	two := "magpie-backup-20260201T000000Z.tar.gz"
+	out, err = put(two, archive, len(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.fields("magpie.server", "Backup", out); rec["name"] != two || rec["size"] != uint64(len(archive)) {
+		t.Fatalf("the upload's answer: %v", rec)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, two)); err != nil || !bytes.Equal(b, archive) {
+		t.Fatalf("the uploaded backup: %q %v", b, err)
+	}
+
+	// A name that is not a backup's, or is taken, is refused before any bytes.
+	_, err = e.call(serverAdmin, "magpie.server", "Server.uploadBackup", st.MustStruct("BackupPut", map[string]any{"name": "../seal.key", "size": uint64(1), "data": value.Token(1)}))
+	wantCode(t, "an upload outside the backups folder", err, status.InvalidArgument)
+	_, err = e.call(serverAdmin, "magpie.server", "Server.uploadBackup", st.MustStruct("BackupPut", map[string]any{"name": one, "size": uint64(1), "data": value.Token(1)}))
+	wantCode(t, "an upload of one that is there", err, status.AlreadyExists)
+
+	// A short upload leaves neither the backup nor its part.
+	short := "magpie-backup-20260301T000000Z.tar.gz"
+	_, err = put(short, archive[:4], len(archive))
+	wantCode(t, "a short upload", err, status.InvalidArgument)
+	for _, name := range []string{short, short + ".part"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s is left: %v", name, err)
+		}
 	}
 }

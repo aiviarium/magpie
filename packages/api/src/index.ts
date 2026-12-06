@@ -4063,6 +4063,28 @@ export namespace server {
     createdAt: Date
   }
 
+  /** A backup's bytes. */
+  export interface BackupData {
+    /** The backup. */
+    backup: Backup
+    /** Its bytes. */
+    data: ByteToken
+  }
+
+  /** A backup to keep. */
+  export interface BackupPut {
+    /** Its file name, magpie-backup-<UTC time>.tar.gz. */
+    name: string
+    /** Its size in bytes. */
+    size: number
+    /** Its bytes. */
+    data: ByteToken
+  }
+
+  export interface DownloadBackupInput {
+    name: string
+  }
+
   /** Every method, by Service.method. */
   export interface Methods {
     /** The version the server runs, and what the last release check found. */
@@ -4079,6 +4101,10 @@ export namespace server {
     "Server.backups": { input: null; output: Backup[]; kind: "unary" }
     /** Restores a backup from the server's backups folder. The server stops, restores and starts again; the job streams its log until it restarts, which ends it. */
     "Server.restore": { input: string; output: JobRef; kind: "unary" }
+    /** A backup's bytes from the server's backups folder, as a byte stream. */
+    "Server.downloadBackup": { input: DownloadBackupInput; output: BackupData; kind: "unary" }
+    /** Keeps a backup in the server's backups folder from a byte stream, refusing a name that is there already or isn't magpie-backup-<UTC time>.tar.gz. Answers the backup it kept. */
+    "Server.uploadBackup": { input: BackupPut; output: Backup; kind: "unary" }
   }
 }
 
@@ -4460,7 +4486,7 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
   "magpie.server": {
     name: "magpie.server",
     version: "1.0.0",
-    hash: "0104ef615025bb4303a0e978f89dc2c1d7757cf4624a9e7f150215f40059af817c",
+    hash: "012498052008ca220890e5ee713a87ada9b6a773be6c9ddd6d894fc77bc1ff6247",
     methods: {
       "Server.status": { kind: "unary", level: "use", idempotent: true },
       "Server.checkRelease": { kind: "unary", level: "manage", idempotent: false },
@@ -4469,6 +4495,8 @@ export const descriptors: { readonly [K in keyof Interfaces]: Descriptor } = {
       "Server.backup": { kind: "unary", level: "manage", idempotent: false },
       "Server.backups": { kind: "unary", level: "manage", idempotent: true },
       "Server.restore": { kind: "unary", level: "manage", idempotent: false },
+      "Server.downloadBackup": { kind: "unary", level: "manage", idempotent: false },
+      "Server.uploadBackup": { kind: "unary", level: "manage", idempotent: false },
     },
   },
 }
