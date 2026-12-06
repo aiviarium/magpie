@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/internal/ids"
 	"github.com/aiviarium/magpie/internal/plain"
 )
@@ -105,19 +106,21 @@ func (m *Messages) tellPost(ctx context.Context, c Conversation, x Message) {
 	if x.Thread == nil {
 		return
 	}
-	rows, err := m.q(ctx).Query(ctx, `SELECT author FROM magpie.messages WHERE id = $1
-		UNION SELECT author FROM magpie.messages WHERE thread = $1 AND NOT deleted`, *x.Thread)
+	people := map[string]bool{}
+	if root, err := m.getMessage(ctx, *x.Thread); err == nil {
+		people[root.Author] = true
+	}
+	err := m.all(ctx, data.Query{Collection: messagesRef, Where: map[string]any{"thread": MessageURI(*x.Thread), "deleted": false}}, func(r data.Row) error {
+		people[str(r.Values["author"])] = true
+		return nil
+	})
 	if err != nil {
 		m.log.Warn("cannot read a thread's people", "message", x.URI(), "err", err)
 		return
 	}
-	var in []string
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			in = append(in, p)
-		}
+	in := make([]string, 0, len(people))
+	for p := range people {
+		in = append(in, p)
 	}
-	rows.Close()
 	m.tell(ctx, c, x, TellReply, m.name(ctx, x.Author)+" answered a thread in "+where(c), in, told)
 }

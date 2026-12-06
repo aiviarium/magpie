@@ -3,12 +3,18 @@
 // conversations, with threads, reactions, read state, a log of changes
 // that watches follow, and retention.
 //
-// A channel's access is its space's. Its resource conversation://<32 hex>
-// sits in the space, and each message's message://<32 hex> sits in the
-// channel, so both show in search for whoever may view the space. A direct
-// or group conversation belongs to its members alone, whatever grants a
-// principal holds: Level answers from its members, and neither it nor its
-// messages are entities, so no one else's search finds them.
+// It is an app on Magpie's collections: conversations, members, messages,
+// reactions and reads, and a changes log. The collections are admin, so
+// only this app's facet reaches them; the app acts as Magpie's own trusted
+// work and keeps its own rule for who may see what: a channel is its
+// space's, a direct or group conversation its members' alone.
+//
+// A channel's resource conversation://<32 hex> sits in the space, and each
+// message's message://<32 hex> sits in the channel, so both show in search
+// for whoever may view the space. A direct or group conversation belongs to
+// its members alone, whatever grants a principal holds: Level answers from
+// its members, and neither it nor its messages are entities, so no one
+// else's search finds them.
 //
 // The caller (the facet) checks the actor's level with Level; this package
 // keeps the records and their side effects in step: the change log, the
@@ -25,14 +31,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/entities"
 	"github.com/aiviarium/magpie/internal/ids"
-	"github.com/aiviarium/magpie/pg/dbtx"
 	"github.com/aiviarium/magpie/settings"
 )
 
@@ -89,9 +91,16 @@ type Changes interface {
 	Subscribe(ctx context.Context) <-chan struct{}
 }
 
+// The signals the app wakes on: a write to its changes log, and a change
+// to grants.
+const (
+	signalChanges = "data:" + App + "/changes"
+	signalAccess  = "access"
+)
+
 // Options configure New.
 type Options struct {
-	Pool     *pgxpool.Pool
+	Data     data.Storage
 	Platform api.Facilities
 	// Settings resolves retention; nil keeps every message.
 	Settings *settings.Settings
@@ -111,27 +120,27 @@ type Options struct {
 	Log        *slog.Logger
 }
 
-// Messages are the conversations on Postgres.
+// Messages are the conversations on Magpie's collections.
 type Messages struct {
 	o     Options
 	log   *slog.Logger
 	inbox inboxHub
 }
 
-// New makes the conversations. It starts nothing; Run is their
-// background work.
+// New makes the conversations and declares the app's collections. It
+// starts nothing; Run is their background work.
 func New(o Options) (*Messages, error) {
-	if o.Pool == nil || o.Platform == nil {
-		return nil, errors.New("messages: a pool and the facilities are required")
+	if o.Data == nil || o.Platform == nil {
+		return nil, errors.New("messages: the data and the platform are required")
 	}
-	log := o.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Messages{o: o, log: log}, nil
+	if err := o.Data.Install(context.Background(), App, Declarations); err != nil {
+		return nil, err
+	}
+	return &Messages{o: o, log: o.Log}, nil
 }
-
-func (m *Messages) q(ctx context.Context) dbtx.Querier { return dbtx.On(ctx, m.o.Pool) }
 
 // Conversation is a conversation's record.
 type Conversation struct {
@@ -155,42 +164,9 @@ func (c Conversation) URI() string { return ConversationURI(c.ID) }
 // Member reports whether a principal is in a direct or group conversation.
 func (c Conversation) Member(principal string) bool { return slices.Contains(c.Members, principal) }
 
-const convColumns = `c.id, c.kind, c.space_id, c.name, c.topic, c.archived, c.created_at, c.created_by, c.last_seq, c.last_at, c.version,
-	coalesce((SELECT array_agg(principal ORDER BY joined_at, principal) FROM magpie.conversation_members WHERE conversation = c.id), '{}')`
-
-func scanConv(row pgx.Row) (Conversation, error) {
-	var c Conversation
-	err := row.Scan(&c.ID, &c.Kind, &c.Space, &c.Name, &c.Topic, &c.Archived, &c.CreatedAt, &c.CreatedBy, &c.LastSeq, &c.LastAt,
-		&c.Version, &c.Members)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return c, fmt.Errorf("no such conversation: %w", api.ErrNotFound)
-	}
-	return c, err
-}
-
 // Get is a conversation.
 func (m *Messages) Get(ctx context.Context, id [16]byte) (Conversation, error) {
-	return scanConv(m.q(ctx).QueryRow(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = $1", id))
-}
-
-func (m *Messages) getMany(ctx context.Context, idl [][16]byte) (map[[16]byte]Conversation, error) {
-	out := make(map[[16]byte]Conversation, len(idl))
-	if len(idl) == 0 {
-		return out, nil
-	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = ANY ($1)", idl)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		c, err := scanConv(rows)
-		if err != nil {
-			return nil, err
-		}
-		out[c.ID] = c
-	}
-	return out, rows.Err()
+	return m.getConversation(ctx, id)
 }
 
 // Level is a principal's level on a conversation: on a channel, theirs on
@@ -209,38 +185,6 @@ func (m *Messages) Level(ctx context.Context, principal string, c Conversation) 
 	return api.LevelUse, nil
 }
 
-// lock takes a conversation's row lock, which every change holds so that
-// the change log's order in a conversation is the order of commits.
-func lock(ctx context.Context, tx pgx.Tx, id [16]byte) (Conversation, error) {
-	return scanConv(tx.QueryRow(ctx, "SELECT "+convColumns+" FROM magpie.conversations c WHERE c.id = $1 FOR UPDATE OF c", id))
-}
-
-// SignalKey is the store's signal of a change.
-const SignalKey = "messages"
-
-// record records a change in a conversation whose lock tx holds, and makes it
-// the conversation's version. It answers the change's seq.
-func (m *Messages) record(ctx context.Context, tx pgx.Tx, conv [16]byte, kind string, msg *[16]byte, principal string) (int64, error) {
-	var v int64
-	if err := tx.QueryRow(ctx, "SELECT nextval('magpie.message_change_seq')").Scan(&v); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO magpie.message_changes (conversation, seq, kind, message, principal)
-		VALUES ($1, $2, $3, $4, nullif($5, ''))`, conv, v, kind, msg, principal); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET version = $2 WHERE id = $1", conv, v); err != nil {
-		return 0, err
-	}
-	_, err := tx.Exec(ctx, "SELECT pg_notify('magpie_signals', $1)", SignalKey)
-	return v, err
-}
-
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
-
 func checkText(what, s string, limit int) (string, error) {
 	s = strings.TrimSpace(s)
 	switch {
@@ -256,6 +200,26 @@ func checkText(what, s string, limit int) (string, error) {
 
 // ---- channels
 
+// channelNameFree refuses a channel name another channel of the space has,
+// whatever its case.
+func (m *Messages) channelNameFree(ctx context.Context, space [16]byte, name string, not [16]byte) error {
+	dup := false
+	err := m.all(ctx, data.Query{Collection: conversationsRef,
+		Where: map[string]any{"kind": KindChannel, "space": spaceHex(space)}}, func(r data.Row) error {
+		if r.ID != not && strings.EqualFold(str(r.Values["name"]), name) {
+			dup = true
+			return errStop
+		}
+		return nil
+	})
+	if errors.Is(err, errStop) || dup {
+		return fmt.Errorf("the space has a channel named %q: %w", name, api.ErrExists)
+	}
+	return err
+}
+
+var errStop = errors.New("stop")
+
 // CreateChannel makes a channel in a space.
 func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topic, by string) (Conversation, error) {
 	name, err := checkText("name", strings.TrimPrefix(strings.TrimSpace(name), "#"), MaxName)
@@ -268,33 +232,30 @@ func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topi
 	if topic, err = checkText("topic", topic, MaxTopic); err != nil {
 		return Conversation{}, err
 	}
-	var archived bool
-	err = m.q(ctx).QueryRow(ctx, "SELECT archived FROM magpie.spaces WHERE id = $1", space).Scan(&archived)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Conversation{}, fmt.Errorf("no such space: %w", api.ErrNotFound)
-	}
+	sp, err := m.o.Data.Space(ctx, actor, data.SpaceRef{ID: &space})
 	if err != nil {
 		return Conversation{}, err
 	}
-	if archived {
+	if sp.Archived {
 		return Conversation{}, fmt.Errorf("the space is archived: %w", api.ErrPrecondition)
 	}
-	id := ids.New()
-	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversations (id, kind, space_id, name, topic, created_by)
-			VALUES ($1, 'channel', $2, $3, $4, $5)`, id, space, name, topic, by); err != nil {
-			if isUnique(err) {
-				return fmt.Errorf("the space has a channel named %q: %w", name, api.ErrExists)
-			}
-			return err
-		}
-		_, err := m.record(ctx, tx, id, "conversation", nil, "")
-		return err
-	})
+	if err := m.channelNameFree(ctx, space, name, [16]byte{}); err != nil {
+		return Conversation{}, err
+	}
+	now := time.Now()
+	r, err := m.o.Data.Insert(ctx, actor, data.Insert{Collection: conversationsRef, Values: api.Values{
+		"kind": KindChannel, "space": spaceHex(space), "name": name, "topic": topic, "madeBy": by, "lastAt": now}}, "")
 	if err != nil {
 		return Conversation{}, err
 	}
-	c, err := m.Get(ctx, id)
+	cr := changeRow(r.ID, ChangeConversation, nil, "")
+	if _, err := m.o.Data.Batch(ctx, actor, []data.Op{
+		{Insert: &data.Insert{Collection: readsRef, Values: api.Values{"conversation": conversationURI(r.ID), "principal": by}}},
+		{Insert: &cr},
+	}, ""); err != nil {
+		return Conversation{}, err
+	}
+	c, err := m.getConversation(ctx, r.ID)
 	if err != nil {
 		return Conversation{}, err
 	}
@@ -304,11 +265,17 @@ func (m *Messages) CreateChannel(ctx context.Context, space [16]byte, name, topi
 
 // ChannelSpaces are the spaces that have channels.
 func (m *Messages) ChannelSpaces(ctx context.Context) ([][16]byte, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT DISTINCT space_id FROM magpie.conversations WHERE kind = 'channel' ORDER BY space_id")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+	out := [][16]byte{}
+	seen := map[[16]byte]bool{}
+	err := m.all(ctx, data.Query{Collection: conversationsRef, Where: map[string]any{"kind": KindChannel}}, func(r data.Row) error {
+		id, ok := ids.Parse(str(r.Values["space"]))
+		if ok && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // ---- direct and group conversations
@@ -363,61 +330,61 @@ func (m *Messages) Open(ctx context.Context, by string, others []string, name st
 	sorted := slices.Sorted(slices.Values(people))
 	key := strings.Join(sorted, " ")
 	var id [16]byte
-	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('magpie.messages.open:' || $1, 0))", key); err != nil {
-			return err
-		}
-		var pair any
-		switch {
-		case kind == KindDirect:
-			pair = key
-			err := tx.QueryRow(ctx, "SELECT id FROM magpie.conversations WHERE pair = $1", key).Scan(&id)
-			if err == nil {
-				return nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		case name == "":
-			// The unnamed group of exactly these people.
-			err := tx.QueryRow(ctx, `SELECT c.id FROM magpie.conversations c
-				WHERE c.kind = 'group' AND c.name = '' AND NOT c.archived
-				  AND c.id IN (SELECT conversation FROM magpie.conversation_members WHERE principal = $1)
-				  AND (SELECT array_agg(principal ORDER BY principal COLLATE "C") FROM magpie.conversation_members WHERE conversation = c.id) = $2::text[]
-				ORDER BY c.created_at LIMIT 1`, by, sorted).Scan(&id)
-			if err == nil {
-				return nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		id = ids.New()
-		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversations (id, kind, name, pair, created_by) VALUES ($1, $2, $3, $4, $5)`,
-			id, kind, name, pair, by); err != nil {
-			return err
-		}
-		if err := addMembers(ctx, tx, id, people); err != nil {
-			return err
-		}
-		_, err := m.record(ctx, tx, id, "conversation", nil, "")
-		return err
-	})
+	if kind == KindDirect {
+		id, err = m.findConv(ctx, "pair", key)
+	} else if name == "" {
+		id, err = m.findConv(ctx, "membersKey", key)
+	}
 	if err != nil {
 		return Conversation{}, err
 	}
-	return m.Get(ctx, id)
-}
-
-func addMembers(ctx context.Context, tx pgx.Tx, id [16]byte, people []string) error {
-	// One at a time, so joined_at keeps their order.
-	for _, p := range people {
-		if _, err := tx.Exec(ctx, `INSERT INTO magpie.conversation_members (conversation, principal, joined_at)
-			VALUES ($1, $2, clock_timestamp()) ON CONFLICT DO NOTHING`, id, p); err != nil {
-			return err
+	if id == ([16]byte{}) {
+		vals := api.Values{"kind": kind, "name": name, "madeBy": by, "lastAt": time.Now()}
+		if kind == KindDirect {
+			vals["pair"] = key
+		} else if name == "" {
+			vals["membersKey"] = key
+		}
+		r, err := m.o.Data.Insert(ctx, actor, data.Insert{Collection: conversationsRef, Values: vals}, "")
+		if errors.Is(err, api.ErrExists) {
+			// Another caller made it meanwhile.
+			if kind == KindDirect {
+				id, err = m.findConv(ctx, "pair", key)
+			} else if name == "" {
+				id, err = m.findConv(ctx, "membersKey", key)
+			}
+			if err != nil || id == ([16]byte{}) {
+				return Conversation{}, err
+			}
+		} else if err != nil {
+			return Conversation{}, err
+		} else {
+			id = r.ID
+			ops := make([]data.Op, 0, len(people)+1)
+			for _, p := range people {
+				in := data.Insert{Collection: membersRef, Values: api.Values{"conversation": conversationURI(id), "principal": p, "joinedAt": time.Now()}}
+				ops = append(ops, data.Op{Insert: &in})
+				rd := data.Insert{Collection: readsRef, Values: api.Values{"conversation": conversationURI(id), "principal": p}}
+				ops = append(ops, data.Op{Insert: &rd})
+			}
+			cr := changeRow(id, ChangeConversation, nil, "")
+			ops = append(ops, data.Op{Insert: &cr})
+			if _, err := m.o.Data.Batch(ctx, actor, ops, ""); err != nil {
+				return Conversation{}, err
+			}
 		}
 	}
-	return nil
+	return m.getConversation(ctx, id)
+}
+
+// findConv answers the id of one conversation with a field equal to v, or
+// the zero id.
+func (m *Messages) findConv(ctx context.Context, field, v string) ([16]byte, error) {
+	p, err := m.o.Data.Find(ctx, actor, data.Query{Collection: conversationsRef, Where: map[string]any{field: v}, Limit: 1})
+	if err != nil || len(p.Rows) == 0 {
+		return [16]byte{}, err
+	}
+	return p.Rows[0].ID, nil
 }
 
 // ---- listing
@@ -436,33 +403,65 @@ type Filter struct {
 
 // List are the conversations f selects, the latest message first.
 func (m *Messages) List(ctx context.Context, f Filter) ([]Conversation, error) {
-	kinds := f.Kinds
-	if kinds == nil {
-		kinds = []string{}
+	spaces := make([]any, len(f.Spaces))
+	for i, id := range f.Spaces {
+		spaces[i] = spaceHex(id)
 	}
-	spaces := f.Spaces
-	if spaces == nil {
-		spaces = [][16]byte{}
+	channels := map[string]any{"kind": KindChannel, "space": map[string]any{"in": spaces}}
+	memberIDs := []any{}
+	if f.Member != "" {
+		var err error
+		if memberIDs, err = m.memberConvs(ctx, f.Member); err != nil {
+			return nil, err
+		}
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM magpie.conversations c
-		WHERE ((c.kind = 'channel' AND c.space_id = ANY ($1))
-		    OR (c.kind <> 'channel' AND c.id IN (SELECT conversation FROM magpie.conversation_members WHERE principal = $2)))
-		  AND (cardinality($3::text[]) = 0 OR c.kind = ANY ($3))
-		  AND ($4 OR NOT c.archived)
-		ORDER BY coalesce(c.last_at, c.created_at) DESC, c.id LIMIT $5`, spaces, f.Member, kinds, f.Archived, MaxList)
+	private := map[string]any{"kind": map[string]any{"in": []any{KindDirect, KindGroup}}, "id": map[string]any{"in": memberIDs}}
+	where := map[string]any{"or": []any{channels, private}}
+	if len(f.Kinds) > 0 {
+		kinds := make([]any, len(f.Kinds))
+		for i, k := range f.Kinds {
+			kinds[i] = k
+		}
+		where["kind"] = map[string]any{"in": kinds}
+	}
+	if !f.Archived {
+		where["archived"] = false
+	}
+	p, err := m.o.Data.Find(ctx, actor, data.Query{Collection: conversationsRef, Where: where,
+		OrderBy: []data.Order{{Field: "lastAt", Descending: true}, {Field: "createdAt", Descending: true}}, Limit: MaxList})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Conversation{}
-	for rows.Next() {
-		c, err := scanConv(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
+	out, ids := make([]Conversation, len(p.Rows)), make([][16]byte, len(p.Rows))
+	for i, r := range p.Rows {
+		out[i], ids[i] = conversationOf(r), r.ID
 	}
-	return out, rows.Err()
+	ms, err := m.membersOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Members = ms[out[i].ID]
+		if out[i].Members == nil {
+			out[i].Members = []string{}
+		}
+	}
+	return out, nil
+}
+
+// memberConvs are the conversations a principal is a member of.
+func (m *Messages) memberConvs(ctx context.Context, principal string) ([]any, error) {
+	out := []any{}
+	seen := map[[16]byte]bool{}
+	err := m.all(ctx, data.Query{Collection: membersRef, Where: map[string]any{"principal": principal}}, func(r data.Row) error {
+		id := convID(r.Values["conversation"])
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Seen is how far a person has read a conversation.
@@ -481,30 +480,94 @@ func (m *Messages) Seen(ctx context.Context, principal string, convs [][16]byte)
 	if len(convs) == 0 {
 		return out, nil
 	}
-	me := ""
-	if u, err := m.o.Platform.Users().GetByPrincipal(ctx, principal); err == nil {
-		me = "user://" + ids.Hex(u.ID)
+	uris := make([]any, len(convs))
+	for i, id := range convs {
+		uris[i] = conversationURI(id)
+		out[id] = Seen{}
 	}
-	rows, err := m.q(ctx).Query(ctx, `SELECT c.id, coalesce(r.read_seq, 0),
-		  (SELECT count(*) FROM magpie.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
-		     AND x.thread IS NULL AND NOT x.deleted AND x.author <> $1),
-		  (SELECT count(*) FROM magpie.messages x WHERE x.conversation = c.id AND x.seq > coalesce(r.read_seq, 0)
-		     AND NOT x.deleted AND x.author <> $1 AND $2 <> '' AND $2 = ANY (x.mentions))
-		FROM magpie.conversations c LEFT JOIN magpie.message_reads r ON r.conversation = c.id AND r.principal = $1
-		WHERE c.id = ANY ($3)`, principal, me, convs)
+	read := map[[16]byte]bool{}
+	err := m.all(ctx, data.Query{Collection: readsRef, Where: map[string]any{"conversation": map[string]any{"in": uris}, "principal": principal}},
+		func(r data.Row) error {
+			id := convID(r.Values["conversation"])
+			s := out[id]
+			s.ReadSeq, _ = r.Values["readSeq"].(int64)
+			out[id], read[id] = s, true
+			return nil
+		})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id [16]byte
-		var s Seen
-		if err := rows.Scan(&id, &s.ReadSeq, &s.Unread, &s.Mentions); err != nil {
+	var have, missing []any
+	for _, id := range convs {
+		if read[id] {
+			have = append(have, conversationURI(id))
+		} else {
+			missing = append(missing, conversationURI(id))
+		}
+	}
+	base := func(list []any) map[string]any {
+		return map[string]any{"conversation": map[string]any{"in": list}, "author": map[string]any{"ne": principal},
+			"deleted": false, "thread": map[string]any{"eq": nil}}
+	}
+	counts := func(list []any, join *data.Join) error {
+		if len(list) == 0 {
+			return nil
+		}
+		g, err := m.o.Data.Aggregate(ctx, actor, data.Aggregate{Collection: messagesRef, Where: base(list), Join: join,
+			GroupBy: []string{"conversation"}, Measures: []data.Measure{{Op: "count", As: "n"}}})
+		if err != nil {
+			return err
+		}
+		for _, grp := range g {
+			id := convID(grp.Group["conversation"])
+			n, _ := grp.Values["n"].(int64)
+			s := out[id]
+			s.Unread = n
+			out[id] = s
+		}
+		return nil
+	}
+	if err := counts(have, &data.Join{Collection: "reads", On: [2]string{"conversation", "conversation"},
+		Where: map[string]any{"principal": principal}, Against: []data.Against{{Field: "number", Op: "gt", Joined: "readSeq"}}}); err != nil {
+		return nil, err
+	}
+	if err := counts(missing, nil); err != nil {
+		return nil, err
+	}
+	// Mentions are counted in Go: a json field has no contains filter.
+	if me := m.userURI(ctx, principal); me != "" {
+		p, err := m.o.Data.Find(ctx, actor, data.Query{Collection: messagesRef,
+			Where:   map[string]any{"conversation": map[string]any{"in": uris}, "author": map[string]any{"ne": principal}, "deleted": false},
+			OrderBy: []data.Order{{Field: "conversation"}, {Field: "number"}}, Limit: data.MaxLimit})
+		if err != nil {
 			return nil, err
 		}
-		out[id] = s
+		for _, r := range p.Rows {
+			id := convID(r.Values["conversation"])
+			seq, _ := r.Values["number"].(int64)
+			if seq <= out[id].ReadSeq {
+				continue
+			}
+			for _, v := range listOf(r.Values["mentions"]) {
+				if v == me {
+					s := out[id]
+					s.Mentions++
+					out[id] = s
+					break
+				}
+			}
+		}
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+// userURI is a person's entity URI, or "".
+func (m *Messages) userURI(ctx context.Context, principal string) string {
+	u, err := m.o.Platform.Users().GetByPrincipal(ctx, principal)
+	if err != nil {
+		return ""
+	}
+	return "user://" + ids.Hex(u.ID)
 }
 
 // ---- changing
@@ -517,46 +580,62 @@ type Change struct {
 
 // Update changes a conversation's name, topic or archived state.
 func (m *Messages) Update(ctx context.Context, id [16]byte, ch Change, by string) (Conversation, error) {
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if ch.Name != nil {
-			name, err := checkText("name", strings.TrimPrefix(strings.TrimSpace(*ch.Name), "#"), MaxName)
-			if err != nil {
-				return err
-			}
-			switch {
-			case c.Kind == KindDirect:
-				return fmt.Errorf("a direct conversation has no name: %w", api.ErrInvalid)
-			case c.Kind == KindChannel && name == "":
-				return fmt.Errorf("a channel has a name: %w", api.ErrInvalid)
-			}
-			c.Name = name
-		}
-		if ch.Topic != nil {
-			if c.Topic, err = checkText("topic", *ch.Topic, MaxTopic); err != nil {
-				return err
-			}
-		}
-		if ch.Archived != nil {
-			c.Archived = *ch.Archived
-		}
-		if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET name = $2, topic = $3, archived = $4 WHERE id = $1",
-			id, c.Name, c.Topic, c.Archived); err != nil {
-			if isUnique(err) {
-				return fmt.Errorf("the space has a channel named %q: %w", c.Name, api.ErrExists)
-			}
-			return err
-		}
-		_, err = m.record(ctx, tx, id, "conversation", nil, by)
-		return err
-	})
+	c, err := m.getConversation(ctx, id)
 	if err != nil {
 		return Conversation{}, err
 	}
-	c, err := m.Get(ctx, id)
+	patch := api.Values{}
+	if ch.Name != nil {
+		name, err := checkText("name", strings.TrimPrefix(strings.TrimSpace(*ch.Name), "#"), MaxName)
+		if err != nil {
+			return Conversation{}, err
+		}
+		switch {
+		case c.Kind == KindDirect:
+			return Conversation{}, fmt.Errorf("a direct conversation has no name: %w", api.ErrInvalid)
+		case c.Kind == KindChannel && name == "":
+			return Conversation{}, fmt.Errorf("a channel has a name: %w", api.ErrInvalid)
+		}
+		if c.Kind == KindChannel && !strings.EqualFold(name, c.Name) {
+			if err := m.channelNameFree(ctx, *c.Space, name, id); err != nil {
+				return Conversation{}, err
+			}
+		}
+		patch["name"] = name
+	}
+	if ch.Topic != nil {
+		topic, err := checkText("topic", *ch.Topic, MaxTopic)
+		if err != nil {
+			return Conversation{}, err
+		}
+		patch["topic"] = topic
+	}
+	if ch.Archived != nil {
+		patch["archived"] = *ch.Archived
+		// An archived unnamed group no longer takes new conversations of
+		// its people; the key goes until it is back.
+		if c.Kind == KindGroup && c.Name == "" {
+			if *ch.Archived {
+				patch["membersKey"] = nil
+			} else {
+				key := strings.Join(slices.Sorted(slices.Values(c.Members)), " ")
+				if other, err := m.findConv(ctx, "membersKey", key); err != nil {
+					return Conversation{}, err
+				} else if other == ([16]byte{}) {
+					patch["membersKey"] = key
+				}
+			}
+		}
+	}
+	up := data.Update{Collection: conversationsRef, ID: id, Patch: patch}
+	cr := changeRow(id, ChangeConversation, nil, by)
+	if _, err := m.o.Data.Batch(ctx, actor, []data.Op{{Update: &up}, {Insert: &cr}}, ""); err != nil {
+		if errors.Is(err, api.ErrExists) {
+			return Conversation{}, fmt.Errorf("the space has a channel named %q: %w", str(patch["name"]), api.ErrExists)
+		}
+		return Conversation{}, err
+	}
+	c, err = m.getConversation(ctx, id)
 	if err != nil {
 		return Conversation{}, err
 	}
@@ -572,111 +651,162 @@ func (m *Messages) AddMembers(ctx context.Context, id [16]byte, people []string,
 			return Conversation{}, err
 		}
 	}
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if c.Kind != KindGroup {
-			return fmt.Errorf("only a group takes more people; open a group with them: %w", api.ErrPrecondition)
-		}
-		if len(unique(append(c.Members, people...))) > MaxMembers {
-			return fmt.Errorf("a group holds at most %d people: %w", MaxMembers, api.ErrInvalid)
-		}
-		if err := addMembers(ctx, tx, id, people); err != nil {
-			return err
-		}
-		_, err = m.record(ctx, tx, id, "conversation", nil, by)
-		return err
+	c, err := m.getConversation(ctx, id)
+	if err != nil {
+		return Conversation{}, err
+	}
+	if c.Kind != KindGroup {
+		return Conversation{}, fmt.Errorf("only a group takes more people; open a group with them: %w", api.ErrPrecondition)
+	}
+	if len(unique(append(slices.Clone(c.Members), people...))) > MaxMembers {
+		return Conversation{}, fmt.Errorf("a group holds at most %d people: %w", MaxMembers, api.ErrInvalid)
+	}
+	// Reads rows the people already have stay as they are.
+	have := map[string]bool{}
+	err = m.all(ctx, data.Query{Collection: readsRef, Where: map[string]any{"conversation": conversationURI(id)}}, func(r data.Row) error {
+		have[str(r.Values["principal"])] = true
+		return nil
 	})
 	if err != nil {
 		return Conversation{}, err
 	}
-	return m.Get(ctx, id)
+	ops := []data.Op{}
+	for _, p := range people {
+		if slices.Contains(c.Members, p) {
+			continue
+		}
+		in := data.Insert{Collection: membersRef, Values: api.Values{"conversation": conversationURI(id), "principal": p, "joinedAt": time.Now()}}
+		ops = append(ops, data.Op{Insert: &in})
+		if !have[p] {
+			rd := data.Insert{Collection: readsRef, Values: api.Values{"conversation": conversationURI(id), "principal": p}}
+			ops = append(ops, data.Op{Insert: &rd})
+		}
+	}
+	cr := changeRow(id, ChangeConversation, nil, by)
+	ops = append(ops, data.Op{Insert: &cr})
+	if _, err := m.o.Data.Batch(ctx, actor, ops, ""); err != nil {
+		return Conversation{}, err
+	}
+	return m.getConversation(ctx, id)
 }
 
 // RemoveMembers takes people out of a group.
 func (m *Messages) RemoveMembers(ctx context.Context, id [16]byte, people []string, by string) (Conversation, error) {
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
-		if err != nil {
-			return err
+	c, err := m.getConversation(ctx, id)
+	if err != nil {
+		return Conversation{}, err
+	}
+	if c.Kind != KindGroup {
+		return Conversation{}, fmt.Errorf("only a group's people change: %w", api.ErrPrecondition)
+	}
+	want := map[string]bool{}
+	for _, p := range people {
+		want[p] = true
+	}
+	ops := []data.Op{}
+	err = m.all(ctx, data.Query{Collection: membersRef, Where: map[string]any{"conversation": conversationURI(id)}}, func(r data.Row) error {
+		if want[str(r.Values["principal"])] {
+			op := data.Op{Delete: &data.Delete{Collection: membersRef, ID: r.ID, Purge: true}}
+			ops = append(ops, op)
 		}
-		if c.Kind != KindGroup {
-			return fmt.Errorf("only a group's people change: %w", api.ErrPrecondition)
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.conversation_members WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.message_reads WHERE conversation = $1 AND principal = ANY ($2)", id, people); err != nil {
-			return err
-		}
-		_, err = m.record(ctx, tx, id, "conversation", nil, by)
-		return err
+		return nil
 	})
 	if err != nil {
 		return Conversation{}, err
 	}
-	return m.Get(ctx, id)
+	err = m.all(ctx, data.Query{Collection: readsRef, Where: map[string]any{"conversation": conversationURI(id)}}, func(r data.Row) error {
+		if want[str(r.Values["principal"])] {
+			op := data.Op{Delete: &data.Delete{Collection: readsRef, ID: r.ID, Purge: true}}
+			ops = append(ops, op)
+		}
+		return nil
+	})
+	if err != nil {
+		return Conversation{}, err
+	}
+	cr := changeRow(id, ChangeConversation, nil, by)
+	ops = append(ops, data.Op{Insert: &cr})
+	if _, err := m.o.Data.Batch(ctx, actor, ops, ""); err != nil {
+		return Conversation{}, err
+	}
+	return m.getConversation(ctx, id)
 }
 
 // MarkRead records that a principal has read a conversation up to seq. It
 // only moves forward, and never past the last message.
 func (m *Messages) MarkRead(ctx context.Context, id [16]byte, principal string, seq int64) error {
-	return dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		seq = min(seq, c.LastSeq)
-		tag, err := tx.Exec(ctx, `INSERT INTO magpie.message_reads (conversation, principal, read_seq) VALUES ($1, $2, $3)
-			ON CONFLICT (conversation, principal) DO UPDATE SET read_seq = EXCLUDED.read_seq
-			WHERE magpie.message_reads.read_seq < EXCLUDED.read_seq`, id, principal, seq)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		_, err = m.record(ctx, tx, id, "read", nil, principal)
+	c, err := m.getConversation(ctx, id)
+	if err != nil {
 		return err
+	}
+	seq = min(seq, c.LastSeq)
+	var row data.Row
+	err = m.all(ctx, data.Query{Collection: readsRef, Where: map[string]any{"conversation": conversationURI(id), "principal": principal}}, func(r data.Row) error {
+		row = r
+		return errStop
 	})
+	cr := changeRow(id, ChangeRead, nil, principal)
+	if errors.Is(err, errStop) || row.ID != ([16]byte{}) {
+		up := data.Update{Collection: readsRef, ID: row.ID, Ops: []data.FieldOp{{Field: "readSeq", Op: "max", Value: seq}}}
+		_, err := m.o.Data.Batch(ctx, actor, []data.Op{{Update: &up}, {Insert: &cr}}, "")
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	in := data.Insert{Collection: readsRef, Values: api.Values{"conversation": conversationURI(id), "principal": principal, "readSeq": seq}}
+	_, err = m.o.Data.Batch(ctx, actor, []data.Op{{Insert: &in}, {Insert: &cr}}, "")
+	if errors.Is(err, api.ErrExists) {
+		// Another caller made the row: raise it instead.
+		var again data.Row
+		e := m.all(ctx, data.Query{Collection: readsRef, Where: map[string]any{"conversation": conversationURI(id), "principal": principal}}, func(r data.Row) error {
+			again = r
+			return errStop
+		})
+		if e != nil && !errors.Is(e, errStop) {
+			return e
+		}
+		up := data.Update{Collection: readsRef, ID: again.ID, Ops: []data.FieldOp{{Field: "readSeq", Op: "max", Value: seq}}}
+		_, e = m.o.Data.Batch(ctx, actor, []data.Op{{Update: &up}, {Insert: &cr}}, "")
+		return e
+	}
+	return err
 }
 
 // Delete deletes a conversation with its messages.
 func (m *Messages) Delete(ctx context.Context, id [16]byte) error {
+	c, err := m.getConversation(ctx, id)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
 	var msgs [][16]byte
-	var channel bool
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := lock(ctx, tx, id)
+	if c.Kind == KindChannel {
+		err = m.all(ctx, data.Query{Collection: messagesRef, Where: map[string]any{"conversation": conversationURI(id)}}, func(r data.Row) error {
+			msgs = append(msgs, r.ID)
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		channel = c.Kind == KindChannel
-		if channel {
-			rows, err := tx.Query(ctx, "SELECT id FROM magpie.messages WHERE conversation = $1", id)
-			if err != nil {
-				return err
-			}
-			if msgs, err = pgx.CollectRows(rows, pgx.RowTo[[16]byte]); err != nil {
-				return err
-			}
-		}
-		// The change wakes watches, which then find it gone.
-		if _, err := m.record(ctx, tx, id, "conversation", nil, ""); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "DELETE FROM magpie.conversations WHERE id = $1", id)
-		return err
-	})
+	}
+	del := data.Delete{Collection: conversationsRef, ID: id, Purge: true}
+	cr := changeRow(id, ChangeConversation, nil, "")
+	_, err = m.o.Data.Batch(ctx, actor, []data.Op{{Delete: &del}, {Insert: &cr}}, "")
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
-	if err != nil || !channel {
+	if err != nil {
 		return err
 	}
-	ctx = context.WithoutCancel(ctx)
-	for _, msg := range msgs {
-		m.unindex(ctx, MessageURI(msg))
+	if c.Kind == KindChannel {
+		for _, msg := range msgs {
+			m.unindex(ctx, MessageURI(msg))
+		}
+		m.unindex(ctx, ConversationURI(id))
 	}
-	m.unindex(ctx, ConversationURI(id))
 	return nil
 }
 

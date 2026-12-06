@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 )
 
 // SignalAccessKey is the store's signal of a change to grants, owners,
@@ -338,6 +339,9 @@ type inboxSub struct {
 	mu            sync.Mutex
 	dirty         map[[16]byte]bool
 	accessChanged bool
+	// accessPending is an access change put off until the changes that
+	// came with it are sent.
+	accessPending bool
 
 	notify chan struct{}
 }
@@ -345,13 +349,20 @@ type inboxSub struct {
 func (s *inboxSub) drain() (dirty map[[16]byte]bool, access bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	access = s.accessChanged
-	s.accessChanged = false
 	if len(s.dirty) > 0 {
 		dirty = s.dirty
 		s.dirty = map[[16]byte]bool{}
+		if s.accessChanged {
+			s.accessPending = true
+		}
+		s.accessChanged = false
+		return dirty, false
 	}
-	return dirty, access
+	if s.accessChanged || s.accessPending {
+		access = true
+	}
+	s.accessChanged, s.accessPending = false, false
+	return nil, access
 }
 
 type inboxHub struct {
@@ -383,14 +394,19 @@ func (h *inboxHub) subscribe(ctx context.Context, m *Messages, viewer string) (*
 		var safe int64
 		// Start just before any recent in-flight transactions so concurrent
 		// commits on other conversations are never skipped.
-		if err := m.q(ctx).QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM magpie.message_changes
-			WHERE at < now() - interval '5 seconds'`).Scan(&safe); err != nil {
+		g, err := m.o.Data.Aggregate(ctx, actor, data.Aggregate{Collection: changesRef,
+			Where:    map[string]any{"createdAt": map[string]any{"lt": time.Now().Add(-5 * time.Second)}},
+			Measures: []data.Measure{{Op: "max", Field: "seq", As: "seq"}}})
+		if err != nil {
 			return nil, err
+		}
+		if len(g) > 0 {
+			safe, _ = g[0].Values["seq"].(int64)
 		}
 		loopCtx, cancel := context.WithCancel(context.Background())
 		var sigMsg, sigAccess, chg <-chan struct{}
 		if m.o.Signals != nil {
-			sigMsg = m.o.Signals.Signal(loopCtx, SignalKey)
+			sigMsg = m.o.Signals.Signal(loopCtx, signalChanges)
 			sigAccess = m.o.Signals.Signal(loopCtx, SignalAccessKey)
 		} else if c := m.changesSource(); c != nil {
 			chg = c.Subscribe(loopCtx)
@@ -575,6 +591,44 @@ func (h *inboxHub) markAccessChanged(gen uint64) {
 	}
 }
 
+// deferAccess puts an access change off to the next turn of the inbox's
+// clock: a write to a global row changes an owner and so signals access,
+// beside the changes the inbox sends first.
+func (h *inboxHub) deferAccess(gen uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.gen != gen {
+		return
+	}
+	for sub := range h.subs {
+		sub.mu.Lock()
+		sub.accessPending = true
+		sub.mu.Unlock()
+	}
+}
+
+// flushAccess wakes the subscribers whose access change waited for their
+// changes to be sent.
+func (h *inboxHub) flushAccess(gen uint64) {
+	h.mu.Lock()
+	if h.gen != gen {
+		h.mu.Unlock()
+		return
+	}
+	var wake []*inboxSub
+	for sub := range h.subs {
+		sub.mu.Lock()
+		if sub.accessPending {
+			wake = append(wake, sub)
+		}
+		sub.mu.Unlock()
+	}
+	h.mu.Unlock()
+	for _, sub := range wake {
+		pokeSub(sub)
+	}
+}
+
 func pokeSub(sub *inboxSub) {
 	select {
 	case sub.notify <- struct{}{}:
@@ -626,13 +680,15 @@ func (m *Messages) runInboxHub(ctx context.Context, gen uint64, sigMsg, sigAcces
 		case <-sigMsg:
 			stepMsg()
 		case <-sigAccess:
-			m.inbox.markAccessChanged(gen)
+			m.inbox.deferAccess(gen)
 		case <-chg:
-			m.inbox.markAccessChanged(gen)
+			m.inbox.deferAccess(gen)
 		case <-t.C:
 			stepMsg()
 			if m.o.Signals == nil {
 				m.inbox.markAccessChanged(gen)
+			} else {
+				m.inbox.flushAccess(gen)
 			}
 		}
 	}
@@ -647,24 +703,8 @@ func (m *Messages) dispatchInboxChanges(ctx context.Context, gen uint64) (bool, 
 	safe := m.inbox.safeSeq
 	m.inbox.mu.Unlock()
 
-	rows, err := m.q(ctx).Query(ctx, `SELECT conversation, seq, kind, principal
-		FROM magpie.message_changes
-		WHERE seq > $1
-		ORDER BY seq LIMIT $2`, safe, watchBatch)
+	got, err := m.changesAfter(ctx, safe, watchBatch)
 	if err != nil {
-		return false, err
-	}
-	var got []change
-	for rows.Next() {
-		var c change
-		if err := rows.Scan(&c.conv, &c.seq, &c.kind, &c.principal); err != nil {
-			rows.Close()
-			return false, err
-		}
-		got = append(got, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return false, err
 	}
 	if len(got) == 0 {

@@ -13,7 +13,6 @@ const module = "github.com/aiviarium/magpie/"
 var waiting = map[string]string{
 	"documents": "mono#95 moves the apps onto the primitives",
 	"issues":    "mono#95 moves the apps onto the primitives",
-	"messages":  "mono#95 moves the apps onto the primitives",
 }
 
 // database reports whether p is a package of Postgres's.

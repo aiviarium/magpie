@@ -165,6 +165,7 @@ type Measure struct {
 type Join struct {
 	Collection string    // the other collection, same app
 	On         [2]string // [this collection's ref field, the other collection's ref field]; both refer to the same collection
+	Where      any       // a filter on the joined collection's rows, as Query.Where
 	Against    []Against // comparisons with the joined row
 }
 

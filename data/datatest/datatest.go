@@ -121,6 +121,10 @@ const chatManifest = `{"collections": [
   {"name": "marks", "scope": "user", "unique": [["room"]], "fields": [
     {"name": "room", "type": "ref", "collection": "rooms", "to": "room", "onDelete": "cascade"},
     {"name": "upto", "type": "integer"}]},
+  {"name": "watchers", "scope": "global", "unique": [["room", "who"]], "fields": [
+    {"name": "room", "type": "ref", "collection": "rooms", "to": "room"},
+    {"name": "who", "type": "text"},
+    {"name": "upto", "type": "integer"}]},
   {"name": "pins", "fields": [{"name": "post", "type": "ref", "collection": "posts", "to": "post"}]}
 ]}`
 
@@ -164,7 +168,7 @@ func setup(t *testing.T, open func() Backend) *env {
 // chat is the chat app's collections in an env.
 type chat struct {
 	*env
-	rooms, posts, marks, pins data.Ref
+	rooms, posts, marks, watchers, pins data.Ref
 }
 
 func chatSetup(t *testing.T, open func() Backend) *chat {
@@ -174,10 +178,11 @@ func chatSetup(t *testing.T, open func() Backend) *chat {
 		t.Fatal(err)
 	}
 	return &chat{env: e,
-		rooms: data.Ref{Namespace: "chat", Name: "rooms"},
-		posts: data.Ref{Namespace: "chat", Name: "posts"},
-		marks: data.Ref{Namespace: "chat", Name: "marks"},
-		pins:  data.Ref{Namespace: "chat", Name: "pins"}}
+		rooms:    data.Ref{Namespace: "chat", Name: "rooms"},
+		posts:    data.Ref{Namespace: "chat", Name: "posts"},
+		marks:    data.Ref{Namespace: "chat", Name: "marks"},
+		watchers: data.Ref{Namespace: "chat", Name: "watchers"},
+		pins:     data.Ref{Namespace: "chat", Name: "pins"}}
 }
 
 // add inserts a row of a chat collection as ann, in ann's board when the
@@ -185,7 +190,8 @@ func chatSetup(t *testing.T, open func() Backend) *chat {
 func (c *chat) add(t *testing.T, ref data.Ref, vals api.Values) data.Row {
 	t.Helper()
 	var space *[16]byte
-	if ref != c.marks {
+	switch ref.Name {
+	case "rooms", "posts", "pins":
 		space = &c.space
 	}
 	r, err := c.d.Insert(c.ctx, c.ann, data.Insert{Collection: ref, Space: space, Values: vals}, "")
@@ -711,6 +717,26 @@ func aggregateAgainstRow(t *testing.T, open func() Backend) {
 		GroupBy: []string{"room"}, Measures: []data.Measure{{Op: "count", As: "n"}}}))
 	if len(g) != 1 || g[0].Group["room"] != roomURI(a.ID) || g[0].Values["n"] != int64(3) {
 		t.Fatalf("the joined aggregate: %+v", g)
+	}
+	// The join's own filter picks whose mark counts.
+	if _, err := c.d.Insert(ctx, c.ann, data.Insert{Collection: c.watchers,
+		Values: api.Values{"room": roomURI(a.ID), "who": "ann", "upto": int64(2)}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.d.Insert(ctx, c.bob, data.Insert{Collection: c.watchers,
+		Values: api.Values{"room": roomURI(a.ID), "who": "bob", "upto": int64(4)}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, wk := range []struct {
+		who  string
+		want int64
+	}{{"ann", 3}, {"bob", 1}} {
+		g := must[[]data.Group](t)(c.d.Aggregate(ctx, c.ann, data.Aggregate{Collection: c.posts,
+			Join:    &data.Join{Collection: "watchers", On: [2]string{"room", "room"}, Where: map[string]any{"who": wk.who}, Against: []data.Against{{Field: "n", Op: "gt", Joined: "upto"}}},
+			GroupBy: []string{"room"}, Measures: []data.Measure{{Op: "count", As: "n"}}}))
+		if len(g) != 1 || g[0].Values["n"] != wk.want {
+			t.Fatalf("%s's joined aggregate: %+v", wk.who, g)
+		}
 	}
 }
 

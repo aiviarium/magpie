@@ -3,6 +3,7 @@
 package pg
 
 import (
+	"context"
 	"log/slog"
 
 	pgdata "github.com/aiviarium/magpie/pg/data"
@@ -18,6 +19,7 @@ import (
 	"github.com/aiviarium/magpie/pg/apps"
 	"github.com/aiviarium/magpie/pg/blobs"
 	"github.com/aiviarium/magpie/pg/entities"
+	"github.com/aiviarium/magpie/pg/messagesmove"
 	"github.com/aiviarium/magpie/pg/settings"
 	pgsources "github.com/aiviarium/magpie/pg/sources"
 	"github.com/aiviarium/magpie/sources"
@@ -36,5 +38,17 @@ func Storages(pool *pgxpool.Pool, platform api.Facilities, signals data.Signals,
 		},
 		Documents: func(o documents.Options) (*documents.Documents, error) { o.Pool = pool; return documents.New(o) },
 		Issues:    func(o issues.Options) (*issues.Issues, error) { o.Pool = pool; return issues.New(o) },
-		Messages:  func(o messages.Options) (*messages.Messages, error) { o.Pool = pool; return messages.New(o) }}, nil
+		Messages: func(o messages.Options) (*messages.Messages, error) {
+			o.Data = d
+			ms, err := messages.New(o)
+			if err != nil {
+				return nil, err
+			}
+			// The rows of the tables the app had move over on the first
+			// start that finds them.
+			if err := messagesmove.Move(context.Background(), pool, d); err != nil {
+				return nil, err
+			}
+			return ms, nil
+		}}, nil
 }

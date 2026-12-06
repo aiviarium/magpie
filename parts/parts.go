@@ -130,6 +130,9 @@ func Open(ctx context.Context, o Options) (*Parts, error) {
 		return
 	})
 	step("messages", func() (e error) {
+		if o.Storages.Messages == nil {
+			return nil
+		}
 		p.Messages, e = o.Storages.Messages(messages.Options{Platform: o.Platform, Settings: p.Settings, Entities: p.Entities,
 			Signals: o.Signals, Log: log.With("part", "messages")})
 		return
@@ -154,5 +157,9 @@ func (p *Parts) Deps(d facets.Deps) facets.Deps {
 
 // Background is the parts' background work, run only on the leader.
 func (p *Parts) Background() []func(ctx context.Context) error {
-	return []func(ctx context.Context) error{p.Data.Run, p.Blobs.Run, p.Messages.Run}
+	out := []func(ctx context.Context) error{p.Data.Run, p.Blobs.Run}
+	if p.Messages != nil {
+		out = append(out, p.Messages.Run)
+	}
+	return out
 }

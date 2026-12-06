@@ -2,7 +2,6 @@ package messages
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -12,12 +11,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/aiviarium/magpie/api"
+	"github.com/aiviarium/magpie/data"
 	"github.com/aiviarium/magpie/entities"
 	"github.com/aiviarium/magpie/internal/ids"
-	"github.com/aiviarium/magpie/pg/dbtx"
 )
 
 // Attachment is a file attached to a message, as it was when attached.
@@ -26,13 +23,6 @@ type Attachment struct {
 	Name        string
 	ContentType string
 	Size        uint64
-}
-
-type attachmentJSON struct {
-	Blob        string `json:"blob"`
-	Name        string `json:"name"`
-	ContentType string `json:"contentType"`
-	Size        uint64 `json:"size"`
 }
 
 // Reaction is who reacted to a message the same way, the first first.
@@ -64,94 +54,66 @@ type Message struct {
 // URI is the message's URI.
 func (m Message) URI() string { return MessageURI(m.ID) }
 
-const msgColumns = `m.id, m.conversation, m.seq, m.thread, m.author, m.body, m.attachments, m.mentions, m.replies, m.last_reply_at,
-	m.created_at, m.edited_at, m.deleted, m.version`
-
-func scanMessage(row pgx.Row) (Message, error) {
-	var x Message
-	var att []byte
-	err := row.Scan(&x.ID, &x.Conversation, &x.Seq, &x.Thread, &x.Author, &x.Body, &att, &x.Mentions, &x.Replies, &x.LastReplyAt,
-		&x.CreatedAt, &x.EditedAt, &x.Deleted, &x.Version)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return x, fmt.Errorf("no such message: %w", api.ErrNotFound)
+// many are messages by id with their reactions, in the order asked.
+func (m *Messages) many(ctx context.Context, idl [][16]byte) ([]Message, error) {
+	if len(idl) == 0 {
+		return []Message{}, nil
 	}
+	rs, err := m.o.Data.Get(ctx, actor, messagesRef, idl, false)
 	if err != nil {
-		return x, err
-	}
-	var list []attachmentJSON
-	if err := json.Unmarshal(att, &list); err != nil {
-		return x, err
-	}
-	x.Attachments = make([]Attachment, 0, len(list))
-	for _, a := range list {
-		id, _ := ids.Parse(a.Blob)
-		x.Attachments = append(x.Attachments, Attachment{Blob: id, Name: a.Name, ContentType: a.ContentType, Size: a.Size})
-	}
-	return x, nil
-}
-
-func attachmentsJSON(list []Attachment) (string, error) {
-	out := make([]attachmentJSON, len(list))
-	for n, a := range list {
-		out[n] = attachmentJSON{Blob: ids.Hex(a.Blob), Name: a.Name, ContentType: a.ContentType, Size: a.Size}
-	}
-	b, err := json.Marshal(out)
-	return string(b), err
-}
-
-// many are messages by id with their reactions, in the order of rows.
-func (m *Messages) many(ctx context.Context, rows pgx.Rows) ([]Message, error) {
-	out := []Message{}
-	for rows.Next() {
-		x, err := scanMessage(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, x)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, m.reactions(ctx, out)
+	out := make([]Message, len(rs))
+	for i, r := range rs {
+		out[i] = messageOf(r)
+	}
+	if err := m.reactions(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
+// reactions fills each message's reactions, grouped from the reactions rows.
 func (m *Messages) reactions(ctx context.Context, list []Message) error {
-	if len(list) == 0 {
+	var idl []any
+	for i := range list {
+		list[i].Reactions = []Reaction{}
+		if !list[i].Deleted {
+			idl = append(idl, MessageURI(list[i].ID))
+		}
+	}
+	if len(idl) == 0 {
 		return nil
 	}
 	at := make(map[[16]byte]int, len(list))
-	idl := make([][16]byte, len(list))
-	for n, x := range list {
-		at[x.ID], idl[n] = n, x.ID
-		list[n].Reactions = []Reaction{}
+	for i := range list {
+		at[list[i].ID] = i
 	}
-	rows, err := m.q(ctx).Query(ctx, `SELECT message, emoji, array_agg(principal ORDER BY created_at, principal)
-		FROM magpie.message_reactions WHERE message = ANY ($1) GROUP BY message, emoji ORDER BY min(created_at), emoji`, idl)
-	if err != nil {
-		return err
+	type key struct {
+		msg   [16]byte
+		emoji string
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id [16]byte
-		var r Reaction
-		if err := rows.Scan(&id, &r.Emoji, &r.By); err != nil {
-			return err
-		}
+	seen := map[key]int{}
+	return m.all(ctx, data.Query{Collection: reactionsRef, Where: map[string]any{"message": map[string]any{"in": idl}},
+		OrderBy: []data.Order{{Field: "createdAt"}, {Field: "principal"}}}, func(r data.Row) error {
+		id := msgID(r.Values["message"])
+		emoji := str(r.Values["emoji"])
 		n := at[id]
-		list[n].Reactions = append(list[n].Reactions, r)
-	}
-	return rows.Err()
+		k := key{id, emoji}
+		i, ok := seen[k]
+		if !ok {
+			list[n].Reactions = append(list[n].Reactions, Reaction{Emoji: emoji})
+			i = len(list[n].Reactions) - 1
+			seen[k] = i
+		}
+		list[n].Reactions[i].By = append(list[n].Reactions[i].By, str(r.Values["principal"]))
+		return nil
+	})
 }
 
 // GetMessage is a message.
 func (m *Messages) GetMessage(ctx context.Context, id [16]byte) (Message, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = $1", id)
-	if err != nil {
-		return Message{}, err
-	}
-	list, err := m.many(ctx, rows)
+	list, err := m.many(ctx, [][16]byte{id})
 	if err != nil {
 		return Message{}, err
 	}
@@ -159,22 +121,6 @@ func (m *Messages) GetMessage(ctx context.Context, id [16]byte) (Message, error)
 		return Message{}, fmt.Errorf("no such message: %w", api.ErrNotFound)
 	}
 	return list[0], nil
-}
-
-func (m *Messages) messagesByID(ctx context.Context, idl [][16]byte) (map[[16]byte]Message, error) {
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = ANY ($1)", idl)
-	if err != nil {
-		return nil, err
-	}
-	list, err := m.many(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[[16]byte]Message, len(list))
-	for _, x := range list {
-		out[x.ID] = x
-	}
-	return out, nil
 }
 
 // mention is a link's target that names an entity: scheme://id, other than
@@ -234,66 +180,68 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 	if len(p.Attachments) > MaxAttachments {
 		return Message{}, fmt.Errorf("a message has at most %d files: %w", MaxAttachments, api.ErrInvalid)
 	}
-	att, err := attachmentsJSON(p.Attachments)
+	att, err := jsonValue(attachmentsValue(p.Attachments))
 	if err != nil {
 		return Message{}, err
 	}
 	mentions := Mentions(body)
-	id := ids.New()
-	var c Conversation
-	var root *[16]byte
-	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		if c, err = lock(ctx, tx, p.Conversation); err != nil {
-			return err
-		}
-		if c.Archived {
-			return fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
-		}
-		if p.Thread != nil {
-			var conv [16]byte
-			var parent *[16]byte
-			var deleted bool
-			err := tx.QueryRow(ctx, "SELECT conversation, thread, deleted FROM magpie.messages WHERE id = $1", *p.Thread).Scan(&conv, &parent, &deleted)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv != c.ID) {
-				return fmt.Errorf("the conversation has no such message to answer: %w", api.ErrNotFound)
-			}
-			if err != nil {
-				return err
-			}
-			root = p.Thread
-			if parent != nil {
-				root = parent
-				if err := tx.QueryRow(ctx, "SELECT deleted FROM magpie.messages WHERE id = $1", *root).Scan(&deleted); err != nil {
-					return err
-				}
-			}
-			if deleted {
-				return fmt.Errorf("the message was deleted, so its thread takes no answers: %w", api.ErrPrecondition)
-			}
-		}
-		v, err := m.record(ctx, tx, c.ID, "message", &id, p.By)
-		if err != nil {
-			return err
-		}
-		seq := c.LastSeq + 1
-		if _, err := tx.Exec(ctx, `INSERT INTO magpie.messages (id, conversation, seq, thread, author, body, attachments, mentions, version)
-			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)`, id, c.ID, seq, root, p.By, body, att, mentions, v); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE magpie.conversations SET last_seq = $2, last_at = now() WHERE id = $1", c.ID, seq); err != nil {
-			return err
-		}
-		if root == nil {
-			return nil
-		}
-		if v, err = m.record(ctx, tx, c.ID, "message", root, p.By); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET replies = replies + 1, last_reply_at = now(), version = $2 WHERE id = $1", *root, v)
-		return err
-	})
+	c, err := m.getConversation(ctx, p.Conversation)
 	if err != nil {
+		return Message{}, err
+	}
+	if c.Archived {
+		return Message{}, fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
+	}
+	var root *[16]byte
+	if p.Thread != nil {
+		x, err := m.GetMessage(ctx, *p.Thread)
+		if errors.Is(err, api.ErrNotFound) || (err == nil && x.Conversation != c.ID) {
+			return Message{}, fmt.Errorf("the conversation has no such message to answer: %w", api.ErrNotFound)
+		}
+		if err != nil {
+			return Message{}, err
+		}
+		root = p.Thread
+		if x.Thread != nil {
+			root = x.Thread
+			if r, err := m.GetMessage(ctx, *root); err != nil {
+				return Message{}, err
+			} else if r.Deleted {
+				return Message{}, fmt.Errorf("the message was deleted, so its thread takes no answers: %w", api.ErrPrecondition)
+			}
+		} else if x.Deleted {
+			return Message{}, fmt.Errorf("the message was deleted, so its thread takes no answers: %w", api.ErrPrecondition)
+		}
+	}
+	vals := api.Values{"conversation": conversationURI(c.ID), "author": p.By, "body": body, "attachments": att,
+		"attach": attachmentRefs(p.Attachments), "mentions": mentionsValue(mentions)}
+	if root != nil {
+		vals["thread"] = MessageURI(*root)
+	}
+	r, err := m.o.Data.Insert(ctx, actor, data.Insert{Collection: messagesRef, Values: vals}, "")
+	if err != nil {
+		return Message{}, err
+	}
+	id := r.ID
+	seq, _ := r.Values["number"].(int64)
+	now := time.Now()
+	ops := []data.Op{
+		{Update: &data.Update{Collection: conversationsRef, ID: c.ID, Ops: []data.FieldOp{
+			{Field: "lastSeq", Op: "max", Value: seq},
+			{Field: "lastAt", Op: "max", Value: now}}}},
+	}
+	if root != nil {
+		ops = append(ops, data.Op{Update: &data.Update{Collection: messagesRef, ID: *root, Ops: []data.FieldOp{
+			{Field: "replies", Op: "increment", Value: int64(1)},
+			{Field: "lastReplyAt", Op: "max", Value: now}}}})
+	}
+	cr := changeRow(c.ID, ChangeMessage, &id, p.By)
+	ops = append(ops, data.Op{Insert: &cr})
+	if root != nil {
+		rr := changeRow(c.ID, ChangeMessage, root, p.By)
+		ops = append(ops, data.Op{Insert: &rr})
+	}
+	if _, err := m.o.Data.Batch(ctx, actor, ops, ""); err != nil {
 		return Message{}, err
 	}
 	x, err := m.GetMessage(ctx, id)
@@ -305,52 +253,34 @@ func (m *Messages) Post(ctx context.Context, p Post) (Message, error) {
 	return x, nil
 }
 
-// lockMessage takes the lock of a message's conversation, then reads the
-// message. Locks are always taken in that order.
-func lockMessage(ctx context.Context, tx pgx.Tx, id [16]byte) (Conversation, Message, error) {
-	var conv [16]byte
-	err := tx.QueryRow(ctx, "SELECT conversation FROM magpie.messages WHERE id = $1", id).Scan(&conv)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Conversation{}, Message{}, fmt.Errorf("no such message: %w", api.ErrNotFound)
-	}
+// lockMessage takes a message's conversation and reads the message.
+func (m *Messages) lockMessage(ctx context.Context, id [16]byte) (Conversation, Message, error) {
+	x, err := m.GetMessage(ctx, id)
 	if err != nil {
 		return Conversation{}, Message{}, err
 	}
-	c, err := lock(ctx, tx, conv)
-	if err != nil {
-		return c, Message{}, err
-	}
-	x, err := scanMessage(tx.QueryRow(ctx, "SELECT "+msgColumns+" FROM magpie.messages m WHERE m.id = $1", id))
+	c, err := m.getConversation(ctx, x.Conversation)
 	return c, x, err
 }
 
 // Edit changes a message's text, and tells people it newly mentions.
 func (m *Messages) Edit(ctx context.Context, id [16]byte, body, by string) (Message, error) {
-	var c Conversation
-	var before Message
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		if c, before, err = lockMessage(ctx, tx, id); err != nil {
-			return err
-		}
-		switch {
-		case before.Deleted:
-			return fmt.Errorf("the message was deleted: %w", api.ErrPrecondition)
-		case c.Archived:
-			return fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
-		}
-		if body, err = checkBody(body, len(before.Attachments)); err != nil {
-			return err
-		}
-		v, err := m.record(ctx, tx, c.ID, "message", &id, by)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET body = $2, mentions = $3, edited_at = now(), version = $4 WHERE id = $1",
-			id, body, Mentions(body), v)
-		return err
-	})
+	c, before, err := m.lockMessage(ctx, id)
 	if err != nil {
+		return Message{}, err
+	}
+	switch {
+	case before.Deleted:
+		return Message{}, fmt.Errorf("the message was deleted: %w", api.ErrPrecondition)
+	case c.Archived:
+		return Message{}, fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
+	}
+	if body, err = checkBody(body, len(before.Attachments)); err != nil {
+		return Message{}, err
+	}
+	up := data.Update{Collection: messagesRef, ID: id, Patch: api.Values{"body": body, "mentions": mentionsValue(Mentions(body)), "editedAt": time.Now()}}
+	cr := changeRow(c.ID, ChangeMessage, &id, by)
+	if _, err := m.o.Data.Batch(ctx, actor, []data.Op{{Update: &up}, {Insert: &cr}}, ""); err != nil {
 		return Message{}, err
 	}
 	x, err := m.GetMessage(ctx, id)
@@ -371,43 +301,30 @@ func (m *Messages) Edit(ctx context.Context, id [16]byte, body, by string) (Mess
 // DeleteMessage deletes a message. Its place stays, empty, for its thread
 // and the conversation's order.
 func (m *Messages) DeleteMessage(ctx context.Context, id [16]byte, by string) error {
-	var c Conversation
-	err := dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		var x Message
-		var err error
-		if c, x, err = lockMessage(ctx, tx, id); err != nil || x.Deleted {
-			return err
-		}
-		v, err := m.record(ctx, tx, c.ID, "message", &id, by)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE magpie.messages SET body = '', attachments = '[]', mentions = '{}', deleted = true, version = $2
-			WHERE id = $1`, id, v); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM magpie.message_reactions WHERE message = $1", id); err != nil {
-			return err
-		}
-		if x.Thread == nil {
-			return nil
-		}
-		if v, err = m.record(ctx, tx, c.ID, "message", x.Thread, by); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET replies = greatest(replies - 1, 0), version = $2 WHERE id = $1", *x.Thread, v)
-		return err
-	})
+	c, x, err := m.lockMessage(ctx, id)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if c.Kind == KindChannel {
-		m.unindex(context.WithoutCancel(ctx), MessageURI(id))
+	if x.Deleted {
+		return nil
 	}
-	return nil
+	ops := []data.Op{
+		{Update: &data.Update{Collection: messagesRef, ID: id, Patch: api.Values{
+			"body": "", "attachments": []any{}, "attach": []any{}, "mentions": []any{}, "deleted": true}}},
+	}
+	cr := changeRow(c.ID, ChangeMessage, &id, by)
+	ops = append(ops, data.Op{Insert: &cr})
+	if x.Thread != nil {
+		ops = append(ops, data.Op{Update: &data.Update{Collection: messagesRef, ID: *x.Thread,
+			Ops: []data.FieldOp{{Field: "replies", Op: "increment", Value: int64(-1)}}}})
+		rr := changeRow(c.ID, ChangeMessage, x.Thread, by)
+		ops = append(ops, data.Op{Insert: &rr})
+	}
+	_, err = m.o.Data.Batch(ctx, actor, ops, "")
+	return err
 }
 
 func checkEmoji(e string) (string, error) {
@@ -424,42 +341,53 @@ func (m *Messages) React(ctx context.Context, id [16]byte, emoji, by string, add
 	if err != nil {
 		return Message{}, err
 	}
-	err = dbtx.Begin(ctx, m.o.Pool, func(ctx context.Context, tx pgx.Tx) error {
-		c, x, err := lockMessage(ctx, tx, id)
-		if err != nil {
-			return err
+	c, x, err := m.lockMessage(ctx, id)
+	if err != nil {
+		return Message{}, err
+	}
+	cr := changeRow(c.ID, ChangeMessage, &id, by)
+	if !add {
+		var row data.Row
+		e := m.all(ctx, data.Query{Collection: reactionsRef, Where: map[string]any{"message": MessageURI(id), "emoji": emoji, "principal": by}},
+			func(r data.Row) error { row = r; return errStop })
+		if e != nil && !errors.Is(e, errStop) {
+			return Message{}, e
 		}
-		var tag interface{ RowsAffected() int64 }
-		if add {
-			switch {
-			case x.Deleted:
-				return fmt.Errorf("the message was deleted: %w", api.ErrPrecondition)
-			case c.Archived:
-				return fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
-			}
-			var have, same int
-			if err := tx.QueryRow(ctx, `SELECT count(DISTINCT emoji), count(*) FILTER (WHERE emoji = $2)
-				FROM magpie.message_reactions WHERE message = $1`, id, emoji).Scan(&have, &same); err != nil {
-				return err
-			}
-			if same == 0 && have >= MaxReactions {
-				return fmt.Errorf("a message has at most %d different reactions: %w", MaxReactions, api.ErrInvalid)
-			}
-			tag, err = tx.Exec(ctx, "INSERT INTO magpie.message_reactions (message, emoji, principal) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-				id, emoji, by)
-		} else {
-			tag, err = tx.Exec(ctx, "DELETE FROM magpie.message_reactions WHERE message = $1 AND emoji = $2 AND principal = $3", id, emoji, by)
+		if row.ID == ([16]byte{}) {
+			return m.GetMessage(ctx, id)
 		}
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
+		del := data.Delete{Collection: reactionsRef, ID: row.ID, Purge: true}
+		if _, err := m.o.Data.Batch(ctx, actor, []data.Op{{Delete: &del}, {Insert: &cr}}, ""); err != nil {
+			return Message{}, err
 		}
-		v, err := m.record(ctx, tx, c.ID, "message", &id, by)
-		if err != nil {
-			return err
+		return m.GetMessage(ctx, id)
+	}
+	switch {
+	case x.Deleted:
+		return Message{}, fmt.Errorf("the message was deleted: %w", api.ErrPrecondition)
+	case c.Archived:
+		return Message{}, fmt.Errorf("the conversation is archived: %w", api.ErrPrecondition)
+	}
+	g, err := m.o.Data.Aggregate(ctx, actor, data.Aggregate{Collection: reactionsRef,
+		Where: map[string]any{"message": MessageURI(id)}, GroupBy: []string{"emoji"}, Measures: []data.Measure{{Op: "count", As: "n"}}})
+	if err != nil {
+		return Message{}, err
+	}
+	have, same := 0, false
+	for _, grp := range g {
+		have++
+		if grp.Group["emoji"] == emoji {
+			same = true
 		}
-		_, err = tx.Exec(ctx, "UPDATE magpie.messages SET version = $2 WHERE id = $1", id, v)
-		return err
-	})
+	}
+	if !same && have >= MaxReactions {
+		return Message{}, fmt.Errorf("a message has at most %d different reactions: %w", MaxReactions, api.ErrInvalid)
+	}
+	in := data.Insert{Collection: reactionsRef, Values: api.Values{"message": MessageURI(id), "emoji": emoji, "principal": by}}
+	_, err = m.o.Data.Batch(ctx, actor, []data.Op{{Insert: &in}, {Insert: &cr}}, "")
+	if errors.Is(err, api.ErrExists) {
+		return m.GetMessage(ctx, id)
+	}
 	if err != nil {
 		return Message{}, err
 	}
@@ -482,82 +410,94 @@ type Query struct {
 // it, and the conversation's version from before it was read: a watch from
 // there misses nothing.
 func (m *Messages) Page(ctx context.Context, q Query) ([]Message, bool, int64, error) {
-	limit := q.Limit
-	if limit <= 0 {
-		limit = DefaultPage
+	version, err := m.head(ctx)
+	if err != nil {
+		return nil, false, 0, err
 	}
-	limit = min(limit, MaxPage)
-	var version int64
-	if err := m.q(ctx).QueryRow(ctx, "SELECT version FROM magpie.conversations WHERE id = $1", q.Conversation).Scan(&version); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, 0, fmt.Errorf("no such conversation: %w", api.ErrNotFound)
-		}
+	if _, err := m.getConversation(ctx, q.Conversation); err != nil {
 		return nil, false, 0, err
 	}
 	if q.Thread != nil {
-		var conv [16]byte
-		err := m.q(ctx).QueryRow(ctx, "SELECT conversation FROM magpie.messages WHERE id = $1 AND thread IS NULL", *q.Thread).Scan(&conv)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && conv != q.Conversation) {
+		x, err := m.GetMessage(ctx, *q.Thread)
+		if errors.Is(err, api.ErrNotFound) || (err == nil && (x.Conversation != q.Conversation || x.Thread != nil)) {
 			return nil, false, 0, fmt.Errorf("the conversation has no such thread: %w", api.ErrNotFound)
 		}
 		if err != nil {
 			return nil, false, 0, err
 		}
 	}
-	order := "DESC"
+	where := map[string]any{"conversation": conversationURI(q.Conversation)}
+	if q.Thread == nil {
+		where["thread"] = map[string]any{"eq": nil}
+	} else {
+		where["thread"] = MessageURI(*q.Thread)
+	}
+	var bounds []any
+	if q.Before > 0 {
+		bounds = append(bounds, map[string]any{"number": map[string]any{"lt": q.Before}})
+	}
 	if q.After > 0 {
-		order = "ASC"
+		bounds = append(bounds, map[string]any{"number": map[string]any{"gt": q.After}})
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+msgColumns+` FROM magpie.messages m
-		WHERE m.conversation = $1 AND (($2::uuid IS NULL AND m.thread IS NULL) OR m.thread = $2)
-		  AND ($3::bigint IS NULL OR m.seq < $3) AND ($4::bigint IS NULL OR m.seq > $4)
-		ORDER BY m.seq `+order+" LIMIT $5", q.Conversation, q.Thread, nullable(q.Before), nullable(q.After), limit+1)
+	if len(bounds) > 0 {
+		where["and"] = bounds
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = DefaultPage
+	}
+	limit = min(limit, MaxPage)
+	order := data.Order{Field: "number", Descending: true}
+	if q.After > 0 {
+		order.Descending = false
+	}
+	p, err := m.o.Data.Find(ctx, actor, data.Query{Collection: messagesRef, Where: where, OrderBy: []data.Order{order}, Limit: limit + 1})
 	if err != nil {
 		return nil, false, 0, err
 	}
-	list, err := m.many(ctx, rows)
-	if err != nil {
-		return nil, false, 0, err
+	list := make([]Message, len(p.Rows))
+	for i, r := range p.Rows {
+		list[i] = messageOf(r)
 	}
 	more := len(list) > limit
 	if more {
 		list = list[:limit]
 	}
-	if order == "DESC" {
+	if err := m.reactions(ctx, list); err != nil {
+		return nil, false, 0, err
+	}
+	if order.Descending {
 		slices.Reverse(list)
 	}
 	return list, more, version, nil
 }
 
-func nullable(n int64) any {
-	if n <= 0 {
-		return nil
-	}
-	return n
-}
-
 // Attached are the conversations a blob is attached to messages of, at
 // most 20.
 func (m *Messages) Attached(ctx context.Context, blob [16]byte) ([]Conversation, error) {
-	b, err := json.Marshal([]map[string]string{{"blob": ids.Hex(blob)}})
+	uri := "blob://" + ids.Hex(blob)
+	var ids [][16]byte
+	seen := map[[16]byte]bool{}
+	err := m.all(ctx, data.Query{Collection: messagesRef, Where: map[string]any{"attach": map[string]any{"contains": []any{uri}}}}, func(r data.Row) error {
+		id := convID(r.Values["conversation"])
+		if !seen[id] && len(ids) < 20 {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.q(ctx).Query(ctx, "SELECT "+convColumns+` FROM magpie.conversations c
-		WHERE c.id IN (SELECT conversation FROM magpie.messages WHERE attachments @> $1::jsonb) LIMIT 20`, string(b))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Conversation{}
-	for rows.Next() {
-		c, err := scanConv(rows)
+	out := make([]Conversation, 0, len(ids))
+	for _, id := range ids {
+		c, err := m.getConversation(ctx, id)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ---- the index
