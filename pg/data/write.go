@@ -1200,7 +1200,7 @@ func (t *wtx) follow(ctx context.Context, c *Collection, w who, id [16]byte, dep
 					if t.followed > MaxFollow {
 						return fmt.Errorf("the delete reaches too many rows: %w", api.ErrInvalid)
 					}
-					if _, err := t.updateRowAs(ctx, d, w, rid, api.Values{f.Name: nil}, nil, nil, true); err != nil {
+					if _, err := t.updateRowAs(ctx, d, w, rid, api.Values{f.Name: nil}, nil, nil, true); err != nil && !errors.Is(err, api.ErrNotFound) {
 						return err
 					}
 				}
@@ -1218,7 +1218,8 @@ func (t *wtx) follow(ctx context.Context, c *Collection, w who, id [16]byte, dep
 					if t.followed > MaxFollow {
 						return fmt.Errorf("the delete reaches too many rows: %w", api.ErrInvalid)
 					}
-					if _, err := t.deleteRow(ctx, d, w, rid, true, nil, true, depth+1); err != nil {
+					// A row another path of this delete already removed is gone, not missing.
+					if _, err := t.deleteRow(ctx, d, w, rid, true, nil, true, depth+1); err != nil && !errors.Is(err, api.ErrNotFound) {
 						return err
 					}
 				}
