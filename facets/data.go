@@ -707,7 +707,7 @@ func (f *dataFacet) collections(ctx context.Context, call *session.ServerCall, c
 	}
 	out := []any{}
 	for _, info := range cs {
-		if info.AdminOnly && !c.admin && c.Principal != "node:"+info.Collection.Namespace {
+		if info.AdminOnly && !c.admin && !api.IsNodeOf(c.Principal, info.Collection.Namespace) {
 			continue
 		}
 		fields := make([]any, len(info.Fields))

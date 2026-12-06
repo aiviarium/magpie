@@ -222,3 +222,17 @@ func TestAppsDeclare(t *testing.T) {
 		t.Fatalf("purged: %v %v", cols, err)
 	}
 }
+
+func TestNodeNamespaceWithDots(t *testing.T) {
+	e := newAppsEnv(t)
+	const host = "node:host.0a1b"
+	app, err := e.declare(host, map[string]any{"version": "1.0.0"})
+	if err != nil {
+		t.Fatalf("a host node declares its namespace: %v", err)
+	}
+	if app["namespace"] != "host-0a1b" || app["declaredBy"] != host {
+		t.Fatalf("the host's namespace: %+v", app)
+	}
+	_, err = e.declare(host, map[string]any{"namespace": "docs", "version": "1"})
+	wantCode(t, "a host declares another app", err, status.PermissionDenied)
+}

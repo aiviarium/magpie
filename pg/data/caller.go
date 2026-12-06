@@ -56,7 +56,7 @@ func (d *Data) resolve(ctx context.Context, a api.Actor, ns string) (who, error)
 		w.principal, w.person = a.Principal, a.Principal
 	case strings.HasPrefix(a.Principal, "node:"):
 		w.principal = a.Principal
-		if ns != "" && a.Principal == "node:"+ns {
+		if ns != "" && api.IsNodeOf(a.Principal, ns) {
 			// An app's own node holds every row of its namespace.
 			w.own, w.all = true, true
 			return w, nil
@@ -123,7 +123,7 @@ func (d *Data) levelOn(ctx context.Context, w who, resource string) (api.Level, 
 
 // checkCollection refuses a caller a collection is not for.
 func (d *Data) checkCollection(c *Collection, w who) error {
-	if c.Def.AccessOf().Admin && !w.admin && (!w.own || w.Principal != "node:"+c.App) {
+	if c.Def.AccessOf().Admin && !w.admin && (!w.own || !api.IsNodeOf(w.Principal, c.App)) {
 		return fmt.Errorf("the collection %s.%s is for administrators: %w", c.App, c.Def.Name, api.ErrDenied)
 	}
 	return nil

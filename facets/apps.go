@@ -3,7 +3,6 @@ package facets
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/aiviarium/sparrow/go/node"
 	"github.com/aiviarium/sparrow/go/session"
@@ -19,7 +18,8 @@ import (
 )
 
 // magpie.apps: a node declares and removes its own namespace
-// (node:<id> is app <id>), an administrator any. Everyone may list them.
+// (node:<id> is app <id> with each "." written "-"), an administrator any.
+// Everyone may list them.
 type appsFacet struct{ base }
 
 func buildApps(d Deps) (*node.Facet, error) {
@@ -38,10 +38,10 @@ func buildApps(d Deps) (*node.Facet, error) {
 // mayDeclare refuses a caller that is neither the app's node nor an
 // administrator.
 func (c caller) mayDeclare(ns string) error {
-	if c.admin || c.Principal == "node:"+ns {
+	if c.admin || api.IsNodeOf(c.Principal, ns) {
 		return nil
 	}
-	return session.Errorf(status.PermissionDenied, "app %s is declared by node:%s or an administrator", ns, ns)
+	return session.Errorf(status.PermissionDenied, "app %s is declared by its own node or an administrator", ns)
 }
 
 func (f *appsFacet) appOut(a apps.App) value.Struct {
@@ -64,7 +64,7 @@ func (f *appsFacet) declare(ctx context.Context, call *session.ServerCall, c cal
 	}
 	d := apps.Declaration{Namespace: sval.String(in, "namespace"), Version: sval.String(in, "version"), Prune: in["prune"] == true, By: c.Principal}
 	if d.Namespace == "" {
-		id, ok := strings.CutPrefix(c.Principal, "node:")
+		id, ok := api.NodeApp(c.Principal)
 		if !ok {
 			return nil, invalid("%s is not a node, so the declaration names its namespace", c.Principal)
 		}
