@@ -115,11 +115,15 @@ dist:
 	cp install.sh $(DIST)/
 	$(DIST)/magpie-$(HOST_TARGET) version --json > $(DIST)/release.json
 	@# The client package, @aiviarium/magpie-api, as magpie-api-VERSION.tgz,
-	@# packed from a staging copy (.pack/) with the release's version.
-	mkdir -p .pack/api && cp -R packages/api/. .pack/api/
-	jq --arg v "$$(jq -r .version $(DIST)/release.json)" '.version = $$v | del(.private)' packages/api/package.json > .pack/api/package.json
-	cd .pack/api && npm pack --silent --pack-destination ../../$(DIST) >/dev/null
-	cd $(DIST) && for f in aiviarium-magpie-api-*.tgz; do mv "$$f" "$${f#aiviarium-}"; done
+	@# packed from a staging copy (.pack/) with the release's version. A dev
+	@# build (DEV_SHA, for the rolling prerelease of main) versions it
+	@# 0.0.0-dev.<sha> and names it with the stamp.
+	@if [ -n "$$DEV_SHA" ]; then v=0.0.0-dev.$$DEV_SHA; s=$$DEV_SHA; \
+	else v=$$(jq -r .version $(DIST)/release.json); s=$$v; fi; \
+	mkdir -p .pack/api && cp -R packages/api/. .pack/api/; \
+	jq --arg v "$$v" '.version = $$v | del(.private)' packages/api/package.json > .pack/api/package.json; \
+	(cd .pack/api && npm pack --silent --pack-destination ../../$(DIST) >/dev/null); \
+	cd $(DIST) && for f in aiviarium-magpie-api-*.tgz; do mv "$$f" "magpie-api-$$s.tgz"; done
 	cd $(DIST) && sha256sum magpie-* install.sh release.json > SHA256SUMS
 
 sh-check:

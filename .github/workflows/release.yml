@@ -4,7 +4,9 @@ name: Release
 # X.Y.Z, where install.sh fetches them, with the release manifest
 # release.json and SHA256SUMS over every file. Run by hand
 # (gh workflow run release.yml --ref BRANCH) it is a rehearsal: the files
-# are uploaded as a workflow artifact and nothing is published.
+# are uploaded as a workflow artifact and nothing is published. A push to
+# main also publishes them, stamped with the commit, to the rolling dev
+# prerelease (the dev job).
 on:
   push:
     branches: [main]
@@ -33,6 +35,9 @@ jobs:
         with:
           go-version-file: go.mod
       # A tag vX.Y.Z builds version X.Y.Z; any other build is a development one.
+      # A push to main also sets DEV_SHA, so the dist packs the client
+      # package's tarball stamped with the commit for the rolling dev
+      # prerelease (the dev job); tags and pull requests build as today.
       - name: The version
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -42,6 +47,9 @@ jobs:
               exit 1
             fi
             echo "VERSION=$version" >> "$GITHUB_ENV"
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "DEV_SHA=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
           fi
       - run: make dist
       # SHA256SUMS.sig: a composite ML-DSA-65 and Ed25519 signature of
@@ -125,3 +133,65 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --verify-tag --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes --notes-file notes-header.md $prerelease
           gh release upload "$GITHUB_REF_NAME" --clobber dist/*
+
+  # A push to main publishes the release files, stamped with the commit
+  # (<name>-<sha12>), to one rolling prerelease named dev
+  # (scripts/dev-release.sh). The build above stamped the client package's
+  # tarball (DEV_SHA); this job stamps the other file names, which the
+  # checks in the build read unstamped, and prunes the assets of commits
+  # older than the last 20. Tags and pull requests stop at the build.
+  dev:
+    name: dev prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: dev-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The prune keeps the assets of the last 20 commits of main.
+          fetch-depth: 50
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: magpie-dist
+          path: dist
+      # Stamps the file names the pack left unstamped, writes
+      # SHA256SUMS-<sha>, and publishes to the dev prerelease.
+      - name: The dev prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse --short=12 HEAD)
+          echo "DEV_SHA=$sha" >> "$GITHUB_ENV"
+          scripts/dev-release.sh dist "$sha"
+      # SHA256SUMS-<sha>.sig: a composite ML-DSA-65 and Ed25519 signature of
+      # the stamped sums with the org's release key, as the build signs
+      # SHA256SUMS. Until the secret exists, builds go out unsigned with a
+      # warning, and verifiers warn and check the sums alone.
+      # relsign is our own code, pinned to the sparrow tag whose release key
+      # list and signature format the verifiers here embed.
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AIVIARIUM_RELEASE_SIGNING_KEY: ${{ secrets.AIVIARIUM_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$AIVIARIUM_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::AIVIARIUM_RELEASE_SIGNING_KEY is not set; this build has no SHA256SUMS-$DEV_SHA.sig"
+            exit 0
+          fi
+          go run github.com/aiviarium/sparrow/go/cmd/relsign@v0.3.0 sign "dist/SHA256SUMS-$DEV_SHA"
+          go run github.com/aiviarium/sparrow/go/cmd/relsign@v0.3.0 verify "dist/SHA256SUMS-$DEV_SHA"
+          gh release upload dev "dist/SHA256SUMS-$DEV_SHA.sig" --clobber
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
