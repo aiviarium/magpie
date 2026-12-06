@@ -19,9 +19,10 @@ import (
 
 // fakeServer answers the commands InstallRemote runs over SSH.
 type fakeServer struct {
-	files    map[string][]byte
-	cmds     []string
-	installs []string
+	files       map[string][]byte
+	cmds        []string
+	installs    []string
+	failInstall bool
 }
 
 func (f *fakeServer) ssh(_ context.Context, stdin io.Reader, out io.Writer, args ...string) ([]byte, error) {
@@ -39,6 +40,9 @@ func (f *fakeServer) ssh(_ context.Context, stdin io.Reader, out io.Writer, args
 		return nil, nil
 	case strings.Contains(cmd, "'server' 'install'"):
 		f.installs = append(f.installs, cmd)
+		if f.failInstall {
+			return nil, fmt.Errorf("the made-up install failed")
+		}
 		if out != nil {
 			_, _ = io.WriteString(out, "Magpie is installed.\n")
 		}
@@ -94,6 +98,44 @@ func TestInstallRemote(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Magpie is installed.") {
 		t.Errorf("the server's output was not streamed:\n%s", out.String())
+	}
+}
+
+func TestInstallRemoteRemovesTheHubAdminToken(t *testing.T) {
+	program := []byte("#!/bin/sh\necho a made-up magpie\n")
+	src := mirror(t, program)
+	token := filepath.Join(t.TempDir(), "hub-admin-token")
+	if err := os.WriteFile(token, []byte("made-up-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		failed bool
+	}{
+		{name: "after an install"},
+		{name: "after a failed install", failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeServer{files: map[string][]byte{}, failInstall: tc.failed}
+			var out bytes.Buffer
+			err := InstallRemote(context.Background(), RemoteOptions{
+				Target: "root@203.0.113.7", Answers: Answers{HubAdminTokenFile: token},
+				Yes: true, Version: "0.9.1", Source: src, SSH: f.ssh, Out: &out,
+			})
+			if tc.failed {
+				if err == nil {
+					t.Fatal("the failed install was not returned")
+				}
+			} else if err != nil {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+			if len(f.cmds) == 0 {
+				t.Fatal("no commands ran")
+			}
+			if last, want := f.cmds[len(f.cmds)-1], "rm -f '"+RemoteDir+"/hub-admin-token'"; last != want {
+				t.Fatalf("the last command is %q, not %q; all: %q", last, want, f.cmds)
+			}
+		})
 	}
 }
 

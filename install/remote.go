@@ -233,8 +233,14 @@ func InstallRemote(ctx context.Context, o RemoteOptions) error {
 		q = append(q, shellQuote(s))
 	}
 	fmt.Fprintln(o.Out)
-	if _, err := o.ssh(ctx, installTimeout, nil, indent(o.Out), strings.Join(q, " ")+" 2>&1"); err != nil {
-		return fmt.Errorf("the install on the server failed: %w", err)
+	_, installErr := o.ssh(ctx, installTimeout, nil, indent(o.Out), strings.Join(q, " ")+" 2>&1")
+	if o.Answers.HubAdminTokenFile != "" {
+		if _, err := o.ssh(ctx, sshTimeout, nil, nil, "rm -f "+shellQuote(RemoteDir+"/hub-admin-token")); err != nil {
+			fmt.Fprintf(o.Out, "Could not remove the hub admin token from %s: %v\n", o.Target, err)
+		}
+	}
+	if installErr != nil {
+		return fmt.Errorf("the install on the server failed: %w", installErr)
 	}
 	done("installed on the server")
 	fmt.Fprintf(o.Out, "Magpie is installed on %s (%v).\n", o.Target, time.Since(start).Round(time.Second))
